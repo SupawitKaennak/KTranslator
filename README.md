@@ -5,6 +5,7 @@
 <p align="center">
   <img width="512" height="512" alt="icon" src="https://github.com/user-attachments/assets/0083580c-94c2-430b-9cd4-0f76de559b88" alt="KTranslator" />
 </p>
+---
 <img width="2202" height="1317" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
 <img width="2245" height="1169" alt="{CB32388A-95A4-4669-BD83-F3F1FD8C83FF}" src="https://github.com/user-attachments/assets/800453ff-888a-4630-8f55-4d9b6b8de1ce" /><br>
 <img width="2562" height="1440" alt="{6E9BAEBF-E11A-4561-8FF7-583830210EDA}" src="https://github.com/user-attachments/assets/cee5db85-4186-4c21-8608-c5c676a4ff01" /><br>
