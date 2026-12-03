@@ -12,27 +12,68 @@ pub struct SlotUiResponse {
     pub should_remove: bool,
 }
 
-pub const LANGUAGE_OPTIONS: &[(&str, &str)] = &[
-    ("Auto Detect", "auto"),
-    ("Thai (th)", "th"),
-    ("English (en)", "en"),
-    ("Japanese (ja)", "ja"),
-    ("Korean (ko)", "ko"),
-    ("Chinese Simplified (zh-Hans)", "zh-Hans"),
-    ("Chinese Traditional (zh-Hant)", "zh-Hant"),
-    ("French (fr)", "fr"),
-    ("German (de)", "de"),
-    ("Spanish (es)", "es"),
-    ("Italian (it)", "it"),
-    ("Portuguese (pt)", "pt"),
-    ("Russian (ru)", "ru"),
-    ("Ukrainian (uk)", "uk"),
-    ("Bulgarian (bg)", "bg"),
-    ("Serbian (sr)", "sr"),
-    ("Croatian (hr)", "hr"),
-    ("Swahili (sw)", "sw"),
-    ("Afrikaans (af)", "af"),
-];
+fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_auto: bool) -> bool {
+    use crate::core::ocr_languages::{language_label, PADDLE_LANGUAGES};
+
+    let selected = if current == "auto" {
+        "Auto Detect".to_string()
+    } else {
+        language_label(current)
+    };
+
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id)
+        .width(210.0)
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            let filter_id = egui::Id::new(id).with("filter");
+            let mut filter = ui
+                .ctx()
+                .data(|d| d.get_temp::<String>(filter_id))
+                .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::singleline(&mut filter)
+                    .hint_text("Search")
+                    .desired_width(190.0),
+            );
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+
+            let query = filter.trim().to_lowercase();
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    if include_auto
+                        && (query.is_empty() || "auto detect".contains(&query))
+                    {
+                        if ui
+                            .selectable_value(current, "auto".to_string(), "Auto Detect")
+                            .clicked()
+                        {
+                            changed = true;
+                        }
+                    }
+                    let mut langs: Vec<_> = PADDLE_LANGUAGES.iter().collect();
+                    langs.sort_by(|a, b| a.name.cmp(b.name));
+                    for lang in langs {
+                        let label = format!("{} ({})", lang.name, lang.code);
+                        if !query.is_empty()
+                            && !label.to_lowercase().contains(&query)
+                            && !lang.code.to_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        if ui
+                            .selectable_value(current, lang.code.to_string(), label)
+                            .clicked()
+                        {
+                            changed = true;
+                        }
+                    }
+                });
+        });
+    changed
+}
 
 pub fn render_slot_item(
     ui: &mut egui::Ui,
@@ -127,25 +168,12 @@ pub fn render_slot_item(
                 .map(|l| l.0.clone())
                 .unwrap_or_else(|| "auto".to_string());
 
-            let mut src_changed = false;
-            egui::ComboBox::from_id_salt(format!("src_{slot_idx}"))
-                .selected_text(
-                    LANGUAGE_OPTIONS
-                        .iter()
-                        .find(|(_, code)| *code == current_src)
-                        .map(|(name, _)| *name)
-                        .unwrap_or("Auto Detect"),
-                )
-                .show_ui(ui, |ui| {
-                    for (name, code) in LANGUAGE_OPTIONS {
-                        if ui
-                            .selectable_value(&mut current_src, code.to_string(), *name)
-                            .clicked()
-                        {
-                            src_changed = true;
-                        }
-                    }
-                });
+            let src_changed = language_picker(
+                ui,
+                &format!("src_{slot_idx}"),
+                &mut current_src,
+                true,
+            );
 
             if src_changed {
                 let old_src = slot.source_lang.clone();
@@ -166,28 +194,8 @@ pub fn render_slot_item(
             ui.label(format!("{}:", i18n.to));
 
             let mut current_tgt = slot.target_lang.0.clone();
-            let mut tgt_changed = false;
-            egui::ComboBox::from_id_salt(format!("tgt_{slot_idx}"))
-                .selected_text(
-                    LANGUAGE_OPTIONS
-                        .iter()
-                        .find(|(_, code)| *code == current_tgt)
-                        .map(|(name, _)| *name)
-                        .unwrap_or("Thai (th)"),
-                )
-                .show_ui(ui, |ui| {
-                    for (name, code) in LANGUAGE_OPTIONS {
-                        if *code == "auto" {
-                            continue; // Skip Auto Detect for Target Language
-                        }
-                        if ui
-                            .selectable_value(&mut current_tgt, code.to_string(), *name)
-                            .clicked()
-                        {
-                            tgt_changed = true;
-                        }
-                    }
-                });
+            let tgt_changed =
+                language_picker(ui, &format!("tgt_{slot_idx}"), &mut current_tgt, false);
 
             if tgt_changed {
                 slot.target_lang = LanguageTag(current_tgt);

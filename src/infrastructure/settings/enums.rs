@@ -24,13 +24,13 @@ pub enum TranslationProvider {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OcrEngineType {
+    #[serde(alias = "CraftDetector")]
     Windows,
     /// Legacy alias — old configs with "Paddle" will deserialize to BuiltinPaddle
     #[serde(alias = "Paddle")]
     BuiltinPaddle,
     MangaOCR,
     BubbleYOLO,
-    CraftDetector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -61,28 +61,28 @@ impl PpocrModelSuite {
     pub fn get_urls(&self) -> (&'static str, &'static str) {
         match self {
             PpocrModelSuite::CnEnMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_dict.txt",
             ),
             PpocrModelSuite::JapaneseMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/japan_pp-ocrv3_mobile_rec.onnx",
-                "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/ppocr/utils/dict/japan_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/japan_pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_japan_dict.txt",
             ),
             PpocrModelSuite::KoreanMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/korean_pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_korean_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/korean_pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_korean_dict.txt",
             ),
             PpocrModelSuite::ThaiMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/th_pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_th_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/th_pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_th_dict.txt",
             ),
             PpocrModelSuite::LatinMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/latin_pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_latin_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/latin_pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_latin_dict.txt",
             ),
             PpocrModelSuite::CyrillicMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/cyrillic_pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_cyrillic_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/cyrillic_pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_cyrillic_dict.txt",
             ),
         }
     }
@@ -134,14 +134,37 @@ pub enum ThaiSegmentationMode {
     SyllableLevel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum TextDetectorMode {
     /// No text detector — OCR runs on full frame or user-defined region
     None,
     /// YOLO Bubble Detector — optimized for manga/comic speech bubbles
     YoloBubble,
-    /// CRAFT Text Detector — precise character-level text region detection
-    CraftRegion,
-    /// YOLO + Full Page OCR Hybrid — groups full page OCR results using YOLO bubbles
-    YoloFullPageHybrid,
+}
+
+impl<'de> Deserialize<'de> for TextDetectorMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "None" | "CraftRegion" => Ok(Self::None),
+            "YoloBubble" | "YoloFullPageHybrid" => Ok(Self::YoloBubble),
+            _ => Err(serde::de::Error::unknown_variant(&value, &["None", "YoloBubble"])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod detector_mode_tests {
+    use super::TextDetectorMode;
+
+    #[test]
+    fn old_detector_settings_migrate_without_losing_other_settings() {
+        let craft: crate::infrastructure::settings::Settings = serde_json::from_str(
+            r#"{"text_detector":"CraftRegion","dark_mode":false}"#,
+        ).unwrap();
+        assert_eq!(craft.text_detector, TextDetectorMode::None);
+        assert!(!craft.dark_mode);
+        let hybrid: TextDetectorMode = serde_json::from_str(r#""YoloFullPageHybrid""#).unwrap();
+        assert_eq!(hybrid, TextDetectorMode::YoloBubble);
+    }
 }

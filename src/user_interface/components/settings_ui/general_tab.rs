@@ -83,19 +83,6 @@ pub fn render_tab_general(
         .num_columns(2)
         .spacing([20.0, 12.0])
         .show(ui, |ui| {
-            ui.label(i18n.debounce_delay);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut real.stability_threshold_frames, 1..=10).text("Frames"),
-                );
-                ui.label(
-                    egui::RichText::new(i18n.debounce_delay_hint)
-                        .small()
-                        .color(egui::Color32::GRAY),
-                );
-            });
-            ui.end_row();
-
             ui.label(i18n.subtitle_persistence);
             ui.horizontal(|ui| {
                 ui.add(

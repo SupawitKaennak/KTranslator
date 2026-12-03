@@ -45,7 +45,7 @@ pub fn smart_hash(data: &[u8]) -> u64 {
     // Dynamic step: smaller regions need finer sampling to detect
     // single-character text changes; large regions can skip more.
     let pixel_count = data.len() / 4;
-    let step: usize = if pixel_count < 50_000 { 8 } else { 32 };
+    let step: usize = if pixel_count < 50_000 { 8 } else { 16 };
     let mut i = 0;
     while i + 2 < data.len() {
         // Quantize each channel to 3 bits (8 levels) to ignore compression noise and dithering

@@ -19,7 +19,8 @@ impl TextFormatter {
             if i + 1 < chars.len() {
                 let next = chars[i + 1];
 
-                if next == ' ' || next == '\n' {
+                if !('\u{0E00}'..='\u{0E7F}').contains(&c)
+                    || !('\u{0E00}'..='\u{0E7F}').contains(&next) {
                     continue;
                 }
 
@@ -33,7 +34,8 @@ impl TextFormatter {
                         .contains(c)
                         && "\u{0E23}\u{0E25}\u{0E27}".contains(next));
 
-                if next_is_mark || is_cluster {
+                let current_is_leading = "\u{0E40}\u{0E41}\u{0E42}\u{0E43}\u{0E44}".contains(c);
+                if next_is_mark || is_cluster || current_is_leading {
                     out.push('\u{2060}');
                 } else if next_is_leading || curr_is_ending || (c != ' ' && c != '\n') {
                     out.push('\u{200B}');
@@ -42,34 +44,21 @@ impl TextFormatter {
                 }
             }
         }
-        out.replace(' ', "\u{200B}")
+        out
     }
 
-    /// Splits translated text into suitable visual chunks matching target OCR line segments.
-    pub fn create_chunks(trans: &str, lines_count: usize) -> Vec<String> {
-        let words: Vec<&str> = trans.split_whitespace().collect();
-        let has_spaces = words.len() > 1;
-        let lines_count = lines_count.max(1);
+}
 
-        let is_thai = trans
-            .chars()
-            .any(|c| (0x0E01..=0x0E7F).contains(&(c as u32)));
-        if has_spaces {
-            let words_per_line = (words.len() as f32 / lines_count as f32).ceil() as usize;
-            let mut c = Vec::new();
-            for chunk in words.chunks(words_per_line.max(1)) {
-                let separator = if is_thai { "\u{200B}" } else { " " };
-                c.push(chunk.join(separator));
-            }
-            c
-        } else {
-            let chars: Vec<char> = trans.chars().collect();
-            let chars_per_line = (chars.len() as f32 / lines_count as f32).ceil() as usize;
-            let mut c = Vec::new();
-            for chunk in chars.chunks(chars_per_line.max(1)) {
-                c.push(chunk.iter().collect::<String>());
-            }
-            c
-        }
+#[cfg(test)]
+mod tests {
+    use super::TextFormatter;
+
+    #[test]
+    fn thai_wrap_keeps_vowels_tones_and_latin_words_intact() {
+        let result = TextFormatter::wrap_thai_text("แม่น้ำ เด็ก DAKUSS ภาษาไทย");
+        assert!(result.contains("เ\u{2060}ด"));
+        assert!(result.contains("ม\u{2060}่"));
+        assert!(result.contains(" DAKUSS "));
+        assert!(!result.contains("เ\u{200B}"));
     }
 }

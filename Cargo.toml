@@ -26,12 +26,12 @@ threadpool = "1.8.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sys-locale = "0.3"
-ort = { version = "2.0.0-rc.12", features = ["copy-dylibs", "directml", "cuda", "tensorrt", "ndarray"] }
+ort = { version = "2.0.0-rc.15", features = ["copy-dylibs", "directml", "cuda", "tensorrt", "ndarray"] }
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 ndarray = "0.17"
 wordninja = "0.1"
 symspell = "0.5"
-oar-ocr = { version = "0.6", features = ["directml", "cuda", "tensorrt"] }
+oar-ocr = { version = "0.11.1", features = ["directml", "cuda", "tensorrt"] }
 
 
 
@@ -43,5 +43,5 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 opt-level = 3
 lto = "thin"          # Faster than "true" (Full LTO)
 codegen-units = 16    # Parallel compilation (Fast builds)
-panic = "abort"
+panic = "unwind"
 strip = true

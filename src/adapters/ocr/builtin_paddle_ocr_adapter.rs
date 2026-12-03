@@ -17,6 +17,7 @@ pub struct BuiltinPaddleOcr {
     model_suite: Arc<Mutex<PpocrModelSuite>>,
     gpu_backend: crate::infrastructure::settings::GpuBackend,
     vram_limit_mb: u32,
+    worker_threads: usize,
 }
 
 impl BuiltinPaddleOcr {
@@ -25,6 +26,7 @@ impl BuiltinPaddleOcr {
         model_suite: PpocrModelSuite,
         gpu_backend: crate::infrastructure::settings::GpuBackend,
         vram_limit_mb: u32,
+        worker_threads: usize,
     ) -> Self {
         Self {
             pipeline: Arc::new(Mutex::new(None)),
@@ -32,6 +34,7 @@ impl BuiltinPaddleOcr {
             model_suite: Arc::new(Mutex::new(model_suite)),
             gpu_backend,
             vram_limit_mb,
+            worker_threads,
         }
     }
 
@@ -118,14 +121,28 @@ impl BuiltinPaddleOcr {
 
         let mut execution_providers = Vec::new();
         match self.gpu_backend {
-            crate::infrastructure::settings::GpuBackend::Cuda
-            | crate::infrastructure::settings::GpuBackend::TensorRt => {
+            crate::infrastructure::settings::GpuBackend::Cuda => {
                 execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CUDA {
                     device_id: Some(0),
                     gpu_mem_limit: vram_bytes,
                     arena_extend_strategy: None,
                     cudnn_conv_algo_search: None,
                     cudnn_conv_use_max_workspace: None,
+                });
+            }
+            crate::infrastructure::settings::GpuBackend::TensorRt => {
+                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::TensorRT {
+                    device_id: Some(0),
+                    max_workspace_size: None,
+                    min_subgraph_size: None,
+                    fp16_enable: Some(true),
+                    timing_cache: None,
+                    timing_cache_path: None,
+                    force_timing_cache: None,
+                    engine_cache: None,
+                    engine_cache_path: None,
+                    dump_ep_context_model: None,
+                    ep_context_file_path: None,
                 });
             }
             crate::infrastructure::settings::GpuBackend::DirectMl => {
@@ -133,28 +150,15 @@ impl BuiltinPaddleOcr {
                     device_id: Some(0),
                 });
             }
-            crate::infrastructure::settings::GpuBackend::Auto => {
-                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CUDA {
-                    device_id: Some(0),
-                    gpu_mem_limit: vram_bytes,
-                    arena_extend_strategy: None,
-                    cudnn_conv_algo_search: None,
-                    cudnn_conv_use_max_workspace: None,
-                });
-                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::DirectML {
-                    device_id: Some(0),
-                });
-            }
-            _ => {}
+            crate::infrastructure::settings::GpuBackend::Cpu => {}
         }
         execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CPU);
 
-        let ort_config = oar_ocr::core::config::OrtSessionConfig {
-            execution_providers: Some(execution_providers),
-            ..Default::default()
-        };
+        let ort_config = oar_ocr::core::config::OrtSessionConfig::new()
+            .with_intra_threads(self.worker_threads.max(1))
+            .with_execution_providers(execution_providers);
 
-        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(&det_str, &rec_str, &dict_str)
+        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(det_str.as_str(), rec_str.as_str(), dict_str.as_str())
             .ort_session(ort_config)
             .build()
             .map_err(|e| {

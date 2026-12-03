@@ -55,7 +55,21 @@ pub struct CachedFrame {
     pub ocr_lines: Vec<OcrTextLine>,
     pub trans_lines: Vec<String>,
     pub yolo_bubbles: Vec<OcrTextLine>,
+    pub detected_source_lang: Option<String>,
 }
 
-pub type TranslationCache = indexmap::IndexMap<(u64, Option<String>, String), CachedFrame>;
-pub type TextTranslationCache = indexmap::IndexMap<(u64, Option<String>, String), String>;
+/// Cached full-screen text translation preserving per-block boundaries (`block_translations`).
+#[derive(Debug, Clone)]
+pub struct CachedTextTranslation {
+    pub block_translations: Vec<String>,
+    pub detected_source_lang: Option<String>,
+}
+
+/// Frame cache key: (frame_hash, (width, height), configured_source_lang, target_lang).
+pub type TranslationCache =
+    indexmap::IndexMap<(u64, (u32, u32), Option<String>, String), CachedFrame>;
+/// Text cache key: (text_hash, block_count, configured_source_lang, target_lang).
+pub type TextTranslationCache =
+    indexmap::IndexMap<(u64, usize, Option<String>, String), CachedTextTranslation>;
+/// Per-block cache key: (block_text_hash, configured_source_lang, target_lang) -> block translation.
+pub type BlockTranslationCache = indexmap::IndexMap<(u64, Option<String>, String), String>;

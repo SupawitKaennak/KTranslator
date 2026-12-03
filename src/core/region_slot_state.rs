@@ -104,15 +104,30 @@ use std::collections::VecDeque;
 use std::sync::atomic::AtomicIsize;
 use std::sync::Arc;
 
+/// Translation result waiting for `stability_threshold_frames` identical checks before rendering.
+#[derive(Debug, Clone)]
+pub struct PendingStableResult {
+    pub ocr_text: String,
+    pub translated: String,
+    pub frame_hash: u64,
+    pub ocr_lines: Vec<OcrTextLine>,
+    pub trans_lines: Vec<String>,
+    pub yolo_bubbles: Vec<OcrTextLine>,
+    pub detected_source_lang: Option<String>,
+}
+
 pub struct SlotRuntimeState {
     /// True if the slot has a background task running (capture or API)
     pub busy: bool,
     /// Timestamp (ms) when `busy` was last set to true — used for timeout recovery
     pub busy_since_ms: u64,
+    pub active_version: Option<u32>,
     /// True if the slot is currently waiting for an AI response
     pub processing: bool,
     /// Human-readable status shown in the UI
     pub status: String,
+    /// Last auto-detected source language tag when slot.source_lang is None
+    pub last_detected_source_lang: Option<String>,
     /// Hash of the last captured frame to detect changes
     pub last_hash: u64,
     /// Native HWND of the overlay window for Win32 transparency
@@ -133,6 +148,7 @@ pub struct SlotRuntimeState {
     // ── Realtime Stability Trackers ──
     pub last_stable_ocr_text: String,
     pub identical_frames_count: u32,
+    pub pending_result: Option<PendingStableResult>,
     pub last_seen_text_at_ms: u64,
     pub persistent_translation: Arc<Mutex<Option<String>>>,
     pub persistent_ocr_lines: Arc<Mutex<Vec<OcrTextLine>>>,
@@ -152,8 +168,10 @@ impl SlotRuntimeState {
         Self {
             busy: false,
             busy_since_ms: 0,
+            active_version: None,
             processing: false,
             status: "Idle".to_string(),
+            last_detected_source_lang: None,
             last_hash: 0,
             overlay_hwnd: Arc::new(AtomicIsize::new(0)),
             frame_live_hwnd: Arc::new(AtomicIsize::new(0)),
@@ -164,6 +182,7 @@ impl SlotRuntimeState {
             last_frame: Arc::new(Mutex::new(None)),
             last_stable_ocr_text: String::new(),
             identical_frames_count: 0,
+            pending_result: None,
             last_seen_text_at_ms: 0,
             persistent_translation: Arc::new(Mutex::new(None)),
             persistent_ocr_lines: Arc::new(Mutex::new(Vec::new())),

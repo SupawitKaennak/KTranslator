@@ -71,7 +71,7 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
     let caches = AppCaches {
         translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
         text_translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
-        last_cleanup_time: Arc::new(Mutex::new(crate::core::utils::now_ms())),
+        block_translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
     };
 
     let downloads = DownloadManager {

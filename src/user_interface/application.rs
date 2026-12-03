@@ -84,32 +84,43 @@ impl App {
         crate::user_interface::application_initializer::build_app(cc)
     }
 
-    fn force_reprocess_all_slots(&mut self) {
-        {
-            let mut model = self.model.lock();
-            for slot in &mut model.slots {
-                slot.last_ocr_text.clear();
-                slot.last_translation.clear();
-                slot.last_ocr_lines.clear();
-                slot.last_trans_lines.clear();
-                slot.last_yolo_bubbles.clear();
-                slot.stable_hash = 0;
-                slot.stable_since_ms = 0;
-                slot.next_tick_at_ms = 0;
-                slot.pending_text.clear();
-            }
+    fn reset_slots_and_caches(
+        model: &mut AppModel,
+        slots_runtime: &mut [SlotRuntimeState],
+        caches: &mut crate::user_interface::application_services::AppCaches,
+    ) {
+        for slot in &mut model.slots {
+            slot.language_version = slot.language_version.wrapping_add(1);
+            slot.last_ocr_text.clear();
+            slot.last_translation.clear();
+            slot.last_ocr_lines.clear();
+            slot.last_trans_lines.clear();
+            slot.last_yolo_bubbles.clear();
+            slot.stable_hash = 0;
+            slot.stable_since_ms = 0;
+            slot.next_tick_at_ms = 0;
+            slot.pending_text.clear();
         }
-        for runtime in &mut self.slots_runtime {
+        for runtime in slots_runtime {
             runtime.last_hash = 0;
             runtime.first_unstable_at = 0;
             runtime.last_stable_ocr_text.clear();
+            runtime.identical_frames_count = 0;
+            runtime.pending_result = None;
+            runtime.last_detected_source_lang = None;
             runtime.persistent_translation.lock().take();
             runtime.persistent_ocr_lines.lock().clear();
             runtime.persistent_trans_lines.lock().clear();
             runtime.recent_translations.clear();
         }
-        self.caches.translation.lock().clear();
-        self.caches.text_translation.lock().clear();
+        caches.translation = Arc::new(Mutex::new(indexmap::IndexMap::new()));
+        caches.text_translation = Arc::new(Mutex::new(indexmap::IndexMap::new()));
+        caches.block_translation = Arc::new(Mutex::new(indexmap::IndexMap::new()));
+    }
+
+    fn force_reprocess_all_slots(&mut self) {
+        let mut model = self.model.lock();
+        Self::reset_slots_and_caches(&mut model, &mut self.slots_runtime, &mut self.caches);
     }
 
     fn apply_settings_update(&mut self, ctx: &egui::Context, updated: Settings) {
@@ -121,19 +132,30 @@ impl App {
             crate::adapters::ocr::ocr_adapter_factory::OcrAdapterFactory::get_active_engine_type(
                 &self.settings,
             );
+        let onnx_config_changed = updated.perf.gpu_backend != self.settings.perf.gpu_backend
+            || updated.perf.vram_limit_mb != self.settings.perf.vram_limit_mb
+            || updated.perf.worker_threads != self.settings.perf.worker_threads;
         let rebuild_ocr = current_engine_type != old_engine_type
-            || updated.perf.gpu_backend != self.settings.perf.gpu_backend
+            || onnx_config_changed
             || updated.ppocr_model != self.settings.ppocr_model;
         let rebuild_capture = updated.capture_method != self.settings.capture_method;
 
         let trans_behavior_changed = updated.trans_behavior != self.settings.trans_behavior;
+        let rules_or_glossary_changed = updated.regex_rules != self.settings.regex_rules
+            || updated.glossary_entries != self.settings.glossary_entries
+            || updated.enable_llm_ocr_correction != self.settings.enable_llm_ocr_correction;
+        let cache_limit_changed =
+            updated.perf.max_cache_entries != self.settings.perf.max_cache_entries;
         let realtime_changed = updated.realtime != self.settings.realtime;
         let txt_proc_changed = updated.txt_proc != self.settings.txt_proc;
         let img_proc_changed = updated.img_proc != self.settings.img_proc;
         let text_detector_changed = updated.text_detector != self.settings.text_detector;
+        let ocr_mode_changed = updated.ocr_mode != self.settings.ocr_mode;
+        let smart_merge_changed = updated.smart_merge != self.settings.smart_merge;
         let overlay_display_changed = updated.overlay_bg_color != self.settings.overlay_bg_color
             || updated.overlay_text_color != self.settings.overlay_text_color
             || updated.overlay_font_size != self.settings.overlay_font_size
+            || updated.overlay_auto_font_size != self.settings.overlay_auto_font_size
             || updated.overlay_padding != self.settings.overlay_padding
             || updated.overlay_corner_radius != self.settings.overlay_corner_radius
             || updated.overlay_text_align != self.settings.overlay_text_align
@@ -151,7 +173,7 @@ impl App {
             || updated.custom_openai_model != self.settings.custom_openai_model
             || trans_behavior_changed;
 
-        if text_detector_changed || updated.perf.gpu_backend != self.settings.perf.gpu_backend {
+        if text_detector_changed || onnx_config_changed {
             self.coordinator.invalidate_detectors();
         }
 
@@ -159,11 +181,16 @@ impl App {
         self.settings_save_pending = true;
         self.last_settings_update_ms = crate::core::utils::now_ms();
 
+        if cache_limit_changed {
+            self.enforce_cache_limits();
+        }
+
         if rebuild_trans {
             self.services.translator = create_translator(&self.settings);
             if trans_behavior_changed {
                 self.caches.translation.lock().clear();
                 self.caches.text_translation.lock().clear();
+                self.caches.block_translation.lock().clear();
             }
         }
         if rebuild_capture {
@@ -171,7 +198,14 @@ impl App {
             self.reprocess_pending = true;
             self.last_reprocess_update_ms = crate::core::utils::now_ms();
         }
-        if realtime_changed || txt_proc_changed || img_proc_changed || text_detector_changed {
+        if realtime_changed
+            || txt_proc_changed
+            || img_proc_changed
+            || text_detector_changed
+            || ocr_mode_changed
+            || smart_merge_changed
+            || rules_or_glossary_changed
+        {
             self.reprocess_pending = true;
             self.last_reprocess_update_ms = crate::core::utils::now_ms();
         } else if trans_behavior_changed {
@@ -180,6 +214,7 @@ impl App {
             }
             self.caches.translation.lock().clear();
             self.caches.text_translation.lock().clear();
+            self.caches.block_translation.lock().clear();
         }
 
         if rebuild_ocr {
@@ -191,6 +226,10 @@ impl App {
             if let Some(err) = err_opt {
                 self.err_handler.report_simple(err);
             }
+        }
+
+        if rebuild_ocr || text_detector_changed {
+            self.force_reprocess_all_slots();
         }
 
         if overlay_display_changed || img_proc_changed || text_detector_changed {
@@ -251,14 +290,13 @@ impl App {
             self.err_handler.clear_all();
         }
 
-        // 1a. Periodic cache cleanup based on memory_cleanup_interval_secs
-        let now = crate::core::utils::now_ms();
-        let last_cleanup = *self.caches.last_cleanup_time.lock();
-        let cleanup_interval_ms = self.settings.perf.memory_cleanup_interval_secs * 1000;
-        if now.saturating_sub(last_cleanup) >= cleanup_interval_ms {
-            self.enforce_cache_limits();
-            *self.caches.last_cleanup_time.lock() = now;
-            tracing::info!("Periodic cache cleanup completed");
+        // 1a. Handle Clear Cache trigger from Settings UI
+        if ctx
+            .data_mut(|d| d.remove_temp::<bool>(egui::Id::new("clear_cache_requested")))
+            .unwrap_or(false)
+        {
+            self.force_reprocess_all_slots();
+            self.settings_ctrl.reset_models_cache();
         }
 
         // 1b. Handle Download Triggers
@@ -266,7 +304,6 @@ impl App {
             self.model.lock().download_progress.is_downloading = true; // Force UI awake
             let actual_tx = self.downloads.progress_tx.clone();
             let ctx_clone = ctx.clone();
-            let model_clone = self.model.clone();
             // Capture the current in-memory ppocr_model so the correct suite is downloaded
             // even if the user hasn't saved settings yet.
             let ppocr_suite = self.settings.ppocr_model;
@@ -274,7 +311,10 @@ impl App {
             // DROPPING THE CURRENT ENGINE TO RELEASE FILE LOCKS!
             // If the user clicks Reinstall, the current engine might be locking the .onnx files.
             // By replacing it with WindowsOcr, the old engine's Arc drops and ONNX Runtime releases the file handles.
-            self.services.ocr_engine = std::sync::Arc::new(crate::adapters::ocr::windows_native_ocr_adapter::WindowsOcr::new());
+            if matches!(engine_type, crate::infrastructure::settings::OcrEngineType::MangaOCR | crate::infrastructure::settings::OcrEngineType::BuiltinPaddle) {
+                self.services.ocr_engine = std::sync::Arc::new(crate::adapters::ocr::windows_native_ocr_adapter::WindowsOcr::new());
+                self.force_reprocess_all_slots();
+            }
             // Also idle the pipeline slots just in case they were holding any references
             for slot in &mut self.slots_runtime {
                 slot.status = "Idle".to_string();
@@ -288,28 +328,33 @@ impl App {
                     // Relay task to wake up UI when progress updates
                     let proxy_handle = tokio::spawn(async move {
                         while let Some(msg) = proxy_rx.recv().await {
-                            model_clone.lock().download_progress = msg.clone();
                             let _ = actual_tx.send(msg);
                             ctx_clone.request_repaint();
                             ctx_clone.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
                         }
                     });
 
-                    match engine_type {
+                    let result = match engine_type {
                         crate::infrastructure::settings::OcrEngineType::MangaOCR => {
-                            let _ = crate::infrastructure::asset_download_manager::download_models(proxy_tx, true).await;
+                            crate::infrastructure::asset_download_manager::download_models(proxy_tx.clone(), true).await
                         }
                         crate::infrastructure::settings::OcrEngineType::BuiltinPaddle => {
-                            let _ = crate::infrastructure::asset_download_manager::download_ppocr_models(proxy_tx, true, ppocr_suite).await;
+                            crate::infrastructure::asset_download_manager::download_ppocr_models(proxy_tx.clone(), true, ppocr_suite).await
                         }
                         crate::infrastructure::settings::OcrEngineType::BubbleYOLO => {
-                            let _ = crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx, true).await;
+                            crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true).await
                         }
-                        crate::infrastructure::settings::OcrEngineType::CraftDetector => {
-                            let _ = crate::infrastructure::asset_download_manager::download_craft_model(proxy_tx, true).await;
-                        }
-                        _ => {}
+                        _ => Ok(())
+                    };
+                    if let Err(err) = result {
+                        let _ = proxy_tx.send(crate::core::types::DownloadProgress {
+                            current_file: "Model download failed".to_string(),
+                            progress: 0.0,
+                            is_downloading: false,
+                            error: Some(format!("{err:#}")),
+                        });
                     }
+                    drop(proxy_tx);
 
                     // Wait for the proxy task to process all pending messages before dropping the runtime
                     let _ = proxy_handle.await;
@@ -325,7 +370,7 @@ impl App {
             ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport")); // Wake up Settings window
 
             // If download just finished successfully, reload the engine
-            if was_downloading && !prog.is_downloading && prog.error.is_none() {
+            if was_downloading && !prog.is_downloading {
                 let factory_type =
                     crate::adapters::ocr::ocr_adapter_factory::OcrAdapterFactory::get_active_engine_type(
                         &self.settings,
@@ -344,6 +389,8 @@ impl App {
                         tracing::info!("{:?} reloaded successfully after download.", factory_type);
                     }
                 }
+                self.coordinator.invalidate_detectors();
+                self.force_reprocess_all_slots();
             }
 
             ctx.request_repaint();
@@ -355,15 +402,12 @@ impl App {
             &self.model,
             &mut self.slots_runtime,
             &self.err_handler,
-            &self.caches.translation,
             &self.settings,
         );
 
         if processed_any {
             ctx.request_repaint(); // Wake up main window immediately to start fade animation
         }
-
-
 
         self.coordinator.tick(
             &self.model,
@@ -373,6 +417,7 @@ impl App {
             &self.services.translator,
             &self.caches.translation,
             &self.caches.text_translation,
+            &self.caches.block_translation,
             &self.settings,
             &self.services.platform,
             ctx.clone(),
@@ -387,6 +432,14 @@ impl App {
 
         let settings_arc = self.settings_ctrl.begin_edit(&self.settings);
 
+        let cache_counts = (
+            self.caches.translation.lock().len(),
+            self.caches
+                .text_translation
+                .lock()
+                .len()
+                .saturating_add(self.caches.block_translation.lock().len()),
+        );
         let resp = show_settings_window(
             ctx,
             settings_arc.clone(),
@@ -395,6 +448,7 @@ impl App {
             self.downloads.trigger_tx.clone(),
             &self.slots_runtime,
             self.settings_sync_pending.clone(),
+            cache_counts,
         );
 
         let updated = settings_arc.lock().clone();
@@ -511,6 +565,18 @@ impl App {
                     cache.shift_remove_index(0);
                 }
                 tracing::info!("Trimmed text cache: removed {} oldest entries", to_remove);
+            }
+        }
+
+        // Trim per-block translation cache
+        {
+            let mut cache = self.caches.block_translation.lock();
+            if cache.len() > max_entries {
+                let to_remove = cache.len() - max_entries;
+                for _ in 0..to_remove {
+                    cache.shift_remove_index(0);
+                }
+                tracing::info!("Trimmed block cache: removed {} oldest entries", to_remove);
             }
         }
     }
@@ -684,24 +750,11 @@ impl eframe::App for App {
                             .on_hover_text(i18n.clear_cache_desc)
                             .clicked()
                         {
-                            for slot in &mut model.slots {
-                                slot.last_ocr_text.clear();
-                                slot.last_translation.clear();
-                                slot.stable_hash = 0;
-                                slot.next_tick_at_ms = 0;
-                                slot.pending_text.clear();
-                            }
-                            for runtime in &mut self.slots_runtime {
-                                runtime.last_hash = 0;
-                                runtime.first_unstable_at = 0;
-                                runtime.last_stable_ocr_text.clear();
-                                runtime.persistent_translation.lock().take();
-                                runtime.persistent_ocr_lines.lock().clear();
-                                runtime.persistent_trans_lines.lock().clear();
-                                runtime.recent_translations.clear();
-                            }
-                            self.caches.translation.lock().clear();
-                            self.caches.text_translation.lock().clear();
+                            Self::reset_slots_and_caches(
+                                &mut model,
+                                &mut self.slots_runtime,
+                                &mut self.caches,
+                            );
                             self.settings_ctrl.reset_models_cache();
                         }
                     });
@@ -842,5 +895,32 @@ impl eframe::App for App {
         if self.settings_save_pending {
             let _ = save_settings(&self.settings);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::user_interface::application_services::AppCaches;
+
+    #[test]
+    fn reprocess_invalidates_old_work_and_detaches_its_caches() {
+        let mut model = AppModel::new_default();
+        model.slots[0].last_translation = "old translation".into();
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        runtime[0].active_version = Some(0);
+        let mut caches = AppCaches {
+            translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
+            text_translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
+            block_translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
+        };
+        let old_cache = caches.block_translation.clone();
+        App::reset_slots_and_caches(&mut model, &mut runtime, &mut caches);
+        assert_eq!(model.slots[0].language_version, 1);
+        assert!(model.slots[0].last_translation.is_empty());
+        assert!(runtime[0].busy);
+        old_cache.lock().insert((42, None, "en".into()), "old".into());
+        assert!(caches.block_translation.lock().is_empty());
     }
 }

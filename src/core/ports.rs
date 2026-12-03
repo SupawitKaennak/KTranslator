@@ -19,7 +19,7 @@ pub struct OcrTextLine {
     #[allow(dead_code)] // kept for future text-wrapping / overflow detection
     pub w: f32,
     pub h: f32,
-    pub bubble_idx: Option<usize>, // Track parent YOLO/CRAFT bubble to prevent background merging
+    pub bubble_idx: Option<usize>, // Track parent YOLO bubble to prevent background merging
 }
 
 /// A block of OCR text grouped together (e.g. a paragraph or speech bubble).
@@ -45,6 +45,15 @@ pub trait OcrEngine: Send + Sync {
         frame: FrameRgba,
         lang_hint: Option<&LanguageTag>,
     ) -> anyhow::Result<Vec<OcrTextLine>>;
+
+    /// Recognize OCR lines and optionally return the language tag detected by the OCR engine.
+    fn recognize_lines_with_lang(
+        &self,
+        frame: FrameRgba,
+        lang_hint: Option<&LanguageTag>,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        Ok((self.recognize_lines(frame, lang_hint)?, None))
+    }
 }
 
 pub trait Translator: Send + Sync {

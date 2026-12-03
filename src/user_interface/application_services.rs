@@ -1,5 +1,7 @@
 use crate::core::ports::{FrameSource, OcrEngine, Translator};
-use crate::core::types::{DownloadProgress, TextTranslationCache, TranslationCache};
+use crate::core::types::{
+    BlockTranslationCache, DownloadProgress, TextTranslationCache, TranslationCache,
+};
 use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::OcrEngineType;
 use parking_lot::Mutex;
@@ -15,7 +17,7 @@ pub struct PipelineServices {
 pub struct AppCaches {
     pub translation: Arc<Mutex<TranslationCache>>,
     pub text_translation: Arc<Mutex<TextTranslationCache>>,
-    pub last_cleanup_time: Arc<Mutex<u64>>,
+    pub block_translation: Arc<Mutex<BlockTranslationCache>>,
 }
 
 pub struct DownloadManager {

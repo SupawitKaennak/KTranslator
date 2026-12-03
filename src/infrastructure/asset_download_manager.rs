@@ -63,22 +63,22 @@ pub const MANGA_MODELS: [ModelAsset<'static>; 10] = [
     },
 ];
 
-/// PP-OCRv5 Mobile models for Built-in PaddleOCR (det + rec + dict).
-/// Total ~15MB — covers Chinese+English with high accuracy.
+/// PP-OCRv6 Small models for Built-in PaddleOCR (det + rec + dict).
+/// Total ~30MB — latest PP-OCR models with improved accuracy.
 pub const PPOCR_MOBILE_MODELS: [ModelAsset<'static>; 3] = [
     ModelAsset {
-        name: "PP-OCRv4 Detection (Mobile)",
-        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/pp-ocrv4_mobile_det.onnx",
+        name: "PP-OCRv6 Detection (Small)",
+        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/pp-ocrv6_small_det.onnx",
         path: "models/ppocr/det.onnx",
     },
     ModelAsset {
-        name: "PP-OCRv5 Recognition (Mobile)",
-        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/pp-ocrv5_mobile_rec.onnx",
+        name: "PP-OCRv6 Recognition (Small)",
+        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/pp-ocrv6_small_rec.onnx",
         path: "models/ppocr/rec.onnx",
     },
     ModelAsset {
-        name: "PP-OCR Dictionary (Standard)",
-        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_dict.txt",
+        name: "PP-OCRv6 Dictionary",
+        url: "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_dict.txt",
         path: "models/ppocr/dict.txt",
     },
 ];
@@ -92,32 +92,23 @@ pub const BUBBLE_YOLO_MODEL: ModelAsset<'static> = ModelAsset {
     path: "models/bubble-yolo/yolo26n.onnx",
 };
 
-pub const CRAFT_TEXT_DETECTOR_MODEL: ModelAsset<'static> = ModelAsset {
-    name: "CRAFT Text Detector",
-    url: "https://huggingface.co/ml6team/craft-onnx/resolve/main/craft.onnx",
-    path: "models/craft/craft.onnx",
-};
-
 /// Generic helper to check if a model file exists and is large enough to be valid.
 pub fn check_model_exists(asset: &ModelAsset<'_>, min_bytes: u64) -> bool {
-    let mut p = PathBuf::from(asset.path);
+    let p = PathBuf::from(asset.path);
+    if fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > min_bytes) {
+        return true;
+    }
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
-            p = exe_dir.join(asset.path);
+            return fs::metadata(exe_dir.join(asset.path))
+                .is_ok_and(|m| m.is_file() && m.len() > min_bytes);
         }
     }
-    match fs::metadata(&p) {
-        Ok(m) => m.is_file() && m.len() > min_bytes,
-        Err(_) => false,
-    }
+    false
 }
 
 pub fn check_bubble_yolo_exists() -> bool {
     check_model_exists(&BUBBLE_YOLO_MODEL, 5 * 1024 * 1024)
-}
-
-pub fn check_craft_exists() -> bool {
-    check_model_exists(&CRAFT_TEXT_DETECTOR_MODEL, 1024 * 1024)
 }
 
 pub use crate::core::types::DownloadProgress;
@@ -193,7 +184,7 @@ async fn download_asset_list(
             asset.url
         };
 
-        let mut response = client.get(final_url).send().await?;
+        let mut response = client.get(final_url).send().await?.error_for_status()?;
         let total_size = response.content_length().unwrap_or(0);
 
         let mut file = fs::File::create(&dest_path)?;
@@ -292,23 +283,6 @@ pub async fn download_bubble_yolo_model(
     let _ = progress_tx
         .send(DownloadProgress {
             current_file: "Bubble YOLO model downloaded successfully!".to_string(),
-            progress: 1.0,
-            is_downloading: false,
-            error: None,
-        });
-
-    Ok(())
-}
-
-pub async fn download_craft_model(
-    progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
-    force: bool,
-) -> Result<()> {
-    download_asset_list(&[CRAFT_TEXT_DETECTOR_MODEL], &progress_tx, force).await?;
-
-    let _ = progress_tx
-        .send(DownloadProgress {
-            current_file: "CRAFT Text Detector model downloaded successfully!".to_string(),
             progress: 1.0,
             is_downloading: false,
             error: None,

@@ -13,6 +13,76 @@ use std::cmp::Ordering;
 
 use super::non_max_suppression_utils::{nms, DetectionBox};
 
+const REQUIRED_MODELS: [&str; 4] = [
+    "encoder_model.onnx",
+    "decoder_model.onnx",
+    "tokenizer.json",
+    "manga109_yolo_s.onnx",
+];
+
+fn resolve_models_dir_from(models_dir: &Path, exe_dir: Option<&Path>) -> Result<std::path::PathBuf> {
+    let mut candidates = vec![models_dir.to_path_buf()];
+    if let Some(exe_dir) = exe_dir {
+        let exe_relative = exe_dir.join(models_dir);
+        if !candidates.contains(&exe_relative) {
+            candidates.push(exe_relative);
+        }
+    }
+    if let Some(path) = find_complete_model_dir(&candidates) {
+        return Ok(path);
+    }
+    anyhow::bail!(
+        "Manga-OCR model files are incomplete. Download them in Settings > OCR. Checked: {}",
+        candidates.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+    )
+}
+
+fn find_complete_model_dir(candidates: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    candidates.iter().find(|path| {
+        REQUIRED_MODELS.iter().all(|file| path.join(file).is_file())
+    }).cloned()
+}
+
+pub fn resolve_models_dir(models_dir: &Path) -> Result<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok();
+    resolve_models_dir_from(models_dir, exe.as_deref().and_then(Path::parent))
+}
+
+#[cfg(test)]
+mod model_path_tests {
+    use super::*;
+
+    #[test]
+    fn skips_empty_or_incomplete_directory_in_favor_of_complete_directory() {
+        let base = std::env::temp_dir().join(format!("ktranslator-model-path-test-{}", std::process::id()));
+        let incomplete = base.join("cwd/models/manga-ocr");
+        let complete = base.join("exe/models/manga-ocr");
+        std::fs::create_dir_all(&incomplete).unwrap();
+        std::fs::create_dir_all(&complete).unwrap();
+        std::fs::write(incomplete.join(REQUIRED_MODELS[0]), b"partial").unwrap();
+        for name in REQUIRED_MODELS {
+            std::fs::write(complete.join(name), b"model").unwrap();
+        }
+        assert_eq!(find_complete_model_dir(&[incomplete.clone(), complete.clone()]), Some(complete));
+        assert_eq!(find_complete_model_dir(&[incomplete]), None);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the installed MangaOCR models and target/yolo-validation.png"]
+    fn installed_manga_models_run_ocr() {
+        let models = resolve_models_dir_from(Path::new("models/manga-ocr"), Some(Path::new("target/release"))).unwrap();
+        assert_eq!(models, Path::new("target/release/models/manga-ocr"));
+        let engine = OnnxMangaRecognizer::new(models, GpuBackend::Cpu, 0, 2);
+        engine.ensure_sessions().unwrap();
+        let image = image::open("target/yolo-validation.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        engine.recognize_lines(frame.clone(), None).unwrap();
+        let text = engine.recognize(frame, None).unwrap();
+        assert!(!text.trim().is_empty());
+    }
+}
+
 pub struct OnnxMangaRecognizer {
     encoder: Arc<Mutex<Option<Session>>>,
     decoder: Arc<Mutex<Option<Session>>>,
@@ -21,12 +91,18 @@ pub struct OnnxMangaRecognizer {
     models_dir: std::path::PathBuf,
     gpu_backend: GpuBackend,
     vram_limit_mb: u32,
+    worker_threads: usize,
     decoder_start_token_id: i64,
     eos_token_id: i64,
 }
 
 impl OnnxMangaRecognizer {
-    pub fn new<P: AsRef<Path>>(models_dir: P, gpu_backend: GpuBackend, vram_limit_mb: u32) -> Self {
+    pub fn new<P: AsRef<Path>>(
+        models_dir: P,
+        gpu_backend: GpuBackend,
+        vram_limit_mb: u32,
+        worker_threads: usize,
+    ) -> Self {
         Self {
             encoder: Arc::new(Mutex::new(None)),
             decoder: Arc::new(Mutex::new(None)),
@@ -35,6 +111,7 @@ impl OnnxMangaRecognizer {
             models_dir: models_dir.as_ref().to_path_buf(),
             gpu_backend,
             vram_limit_mb,
+            worker_threads,
             decoder_start_token_id: 2,
             eos_token_id: 3,
         }
@@ -51,48 +128,30 @@ impl OnnxMangaRecognizer {
             return Ok(());
         }
 
-        let mut resolved_path = self.models_dir.clone();
-
-        // 1. Try relative to CWD
-        if !resolved_path.exists() {
-            // 2. Try relative to EXE
-            if let Ok(exe_path) = std::env::current_exe() {
-                if let Some(exe_dir) = exe_path.parent() {
-                    let exe_relative = exe_dir.join(&self.models_dir);
-                    if exe_relative.exists() {
-                        resolved_path = exe_relative;
-                    }
-                }
-            }
-        }
+        let resolved_path = resolve_models_dir(&self.models_dir)?;
 
         let encoder_path = resolved_path.join("encoder_model.onnx");
         let decoder_path = resolved_path.join("decoder_model.onnx");
         let tokenizer_path = resolved_path.join("tokenizer.json");
         let yolo_path = resolved_path.join("manga109_yolo_s.onnx");
 
-        if !encoder_path.exists()
-            || !decoder_path.exists()
-            || !tokenizer_path.exists()
-            || !yolo_path.exists()
-        {
-            anyhow::bail!("Manga-OCR models not found. Please ensure the 'models' folder is present at {:?} or next to the .exe", resolved_path);
-        }
-
         let encoder = super::onnx_inference_engine::OnnxEngine::create_session(
             &encoder_path,
             self.gpu_backend,
             self.vram_limit_mb,
+            self.worker_threads,
         )?;
         let decoder = super::onnx_inference_engine::OnnxEngine::create_session(
             &decoder_path,
             self.gpu_backend,
             self.vram_limit_mb,
+            self.worker_threads,
         )?;
         let yolo = super::onnx_inference_engine::OnnxEngine::create_session(
             &yolo_path,
             self.gpu_backend,
             self.vram_limit_mb,
+            self.worker_threads,
         )?;
 
         let tokenizer = Tokenizer::from_file(tokenizer_path)
@@ -202,14 +261,11 @@ impl OnnxMangaRecognizer {
         );
 
         let mut nms_boxes = nms(boxes, 0.45);
-        // Only keep text class boxes with plausible manga text bubble dimensions
+        // A speech-bubble crop can be almost entirely text; do not reject large boxes.
         nms_boxes.retain(|b| {
             let box_w = b.x2 - b.x1;
             let box_h = b.y2 - b.y1;
-            // Text bubbles in manga are relatively small. Filter out oversized detections.
-            let is_bubble_size =
-                box_w > 15.0 && box_h > 15.0 && box_w < (orig_w * 0.40) && box_h < (orig_h * 0.50);
-            b.class_id == text_class_id && is_bubble_size
+            b.class_id == text_class_id && box_w > 5.0 && box_h > 5.0
         });
         tracing::debug!("YOLO final text boxes: {}", nms_boxes.len());
 
@@ -417,5 +473,19 @@ impl OcrEngine for OnnxMangaRecognizer {
         }
 
         Ok(result)
+    }
+
+    fn recognize_lines_with_lang(
+        &self,
+        frame: FrameRgba,
+        lang_hint: Option<&LanguageTag>,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        let lines = self.recognize_lines(frame, lang_hint)?;
+        let detected = if lines.is_empty() {
+            None
+        } else {
+            Some(LanguageTag("ja".to_string()))
+        };
+        Ok((lines, detected))
     }
 }

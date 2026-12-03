@@ -83,15 +83,9 @@ pub fn render_tab_ocr(
                     format!("Error: {}", err),
                 );
             }
-            let enc_p = "models/manga-ocr/encoder_model.onnx";
-            let dec_p = "models/manga-ocr/decoder_model.onnx";
-            let tok_p = "models/manga-ocr/tokenizer.json";
-            let yolo_p = "models/manga-ocr/manga109_yolo_s.onnx";
-
-            let models_exist = super::check_file_exists(enc_p)
-                && super::check_file_exists(dec_p)
-                && super::check_file_exists(tok_p)
-                && super::check_file_exists(yolo_p);
+            let models_exist = crate::adapters::ocr::manga_ocr_onnx_adapter::resolve_models_dir(
+                std::path::Path::new("models/manga-ocr"),
+            ).is_ok();
 
             if !models_exist {
                 ui.colored_label(
@@ -269,10 +263,6 @@ pub fn render_tab_ocr(
             .selected_text(match settings.text_detector {
                 crate::infrastructure::settings::TextDetectorMode::None => i18n.detector_none,
                 crate::infrastructure::settings::TextDetectorMode::YoloBubble => i18n.detector_yolo,
-                crate::infrastructure::settings::TextDetectorMode::CraftRegion => i18n.detector_craft,
-                crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid => {
-                    i18n.yolo_full_page_hybrid
-                }
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
@@ -285,21 +275,11 @@ pub fn render_tab_ocr(
                     crate::infrastructure::settings::TextDetectorMode::YoloBubble,
                     i18n.detector_yolo,
                 );
-                ui.selectable_value(
-                    &mut settings.text_detector,
-                    crate::infrastructure::settings::TextDetectorMode::CraftRegion,
-                    i18n.detector_craft,
-                );
-                ui.selectable_value(
-                    &mut settings.text_detector,
-                    crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid,
-                    i18n.yolo_full_page_hybrid,
-                );
             });
     });
 
     match settings.text_detector {
-        crate::infrastructure::settings::TextDetectorMode::YoloBubble | crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid => {
+        crate::infrastructure::settings::TextDetectorMode::YoloBubble => {
             let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
             if !exists {
                 ui.add_space(8.0);
@@ -332,43 +312,6 @@ pub fn render_tab_ocr(
                 ui.colored_label(
                     egui::Color32::from_rgb(0, 180, 50),
                     "✅ YOLO Speech Bubble model installed.",
-                );
-            }
-        }
-        crate::infrastructure::settings::TextDetectorMode::CraftRegion => {
-            let exists = crate::infrastructure::asset_download_manager::check_craft_exists();
-            if !exists {
-                ui.add_space(8.0);
-                if download_progress.is_downloading
-                    && download_progress.current_file.contains("CRAFT")
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!(
-                            "Downloading model: {}",
-                            download_progress.current_file
-                        ));
-                    });
-                    ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(235, 120, 0),
-                            "⚠ CRAFT Text Detector model is not installed.",
-                        );
-                        if ui.button("Download (83MB)").clicked() {
-                            let _ = download_trigger_tx.send(
-                                crate::infrastructure::settings::OcrEngineType::CraftDetector,
-                            );
-                            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                        }
-                    });
-                }
-            } else {
-                ui.add_space(8.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(0, 180, 50),
-                    "✅ CRAFT Text Detector model installed.",
                 );
             }
         }

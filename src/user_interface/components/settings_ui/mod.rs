@@ -66,6 +66,7 @@ pub fn show_settings_window(
     download_trigger_tx: std::sync::mpsc::Sender<crate::infrastructure::settings::OcrEngineType>,
     slots_runtime: &[crate::core::region_slot_state::SlotRuntimeState],
     settings_sync_pending: Arc<std::sync::atomic::AtomicBool>,
+    cache_counts: (usize, usize),
 ) -> SettingsWindowResponse {
     let close_flag = Arc::new(AtomicBool::new(false));
 
@@ -181,7 +182,9 @@ pub fn show_settings_window(
                     SettingsTab::TranslationBehavior => {
                         render_tab_translation_behavior(ui, &mut settings, i18n)
                     }
-                    SettingsTab::Performance => render_tab_performance(ui, &mut settings, i18n),
+                    SettingsTab::Performance => {
+                        render_tab_performance(ui, &mut settings, i18n, cache_counts)
+                    }
                     SettingsTab::Ocr => render_tab_ocr(
                         ui,
                         &mut settings,

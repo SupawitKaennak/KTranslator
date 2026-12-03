@@ -12,6 +12,209 @@ fn snap_logical(px: f32, ppp: f32) -> f32 {
     physical_px_to_logical_points(px, ppp)
 }
 
+fn available_text_area(base: egui::Rect, viewport: egui::Rect, others: &[egui::Rect]) -> egui::Rect {
+    let mut area = viewport;
+    for other in others {
+        let overlap_y = other.top() < base.bottom() && other.bottom() > base.top();
+        let overlap_x = other.left() < base.right() && other.right() > base.left();
+        let separate_horizontally = if !overlap_x && !overlap_y {
+            let dx = (other.center().x - base.center().x).abs() / (base.width() + other.width()).max(1.0);
+            let dy = (other.center().y - base.center().y).abs() / (base.height() + other.height()).max(1.0);
+            dx >= dy
+        } else { overlap_y };
+        let separate_vertically = if !overlap_x && !overlap_y { !separate_horizontally } else { overlap_x };
+        if separate_horizontally && other.left() >= base.right() {
+            area.max.x = area.max.x.min((base.right() + other.left()) * 0.5);
+        } else if separate_horizontally && other.right() <= base.left() {
+            area.min.x = area.min.x.max((base.left() + other.right()) * 0.5);
+        }
+        if separate_vertically && other.top() >= base.bottom() {
+            area.max.y = area.max.y.min((base.bottom() + other.top()) * 0.5);
+        } else if separate_vertically && other.bottom() <= base.top() {
+            area.min.y = area.min.y.max((base.top() + other.bottom()) * 0.5);
+        }
+    }
+    if area.is_positive() { area } else { viewport }
+}
+
+fn auto_font_limit(lines: &[crate::core::ports::OcrTextLine], ppp: f32, max_font: f32) -> f32 {
+    let mut sizes: Vec<f32> = lines.iter().map(|line| line.w.min(line.h) / ppp.max(0.1))
+        .filter(|size| size.is_finite() && *size > 0.0).collect();
+    sizes.sort_by(f32::total_cmp);
+    let source = sizes.get(sizes.len() / 2).copied().unwrap_or(max_font);
+    (source * 1.1).clamp(6.0, max_font.max(6.0))
+}
+
+fn fit_rect(center: egui::Pos2, size: egui::Vec2, bounds: egui::Rect) -> egui::Rect {
+    let size = size.min(bounds.size()).max(egui::Vec2::ZERO);
+    let half = size * 0.5;
+    let center = egui::pos2(
+        center.x.clamp(bounds.left() + half.x, bounds.right() - half.x),
+        center.y.clamp(bounds.top() + half.y, bounds.bottom() - half.y),
+    );
+    egui::Rect::from_center_size(center, size)
+}
+
+// egui does not treat zero-width spaces or word joiners as line-break rules.
+// Break at our Thai cluster boundaries before passing text to its layout engine.
+fn wrap_thai_for_width(text: &str, width: f32, mut char_width: impl FnMut(char) -> f32) -> String {
+    let mut result = String::new();
+    let mut token = String::new();
+    let mut row_width = 0.0;
+    let mut flush = |token: &mut String, result: &mut String, row_width: &mut f32| {
+        if token.is_empty() { return; }
+        let token_width: f32 = token.chars().map(&mut char_width).sum();
+        if *row_width > 0.0 && *row_width + token_width > width {
+            while result.ends_with(' ') { result.pop(); }
+            result.push('\n');
+            *row_width = 0.0;
+            if token == " " {
+                token.clear();
+                return;
+            }
+        }
+        result.push_str(token);
+        *row_width += token_width;
+        token.clear();
+    };
+    for ch in text.chars() {
+        match ch {
+            '\u{200B}' => flush(&mut token, &mut result, &mut row_width),
+            '\n' => {
+                flush(&mut token, &mut result, &mut row_width);
+                result.push('\n');
+                row_width = 0.0;
+            }
+            ' ' => {
+                flush(&mut token, &mut result, &mut row_width);
+                if row_width > 0.0 {
+                    token.push(' ');
+                    flush(&mut token, &mut result, &mut row_width);
+                }
+            }
+            _ => token.push(ch),
+        }
+    }
+    flush(&mut token, &mut result, &mut row_width);
+    result
+}
+
+fn fit_text(
+    ctx: &egui::Context,
+    text: &str,
+    area: egui::Vec2,
+    max_font: f32,
+    color: egui::Color32,
+    align: egui::Align,
+) -> Arc<egui::Galley> {
+    let thai = text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+    let layout = |size, max_rows| ctx.fonts(|fonts| {
+        let font = egui::FontId::proportional(size);
+        let (display_text, wrap_width) = if thai {
+            (wrap_thai_for_width(text, area.x.max(1.0), |c| fonts.glyph_width(&font, c)), f32::INFINITY)
+        } else {
+            (text.to_owned(), area.x.max(1.0))
+        };
+        let mut job = egui::text::LayoutJob::simple(display_text, font, color, wrap_width);
+        job.wrap.break_anywhere = false;
+        job.wrap.max_rows = max_rows;
+        job.halign = align;
+        fonts.layout_job(job)
+    });
+    let mut low = 6.0_f32.min(max_font);
+    let mut high = max_font.max(low);
+    let mut best = layout(low, usize::MAX);
+    for _ in 0..8 {
+        let size = (low + high) * 0.5;
+        let candidate = layout(size, usize::MAX);
+        if candidate.size().x <= area.x + 0.5 && candidate.size().y <= area.y + 0.5 {
+            low = size;
+            best = candidate;
+        } else {
+            high = size;
+        }
+    }
+    if best.size().y > area.y + 0.5 && !best.rows.is_empty() {
+        let row_height = best.size().y / best.rows.len() as f32;
+        let max_rows = (area.y / row_height.max(1.0)).floor().max(1.0) as usize;
+        return layout(low, max_rows);
+    }
+    best
+}
+
+#[cfg(test)]
+mod auto_layout_tests {
+    use super::*;
+
+    #[test]
+    fn neighboring_text_limits_the_available_area() {
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 200.0));
+        let base = egui::Rect::from_min_max(egui::pos2(40.0, 40.0), egui::pos2(80.0, 80.0));
+        let neighbor = egui::Rect::from_min_max(egui::pos2(100.0, 40.0), egui::pos2(140.0, 80.0));
+        let area = available_text_area(base, viewport, &[neighbor]);
+        assert_eq!(area.right(), 90.0);
+        let fitted = fit_rect(base.center(), egui::vec2(120.0, 80.0), area);
+        assert!(fitted.right() <= neighbor.left());
+        assert!(viewport.contains_rect(fitted));
+
+        let diagonal = egui::Rect::from_min_max(egui::pos2(105.0, 110.0), egui::pos2(145.0, 150.0));
+        let a = available_text_area(base, viewport, &[diagonal]);
+        let b = available_text_area(diagonal, viewport, &[base]);
+        let a = fit_rect(base.center(), egui::vec2(200.0, 150.0), a);
+        let b = fit_rect(diagonal.center(), egui::vec2(200.0, 150.0), b);
+        assert!(!a.intersects(b) || a.intersect(b).area() == 0.0);
+    }
+
+    #[test]
+    fn font_size_respects_source_and_available_area() {
+        let line = crate::core::ports::OcrTextLine { w: 12.0, h: 80.0, ..Default::default() };
+        assert!((auto_font_limit(&[line], 1.0, 40.0) - 13.2).abs() < 0.01);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let galley = fit_text(ctx, "A compact text block", egui::vec2(90.0, 35.0), 20.0, egui::Color32::WHITE, egui::Align::Center);
+            assert!(galley.size().x <= 90.5);
+            assert!(galley.size().y <= 35.5);
+            assert!(galley.rect.center().x.abs() < 0.1);
+            let overflow = fit_text(ctx, &"long translation ".repeat(40), egui::vec2(40.0, 20.0), 12.0, egui::Color32::WHITE, egui::Align::Min);
+            assert!(overflow.elided);
+            assert!(overflow.size().y <= 20.5);
+        });
+    }
+
+    #[test]
+    fn thai_line_breaks_do_not_split_combining_clusters() {
+        let text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text("แม่น้ำ เด็กเล่นแล้ว");
+        let wrapped = wrap_thai_for_width(&text, 3.0, |ch| if ch == '\u{2060}' { 0.0 } else { 1.0 });
+        assert!(wrapped.contains('\n'));
+        assert!(!wrapped.contains("\n\u{2060}"));
+        assert!(!wrapped.contains("\u{2060}\n"));
+        for line in wrapped.lines() {
+            let first = line.chars().next().unwrap();
+            let last = line.chars().last().unwrap();
+            assert!(!matches!(first as u32, 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e));
+            assert!(!matches!(last as u32, 0x0e40..=0x0e44));
+        }
+    }
+
+    #[test]
+    fn thai_galley_wraps_with_real_fonts_and_preserves_clusters() {
+        let ctx = egui::Context::default();
+        crate::user_interface::font_loader_setup::setup_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text("แม่น้ำ เด็กเล่นแล้ว ภาษาไทย");
+            let galley = fit_text(ctx, &text, egui::vec2(38.0, 180.0), 12.0, egui::Color32::WHITE, egui::Align::Center);
+            assert!(galley.rows.len() > 1);
+            for row in &galley.rows {
+                let line = row.text();
+                if let Some(first) = line.chars().next() {
+                    assert!(!matches!(first as u32, 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e));
+                }
+            }
+            assert!(galley.size().x <= 38.5);
+        });
+    }
+}
+
 /// Renders the transparent overlay window for a specific translation region.
 pub fn render_overlay_viewport(
     ctx: &egui::Context,
@@ -239,9 +442,7 @@ pub fn render_overlay_viewport(
                                     continue;
                                 }
 
-                                let chunks = crate::core::usecases::text_formatting_usecase::TextFormatter::create_chunks(&trans, block_lines.len());
-                                let raw_text = chunks.join("\n");
-                                let full_text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text(&raw_text);
+                                let full_text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text(&trans);
 
                                 // Compute the tight bounding box of the OCR text characters
                                 let mut text_union_rect: Option<egui::Rect> = None;
@@ -254,7 +455,7 @@ pub fn render_overlay_viewport(
                                 }
 
                                 if let Some(base_rect) = text_union_rect {
-                                    // 1. Try to find a matching YOLO/CRAFT bubble
+                                    // 1. Try to find a matching YOLO bubble
                                     let mut matched_bubble_rect: Option<egui::Rect> = None;
 
                                     // Primary: Use exact bubble index if available
@@ -303,7 +504,38 @@ pub fn render_overlay_viewport(
                                         }
                                     };
 
-                                    if is_bubble_mode {
+                                    if overlay_settings.overlay_auto_font_size {
+                                        let other_rects: Vec<egui::Rect> = ocr_lines.iter().enumerate()
+                                            .filter(|(index, _)| *index < idx || *index >= j)
+                                            .map(|(_, line)| egui::Rect::from_min_size(
+                                                egui::pos2(line.x / ppp, line.y / ppp),
+                                                egui::vec2(line.w / ppp, line.h / ppp),
+                                            )).collect();
+                                        let available = available_text_area(base_rect, full_rect, &other_rects);
+                                        let max_font = auto_font_limit(&block_lines, ppp, overlay_settings.overlay_font_size);
+                                        let desired_w = final_bg_rect.width().max(max_font * 5.0).min(available.width());
+                                        let estimate = fit_text(ctx, &full_text, egui::vec2((desired_w - overlay_padding * 2.0).max(1.0), 100_000.0), max_font, block_text_color, egui::Align::Min);
+                                        let height_limit = (base_rect.height() * 1.5).max(max_font * 6.0 + overlay_padding * 2.0);
+                                        let desired_h = final_bg_rect.height().max(estimate.size().y + overlay_padding * 2.0).min(height_limit).min(available.height());
+                                        final_bg_rect = fit_rect(final_bg_rect.center(), egui::vec2(desired_w, desired_h), available);
+                                        let padding = overlay_padding.min(final_bg_rect.width().min(final_bg_rect.height()).max(0.0) * 0.2);
+                                        let content = (final_bg_rect.size() - egui::vec2(padding * 2.0, padding * 2.0)).max(egui::vec2(1.0, 1.0));
+                                        let align = match overlay_settings.overlay_text_align {
+                                            crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
+                                            crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
+                                            crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
+                                        };
+                                        let galley = fit_text(ctx, &full_text, content, max_font, block_text_color, align);
+                                        painter.rect_filled(final_bg_rect, overlay_corner_radius, block_bg_color);
+                                        last_bottom_y = last_bottom_y.max(final_bg_rect.max.y);
+                                        let x = match align {
+                                            egui::Align::Min => final_bg_rect.left() + padding,
+                                            egui::Align::Center => final_bg_rect.center().x,
+                                            egui::Align::Max => final_bg_rect.right() - padding,
+                                        };
+                                        let y = final_bg_rect.center().y - galley.size().y / 2.0;
+                                        painter.with_clip_rect(final_bg_rect).galley(egui::pos2(x, y), galley, block_text_color);
+                                    } else if is_bubble_mode {
                                         // --- Unified / Bubble Mode ---
                                         let bg_w = final_bg_rect.width().max(50.0);
                                         let font_size = overlay_settings.overlay_font_size;
