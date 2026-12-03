@@ -1,8 +1,6 @@
 <p align="center">
   <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
 </p>
-<hr>
-
 # KTranslator
 [ภาษาไทย (Thai)](#thai) | [English](#english)
 
