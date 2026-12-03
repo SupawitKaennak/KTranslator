@@ -1,7 +1,7 @@
 # KTranslator
 [ภาษาไทย (Thai)](#thai) | [English](#english)
 <hr>
-<p align="center">
+<p align="left">
   <img width="512" height="512" alt="icon" src="https://github.com/user-attachments/assets/0083580c-94c2-430b-9cd4-0f76de559b88" />
 </p>
 <hr>
