@@ -17,9 +17,6 @@ use crate::core::{
 
 /// Force-proceed threshold: if a frame has been unstable for this long, proceed anyway.
 const FORCE_PROCEED_MS: u64 = 800;
-/// Minimum stable duration before debounce allows OCR/translation to proceed.
-
-
 /// Orchestrates the end-to-end screen translation flow for a single frame.
 /// Decouples raw infrastructure access and hashing from task concurrency.
 pub struct TranslationPipeline;
@@ -195,7 +192,7 @@ impl TranslationPipeline {
         });
         ctx.request_repaint();
 
-        let (mut grouped_ocr_lines, yolo_bubbles, _bubble_detection_successful, detected_ocr_lang) =
+        let (mut grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
             crate::core::usecases::pipeline_ocr::perform_ocr(
                 &frame,
                 &ocr_engine,
@@ -835,13 +832,6 @@ mod tests {
 
     struct MockOcr(Mutex<Vec<Vec<OcrTextLine>>>);
     impl OcrEngine for MockOcr {
-        fn recognize(
-            &self,
-            _frame: FrameRgba,
-            _lang_hint: Option<&LanguageTag>,
-        ) -> anyhow::Result<String> {
-            Ok(String::new())
-        }
         fn recognize_lines(
             &self,
             _frame: FrameRgba,

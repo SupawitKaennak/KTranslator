@@ -767,6 +767,6 @@ mod tests {
 
         assert!(!ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2.clone()], &[], &[]));
         assert!(ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2_moved], &[], &[]));
-        assert!(ResultDispatcher::has_layout_shifted(&[l1.clone()], &[l1.clone()], &[], &[l2]));
+        assert!(ResultDispatcher::has_layout_shifted(std::slice::from_ref(&l1), std::slice::from_ref(&l1), &[], &[l2]));
     }
 }

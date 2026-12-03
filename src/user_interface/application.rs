@@ -11,7 +11,7 @@ use crate::{
     },
     infrastructure::settings::{save_settings, Settings},
     user_interface::{
-        components::{region_slot_panel::render_slot_item, settings_ui::show_settings_window},
+        components::{region_slot_panel::render_slot_item, settings_ui::{show_settings_window, SettingsViewportData}},
         i18n::get_i18n,
         live_frame,
         region_selection_overlay::{run_region_viewport, RegionOutcome, RegionOverlayState},
@@ -446,9 +446,8 @@ impl App {
             &self.settings_ctrl,
             self.model.clone(),
             self.downloads.trigger_tx.clone(),
-            &self.slots_runtime,
+            SettingsViewportData { slots_runtime: &self.slots_runtime, cache_counts },
             self.settings_sync_pending.clone(),
-            cache_counts,
         );
 
         let updated = settings_arc.lock().clone();
@@ -873,9 +872,7 @@ impl eframe::App for App {
         // which was causing severe lock contention, stuttering, and eventual GPU deadlocks.
         if should_sync_children || self.show_settings {
             let m = self.model.lock();
-            let num_slots = m.slots.len();
-            for i in 0..num_slots {
-                let slot = &m.slots[i];
+            for (i, slot) in m.slots.iter().enumerate() {
                 if slot.enabled {
                     if slot.show_frame && slot.rect.is_some() {
                         ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!("frame_live_{}", i)));

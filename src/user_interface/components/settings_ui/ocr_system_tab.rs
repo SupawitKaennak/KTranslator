@@ -278,43 +278,40 @@ pub fn render_tab_ocr(
             });
     });
 
-    match settings.text_detector {
-        crate::infrastructure::settings::TextDetectorMode::YoloBubble => {
-            let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
-            if !exists {
-                ui.add_space(8.0);
-                if download_progress.is_downloading
-                    && download_progress.current_file.contains("Bubble")
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!(
-                            "Downloading model: {}",
-                            download_progress.current_file
-                        ));
-                    });
-                    ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(235, 120, 0),
-                            "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
-                        );
-                        if ui.button("Download (6MB)").clicked() {
-                            let _ = download_trigger_tx
-                                .send(crate::infrastructure::settings::OcrEngineType::BubbleYOLO);
-                            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                        }
-                    });
-                }
+    if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
+        let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
+        if !exists {
+            ui.add_space(8.0);
+            if download_progress.is_downloading
+                && download_progress.current_file.contains("Bubble")
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!(
+                        "Downloading model: {}",
+                        download_progress.current_file
+                    ));
+                });
+                ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
             } else {
-                ui.add_space(8.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(0, 180, 50),
-                    "✅ YOLO Speech Bubble model installed.",
-                );
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(235, 120, 0),
+                        "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
+                    );
+                    if ui.button("Download (6MB)").clicked() {
+                        let _ = download_trigger_tx
+                            .send(crate::infrastructure::settings::OcrEngineType::BubbleYOLO);
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                });
             }
+        } else {
+            ui.add_space(8.0);
+            ui.colored_label(
+                egui::Color32::from_rgb(0, 180, 50),
+                "✅ YOLO Speech Bubble model installed.",
+            );
         }
-        _ => {}
     }
 }

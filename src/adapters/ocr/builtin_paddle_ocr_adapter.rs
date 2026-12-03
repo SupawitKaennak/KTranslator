@@ -12,9 +12,9 @@ use crate::infrastructure::settings::PpocrModelSuite;
 /// Unlike PaddleOcr (subprocess), this runs the detection+recognition models
 /// directly in-process via ONNX Runtime, eliminating IPC overhead (~125ms).
 pub struct BuiltinPaddleOcr {
-    pipeline: Arc<Mutex<Option<(oar_ocr::oarocr::OAROCR, PpocrModelSuite)>>>,
+    pipeline: Arc<Mutex<Option<oar_ocr::oarocr::OAROCR>>>,
     models_dir: String,
-    model_suite: Arc<Mutex<PpocrModelSuite>>,
+    model_suite: PpocrModelSuite,
     gpu_backend: crate::infrastructure::settings::GpuBackend,
     vram_limit_mb: u32,
     worker_threads: usize,
@@ -31,32 +31,19 @@ impl BuiltinPaddleOcr {
         Self {
             pipeline: Arc::new(Mutex::new(None)),
             models_dir,
-            model_suite: Arc::new(Mutex::new(model_suite)),
+            model_suite,
             gpu_backend,
             vram_limit_mb,
             worker_threads,
         }
     }
 
-    /// Update the model suite when settings change (called from factory).
-    #[allow(dead_code)]
-    pub fn set_model_suite(&self, suite: PpocrModelSuite) {
-        *self.model_suite.lock() = suite;
-    }
-
     fn ensure_pipeline(&self) -> anyhow::Result<()> {
-        let current_suite = { *self.model_suite.lock() };
+        let current_suite = self.model_suite;
         let mut guard = self.pipeline.lock();
 
-        if let Some((_, active_suite)) = guard.as_ref() {
-            if *active_suite == current_suite {
-                return Ok(());
-            }
-            tracing::info!(
-                "Active PaddleOCR model suite changed from {:?} to {:?}. Invalidating cached pipeline...",
-                active_suite, current_suite
-            );
-            *guard = None; // Invalidate the cached pipeline to force reload
+        if guard.is_some() {
+            return Ok(());
         }
 
         let folder_name = current_suite.folder_name();
@@ -168,7 +155,7 @@ impl BuiltinPaddleOcr {
                 ))
             })?;
 
-        *guard = Some((pipeline, current_suite));
+        *guard = Some(pipeline);
         tracing::info!(
             "Built-in PaddleOCR pipeline ready with {:?} GPU backend for {:?}",
             self.gpu_backend,
@@ -179,19 +166,6 @@ impl BuiltinPaddleOcr {
 }
 
 impl OcrEngine for BuiltinPaddleOcr {
-    fn recognize(
-        &self,
-        frame: FrameRgba,
-        lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
-        let lines = self.recognize_lines(frame, lang_hint)?;
-        Ok(lines
-            .iter()
-            .map(|l| l.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-
     fn recognize_lines(
         &self,
         frame: FrameRgba,
@@ -206,7 +180,7 @@ impl OcrEngine for BuiltinPaddleOcr {
         let pixel_count = (frame.width * frame.height) as usize;
         let mut rgb_data = Vec::with_capacity(pixel_count * 3);
 
-        for chunk in src_data.chunks_exact(4) {
+        for chunk in src_data.as_chunks::<4>().0 {
             rgb_data.push(chunk[0]);
             rgb_data.push(chunk[1]);
             rgb_data.push(chunk[2]);
@@ -226,7 +200,7 @@ impl OcrEngine for BuiltinPaddleOcr {
 
         // Run OCR pipeline — predict() takes Vec<ImageBuffer<Rgb<u8>>>
         let guard = self.pipeline.lock();
-        let (pipeline, _) = guard.as_ref().ok_or_else(|| {
+        let pipeline = guard.as_ref().ok_or_else(|| {
             anyhow::anyhow!("BuiltinPaddleOcr pipeline not initialized".to_string())
         })?;
         let results = pipeline.predict(vec![rgb_img]).map_err(|e| {

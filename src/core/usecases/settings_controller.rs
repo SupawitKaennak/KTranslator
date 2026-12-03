@@ -19,8 +19,6 @@ pub struct SettingsController {
     pub deepseek_fetching: Arc<Mutex<bool>>,
     pub lm_studio_models: Arc<Mutex<Vec<String>>>,
     pub lm_studio_fetching: Arc<Mutex<bool>>,
-    #[allow(dead_code)]
-    pub custom_openai_error: Arc<Mutex<Option<String>>>,
 }
 
 impl SettingsController {
@@ -39,7 +37,6 @@ impl SettingsController {
             deepseek_fetching: Arc::new(Mutex::new(false)),
             lm_studio_models: Arc::new(Mutex::new(Vec::new())),
             lm_studio_fetching: Arc::new(Mutex::new(false)),
-            custom_openai_error: Arc::new(Mutex::new(None)),
         }
     }
 

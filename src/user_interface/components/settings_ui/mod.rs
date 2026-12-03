@@ -56,6 +56,12 @@ enum SettingsTab {
     Debugging,
 }
 
+/// Runtime information shown in the settings viewport.
+pub struct SettingsViewportData<'a> {
+    pub slots_runtime: &'a [crate::core::region_slot_state::SlotRuntimeState],
+    pub cache_counts: (usize, usize),
+}
+
 /// Renders the settings viewport with vertical tabs.
 /// Returns a response indicating if save or close was requested.
 pub fn show_settings_window(
@@ -64,9 +70,8 @@ pub fn show_settings_window(
     ctrl: &crate::core::usecases::settings_controller::SettingsController,
     model_arc: Arc<Mutex<crate::core::region_slot_state::AppModel>>,
     download_trigger_tx: std::sync::mpsc::Sender<crate::infrastructure::settings::OcrEngineType>,
-    slots_runtime: &[crate::core::region_slot_state::SlotRuntimeState],
+    viewport_data: SettingsViewportData<'_>,
     settings_sync_pending: Arc<std::sync::atomic::AtomicBool>,
-    cache_counts: (usize, usize),
 ) -> SettingsWindowResponse {
     let close_flag = Arc::new(AtomicBool::new(false));
 
@@ -77,11 +82,11 @@ pub fn show_settings_window(
     let sync_flag = settings_sync_pending.clone();
 
     // Extract the pristine captured frame from the first active slot that has one
-    let sample_frame = slots_runtime
+    let sample_frame = viewport_data.slots_runtime
         .iter()
         .find_map(|slot| slot.last_frame.lock().clone());
 
-    let debug_infos: Vec<SlotDebugInfo> = slots_runtime
+    let debug_infos: Vec<SlotDebugInfo> = viewport_data.slots_runtime
         .iter()
         .map(|slot| SlotDebugInfo {
             status: slot.status.clone(),
@@ -93,6 +98,7 @@ pub fn show_settings_window(
             processing: slot.processing,
         })
         .collect();
+    let cache_counts = viewport_data.cache_counts;
 
     let viewport_id = egui::ViewportId::from_hash_of("settings_viewport");
 

@@ -19,58 +19,6 @@ pub struct YoloBubbleDetector {
     worker_threads: usize,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires target/yolo-validation.onnx and target/yolo-validation.png"]
-    fn real_model_runs_on_non_square_frame() {
-        let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
-            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
-        ).unwrap();
-        let detector = YoloBubbleDetector {
-            session: Arc::new(Mutex::new(Some(session))),
-            gpu_backend: GpuBackend::Cpu,
-            vram_limit_mb: 0,
-            worker_threads: 2,
-        };
-        let image = DynamicImage::new_rgb8(640, 360);
-        assert!(detector.detect_bubbles(&image).is_ok());
-        let example = image::open("target/yolo-validation.png").unwrap();
-        let boxes = detector.detect_bubbles(&example).unwrap();
-        assert!(!boxes.is_empty(), "speech bubbles should be detected in the example image");
-        assert!(boxes.iter().all(|b| b.x1 >= 0.0 && b.y1 >= 0.0 && b.x2 <= example.width() as f32 && b.y2 <= example.height() as f32));
-    }
-
-    #[test]
-    #[ignore = "requires validation assets and an English Windows OCR language pack"]
-    fn real_model_and_windows_ocr_process_bubble_crops() {
-        use crate::core::ports::{FrameRgba, OcrEngine};
-        use crate::core::types::LanguageTag;
-        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
-        let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
-            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
-        ).unwrap();
-        let detector = Arc::new(YoloBubbleDetector {
-            session: Arc::new(Mutex::new(Some(session))),
-            gpu_backend: GpuBackend::Cpu,
-            vram_limit_mb: 0,
-            worker_threads: 2,
-        });
-        let image = image::open("target/yolo-validation.png").unwrap().to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
-        let engine: Arc<dyn OcrEngine> = Arc::new(super::super::windows_native_ocr_adapter::WindowsOcr::new());
-        let (groups, boxes, detected, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
-            &frame, &engine, Some(&LanguageTag("en".into())), Some(&detector),
-            TextDetectorMode::YoloBubble, &ImageProcessingSettings::default(), false,
-        ).unwrap();
-        assert!(detected && !boxes.is_empty());
-        assert!(groups.iter().flatten().any(|line| !line.text.trim().is_empty()));
-        assert!(groups.iter().flatten().all(|line| line.bubble_idx.is_some()));
-    }
-}
-
 impl YoloBubbleDetector {
     pub fn new(gpu_backend: GpuBackend, vram_limit_mb: u32, worker_threads: usize) -> Self {
         Self {
@@ -290,5 +238,57 @@ impl YoloBubbleDetector {
         });
 
         Ok(boxes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires target/yolo-validation.onnx and target/yolo-validation.png"]
+    fn real_model_runs_on_non_square_frame() {
+        let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
+            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
+        ).unwrap();
+        let detector = YoloBubbleDetector {
+            session: Arc::new(Mutex::new(Some(session))),
+            gpu_backend: GpuBackend::Cpu,
+            vram_limit_mb: 0,
+            worker_threads: 2,
+        };
+        let image = DynamicImage::new_rgb8(640, 360);
+        assert!(detector.detect_bubbles(&image).is_ok());
+        let example = image::open("target/yolo-validation.png").unwrap();
+        let boxes = detector.detect_bubbles(&example).unwrap();
+        assert!(!boxes.is_empty(), "speech bubbles should be detected in the example image");
+        assert!(boxes.iter().all(|b| b.x1 >= 0.0 && b.y1 >= 0.0 && b.x2 <= example.width() as f32 && b.y2 <= example.height() as f32));
+    }
+
+    #[test]
+    #[ignore = "requires validation assets and an English Windows OCR language pack"]
+    fn real_model_and_windows_ocr_process_bubble_crops() {
+        use crate::core::ports::{FrameRgba, OcrEngine};
+        use crate::core::types::LanguageTag;
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
+        let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
+            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
+        ).unwrap();
+        let detector = Arc::new(YoloBubbleDetector {
+            session: Arc::new(Mutex::new(Some(session))),
+            gpu_backend: GpuBackend::Cpu,
+            vram_limit_mb: 0,
+            worker_threads: 2,
+        });
+        let image = image::open("target/yolo-validation.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let engine: Arc<dyn OcrEngine> = Arc::new(super::super::windows_native_ocr_adapter::WindowsOcr::new());
+        let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+            &frame, &engine, Some(&LanguageTag("en".into())), Some(&detector),
+            TextDetectorMode::YoloBubble, &ImageProcessingSettings::default(), false,
+        ).unwrap();
+        assert!(!boxes.is_empty());
+        assert!(groups.iter().flatten().any(|line| !line.text.trim().is_empty()));
+        assert!(groups.iter().flatten().all(|line| line.bubble_idx.is_some()));
     }
 }

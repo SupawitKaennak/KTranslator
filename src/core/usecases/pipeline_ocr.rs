@@ -1,7 +1,9 @@
 use crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector;
-use crate::core::ports::{FrameRgba, OcrEngine, OcrTextLine};
+use crate::core::{ports::{FrameRgba, OcrEngine, OcrTextLine}, types::LanguageTag};
 use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
 use std::sync::Arc;
+
+type OcrOutput = (Vec<Vec<OcrTextLine>>, Vec<OcrTextLine>, Option<LanguageTag>);
 
 fn sort_bubbles(bubbles: &mut [crate::adapters::ocr::yolo_bubble_detector_adapter::BubbleBox], right_to_left: bool) {
     let mut heights: Vec<f32> = bubbles.iter().map(|b| b.y2 - b.y1)
@@ -26,12 +28,7 @@ pub fn perform_ocr(
     text_detector_mode: TextDetectorMode,
     img_proc_cfg: &ImageProcessingSettings,
     jp_merge_vertical: bool,
-) -> anyhow::Result<(
-    Vec<Vec<OcrTextLine>>,
-    Vec<OcrTextLine>,
-    bool,
-    Option<crate::core::types::LanguageTag>,
-)> {
+) -> anyhow::Result<OcrOutput> {
     let mut detection_boxes = Vec::new();
     let mut grouped_ocr_lines = Vec::new();
     let mut detection_successful = false;
@@ -185,7 +182,6 @@ pub fn perform_ocr(
     Ok((
         grouped_ocr_lines,
         yolo_bubbles,
-        detection_successful,
         detected_ocr_lang,
     ))
 }
@@ -211,9 +207,6 @@ mod tests {
 
     struct StubOcr;
     impl OcrEngine for StubOcr {
-        fn recognize(&self, _: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<String> {
-            Ok("text".into())
-        }
         fn recognize_lines(&self, frame: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<Vec<OcrTextLine>> {
             Ok(vec![OcrTextLine { text: "text".into(), w: frame.width as f32, h: frame.height as f32, ..Default::default() }])
         }
@@ -224,10 +217,9 @@ mod tests {
         let frame = FrameRgba { width: 20, height: 10, data: Arc::new(vec![255; 20 * 10 * 4]) };
         let engine: Arc<dyn OcrEngine> = Arc::new(StubOcr);
         let settings = ImageProcessingSettings::default();
-        let (groups, boxes, detected, _) = perform_ocr(&frame, &engine, None, None, TextDetectorMode::None, &settings, false).unwrap();
+        let (groups, boxes, _) = perform_ocr(&frame, &engine, None, None, TextDetectorMode::None, &settings, false).unwrap();
         assert_eq!(groups[0][0].text, "text");
         assert!(boxes.is_empty());
-        assert!(!detected);
         assert!(perform_ocr(&frame, &engine, None, None, TextDetectorMode::YoloBubble, &settings, false).is_err());
     }
 }

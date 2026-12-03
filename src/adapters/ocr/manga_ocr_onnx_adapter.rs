@@ -48,41 +48,6 @@ pub fn resolve_models_dir(models_dir: &Path) -> Result<std::path::PathBuf> {
     resolve_models_dir_from(models_dir, exe.as_deref().and_then(Path::parent))
 }
 
-#[cfg(test)]
-mod model_path_tests {
-    use super::*;
-
-    #[test]
-    fn skips_empty_or_incomplete_directory_in_favor_of_complete_directory() {
-        let base = std::env::temp_dir().join(format!("ktranslator-model-path-test-{}", std::process::id()));
-        let incomplete = base.join("cwd/models/manga-ocr");
-        let complete = base.join("exe/models/manga-ocr");
-        std::fs::create_dir_all(&incomplete).unwrap();
-        std::fs::create_dir_all(&complete).unwrap();
-        std::fs::write(incomplete.join(REQUIRED_MODELS[0]), b"partial").unwrap();
-        for name in REQUIRED_MODELS {
-            std::fs::write(complete.join(name), b"model").unwrap();
-        }
-        assert_eq!(find_complete_model_dir(&[incomplete.clone(), complete.clone()]), Some(complete));
-        assert_eq!(find_complete_model_dir(&[incomplete]), None);
-        std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    #[ignore = "requires the installed MangaOCR models and target/yolo-validation.png"]
-    fn installed_manga_models_run_ocr() {
-        let models = resolve_models_dir_from(Path::new("models/manga-ocr"), Some(Path::new("target/release"))).unwrap();
-        assert_eq!(models, Path::new("target/release/models/manga-ocr"));
-        let engine = OnnxMangaRecognizer::new(models, GpuBackend::Cpu, 0, 2);
-        engine.ensure_sessions().unwrap();
-        let image = image::open("target/yolo-validation.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
-        engine.recognize_lines(frame.clone(), None).unwrap();
-        let text = engine.recognize(frame, None).unwrap();
-        assert!(!text.trim().is_empty());
-    }
-}
-
 pub struct OnnxMangaRecognizer {
     encoder: Arc<Mutex<Option<Session>>>,
     decoder: Arc<Mutex<Option<Session>>>,
@@ -356,21 +321,6 @@ impl OnnxMangaRecognizer {
 }
 
 impl OcrEngine for OnnxMangaRecognizer {
-    fn recognize(
-        &self,
-        frame: FrameRgba,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
-        let img = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone())
-            .ok_or_else(|| {
-                anyhow::anyhow!("Failed to create image from frame".to_string())
-            })?;
-        let dynamic_img = image::DynamicImage::ImageRgba8(img);
-        self.recognize_internal(&dynamic_img).map_err(|e| {
-            anyhow::anyhow!(format!("Manga109 OCR recognize failed: {:?}", e))
-        })
-    }
-
     fn recognize_lines(
         &self,
         frame: FrameRgba,
@@ -487,5 +437,41 @@ impl OcrEngine for OnnxMangaRecognizer {
             Some(LanguageTag("ja".to_string()))
         };
         Ok((lines, detected))
+    }
+}
+
+#[cfg(test)]
+mod model_path_tests {
+    use super::*;
+
+    #[test]
+    fn skips_empty_or_incomplete_directory_in_favor_of_complete_directory() {
+        let base = std::env::temp_dir().join(format!("ktranslator-model-path-test-{}", std::process::id()));
+        let incomplete = base.join("cwd/models/manga-ocr");
+        let complete = base.join("exe/models/manga-ocr");
+        std::fs::create_dir_all(&incomplete).unwrap();
+        std::fs::create_dir_all(&complete).unwrap();
+        std::fs::write(incomplete.join(REQUIRED_MODELS[0]), b"partial").unwrap();
+        for name in REQUIRED_MODELS {
+            std::fs::write(complete.join(name), b"model").unwrap();
+        }
+        assert_eq!(find_complete_model_dir(&[incomplete.clone(), complete.clone()]), Some(complete));
+        assert_eq!(find_complete_model_dir(&[incomplete]), None);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the installed MangaOCR models and target/yolo-validation.png"]
+    fn installed_manga_models_run_ocr() {
+        let models = resolve_models_dir_from(Path::new("models/manga-ocr"), Some(Path::new("target/release"))).unwrap();
+        assert_eq!(models, Path::new("target/release/models/manga-ocr"));
+        let engine = OnnxMangaRecognizer::new(models, GpuBackend::Cpu, 0, 2);
+        engine.ensure_sessions().unwrap();
+        let image = image::open("target/yolo-validation.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        engine.recognize_lines(frame.clone(), None).unwrap();
+        let image = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone()).unwrap();
+        let text = engine.recognize_internal(&image::DynamicImage::ImageRgba8(image)).unwrap();
+        assert!(!text.trim().is_empty());
     }
 }

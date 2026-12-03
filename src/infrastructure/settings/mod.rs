@@ -156,15 +156,16 @@ impl Default for Settings {
 impl Settings {
     /// Reset all settings to factory defaults while keeping stored API keys.
     pub fn reset_preserving_secrets(&self) -> Self {
-        let mut fresh = Settings::default();
-        fresh.gemini_api_key = self.gemini_api_key.clone();
-        fresh.groq_api_key = self.groq_api_key.clone();
-        fresh.custom_openai_api_key = self.custom_openai_api_key.clone();
-        fresh.claude_api_key = self.claude_api_key.clone();
-        fresh.deepseek_api_key = self.deepseek_api_key.clone();
-        fresh.deepl_api_key = self.deepl_api_key.clone();
-        fresh.azure_openai_api_key = self.azure_openai_api_key.clone();
-        fresh
+        Settings {
+            gemini_api_key: self.gemini_api_key.clone(),
+            groq_api_key: self.groq_api_key.clone(),
+            custom_openai_api_key: self.custom_openai_api_key.clone(),
+            claude_api_key: self.claude_api_key.clone(),
+            deepseek_api_key: self.deepseek_api_key.clone(),
+            deepl_api_key: self.deepl_api_key.clone(),
+            azure_openai_api_key: self.azure_openai_api_key.clone(),
+            ..Settings::default()
+        }
     }
 }
 
@@ -257,3 +258,31 @@ fn save_secrets(settings: &Settings) {
     }
 }
 
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+
+    #[test]
+    fn reset_restores_defaults_and_keeps_all_api_keys() {
+        let settings = Settings {
+            provider: TranslationProvider::Google,
+            gemini_api_key: "gemini".into(),
+            groq_api_key: "groq".into(),
+            custom_openai_api_key: "custom".into(),
+            claude_api_key: "claude".into(),
+            deepseek_api_key: "deepseek".into(),
+            deepl_api_key: "deepl".into(),
+            azure_openai_api_key: "azure".into(),
+            ..Settings::default()
+        };
+        let reset = settings.reset_preserving_secrets();
+        assert_eq!(reset.provider, Settings::default().provider);
+        assert_eq!(reset.gemini_api_key, settings.gemini_api_key);
+        assert_eq!(reset.groq_api_key, settings.groq_api_key);
+        assert_eq!(reset.custom_openai_api_key, settings.custom_openai_api_key);
+        assert_eq!(reset.claude_api_key, settings.claude_api_key);
+        assert_eq!(reset.deepseek_api_key, settings.deepseek_api_key);
+        assert_eq!(reset.deepl_api_key, settings.deepl_api_key);
+        assert_eq!(reset.azure_openai_api_key, settings.azure_openai_api_key);
+    }
+}

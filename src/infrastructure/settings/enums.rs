@@ -34,6 +34,7 @@ pub enum OcrEngineType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[allow(clippy::enum_variant_names)] // These names are stored in existing settings files.
 pub enum PpocrModelSuite {
     #[default]
     CnEnMobile,

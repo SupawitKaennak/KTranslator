@@ -41,7 +41,7 @@ impl GlossaryEngine {
             }
         }
 
-        active.sort_by(|a, b| b.priority.cmp(&a.priority));
+        active.sort_by_key(|entry| std::cmp::Reverse(entry.priority));
         active
     }
 
@@ -152,7 +152,7 @@ impl GlossaryEngine {
             .cloned()
             .collect();
 
-        active_rules.sort_by(|a, b| b.source.len().cmp(&a.source.len()));
+        active_rules.sort_by_key(|entry| std::cmp::Reverse(entry.source.len()));
 
         for entry in active_rules {
             // Apply case-insensitive replacements in the final translated text

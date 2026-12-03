@@ -31,9 +31,6 @@ pub const LINE_SEPARATOR: &str = "|||";
 pub struct TranslationPrompt {
     pub system: String,
     pub user: String,
-    /// Number of input lines. 0 means single-line mode (no separator protocol).
-    #[allow(dead_code)] // kept for future validation use by callers
-    pub line_count: usize,
 }
 
 /// Build a translation prompt from OCR text lines.
@@ -61,7 +58,6 @@ pub fn build_translation_prompt(
         TranslationPrompt {
             system,
             user,
-            line_count: lines.len(),
         }
     } else {
         // ── Multi-line batch mode (Numbered List protocol) ───────────────
@@ -108,7 +104,6 @@ pub fn build_translation_prompt(
         TranslationPrompt {
             system,
             user,
-            line_count: lines.len(),
         }
     }
 }

@@ -444,7 +444,7 @@ fn run_edit_mode(
             Color32::WHITE,
         );
         draw_handles(painter, egui_r);
-        let stroke = Stroke::new(2.5, Color32::from_rgb(0, 255, 128));
+        let stroke = Stroke::new(2.5_f32, Color32::from_rgb(0, 255, 128));
         painter.rect_stroke(egui_r, 0.0, stroke, egui::StrokeKind::Outside);
         let label = format!(
             "{} × {} — {}",
@@ -528,7 +528,7 @@ fn cursor_for_handle(h: Handle) -> egui::CursorIcon {
 
 fn draw_handles(painter: &egui::Painter, r: egui::Rect) {
     let fill = Color32::from_rgb(0, 220, 120);
-    let stroke = Stroke::new(1.5, Color32::WHITE);
+    let stroke = Stroke::new(1.5_f32, Color32::WHITE);
     for c in [
         r.left_top(),
         r.right_top(),
@@ -554,7 +554,7 @@ fn draw_selection_chrome(
     painter.rect_stroke(
         r,
         0.0,
-        Stroke::new(2.0, Color32::from_rgb(0, 255, 128)),
+        Stroke::new(2.0_f32, Color32::from_rgb(0, 255, 128)),
         egui::StrokeKind::Outside,
     );
     draw_handles(painter, r);
@@ -574,7 +574,7 @@ fn draw_selection_chrome(
 }
 
 fn draw_crosshair(painter: &egui::Painter, full_rect: egui::Rect, p: Pos2) {
-    let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 100));
+    let stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 100));
     painter.line_segment(
         [
             egui::pos2(full_rect.left(), p.y),

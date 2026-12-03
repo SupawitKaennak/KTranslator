@@ -72,7 +72,7 @@ pub fn process_image_for_ocr(
 
     // 1. Grayscale Conversion
     if config.grayscale || config.binarize || config.adaptive_threshold {
-        for chunk in buf_a.chunks_exact_mut(4) {
+        for chunk in buf_a.as_chunks_mut::<4>().0 {
             let r = chunk[0] as u32;
             let g = chunk[1] as u32;
             let b = chunk[2] as u32;
@@ -85,7 +85,7 @@ pub fn process_image_for_ocr(
 
     // 2. Invert Colors
     if config.invert {
-        for chunk in buf_a.chunks_exact_mut(4) {
+        for chunk in buf_a.as_chunks_mut::<4>().0 {
             chunk[0] = 255 - chunk[0];
             chunk[1] = 255 - chunk[1];
             chunk[2] = 255 - chunk[2];
@@ -114,7 +114,7 @@ pub fn process_image_for_ocr(
             }
             *val_lut = val.clamp(0.0, 255.0) as u8;
         }
-        for chunk in buf_a.chunks_exact_mut(4) {
+        for chunk in buf_a.as_chunks_mut::<4>().0 {
             chunk[0] = lut[chunk[0] as usize];
             chunk[1] = lut[chunk[1] as usize];
             chunk[2] = lut[chunk[2] as usize];
@@ -123,7 +123,7 @@ pub fn process_image_for_ocr(
 
     // 4. Anti-alias Removal (Sharp dynamic boundary quantization)
     if config.anti_alias_removal {
-        for chunk in buf_a.chunks_exact_mut(4) {
+        for chunk in buf_a.as_chunks_mut::<4>().0 {
             for val in chunk.iter_mut().take(3) {
                 let v = *val;
                 *val = if v > 160 {
@@ -140,7 +140,7 @@ pub fn process_image_for_ocr(
     // 5. Binary Threshold / Adaptive Threshold
     if config.binarize && !config.adaptive_threshold {
         let thresh = config.binary_threshold;
-        for chunk in buf_a.chunks_exact_mut(4) {
+        for chunk in buf_a.as_chunks_mut::<4>().0 {
             let gray = chunk[0];
             let val = if gray >= thresh { 255 } else { 0 };
             chunk[0] = val;
@@ -362,8 +362,8 @@ pub fn process_image_for_ocr(
         // statistics, so we can safely skip rows/cols without losing accuracy.
         // FHD (1920×1080): ~126M ops → ~8M ops at step=4, saving ~80–120ms.
         const DESKEW_STEP: usize = 4;
-        let sw = (w + DESKEW_STEP - 1) / DESKEW_STEP; // sampled width
-        let sh = (h + DESKEW_STEP - 1) / DESKEW_STEP; // sampled height
+        let sw = w.div_ceil(DESKEW_STEP); // sampled width
+        let sh = h.div_ceil(DESKEW_STEP); // sampled height
         let mut best_angle: f32 = 0.0;
         let mut best_variance: f64 = 0.0;
 
@@ -430,7 +430,7 @@ pub fn process_image_for_ocr(
 
             buf_b.resize(buf_a.len(), 255);
             // Fill with white background
-            for chunk in buf_b.chunks_exact_mut(4) {
+            for chunk in buf_b.as_chunks_mut::<4>().0 {
                 chunk[0] = 255;
                 chunk[1] = 255;
                 chunk[2] = 255;

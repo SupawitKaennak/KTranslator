@@ -25,6 +25,7 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
     egui::ComboBox::from_id_salt(id)
         .width(210.0)
         .selected_text(selected)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             let filter_id = egui::Id::new(id).with("filter");
             let mut filter = ui
@@ -33,6 +34,7 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::singleline(&mut filter)
+                    .id(filter_id.with("input"))
                     .hint_text("Search")
                     .desired_width(190.0),
             );
@@ -45,13 +47,11 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
                 .show(ui, |ui| {
                     if include_auto
                         && (query.is_empty() || "auto detect".contains(&query))
-                    {
-                        if ui
+                        && ui
                             .selectable_value(current, "auto".to_string(), "Auto Detect")
                             .clicked()
-                        {
-                            changed = true;
-                        }
+                    {
+                        changed = true;
                     }
                     let mut langs: Vec<_> = PADDLE_LANGUAGES.iter().collect();
                     langs.sort_by(|a, b| a.name.cmp(b.name));
@@ -72,6 +72,11 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
                     }
                 });
         });
+    if changed {
+        ui.ctx().memory_mut(|memory| memory.close_popup());
+        ui.ctx()
+            .data_mut(|data| data.remove::<String>(egui::Id::new(id).with("filter")));
+    }
     changed
 }
 
@@ -168,12 +173,8 @@ pub fn render_slot_item(
                 .map(|l| l.0.clone())
                 .unwrap_or_else(|| "auto".to_string());
 
-            let src_changed = language_picker(
-                ui,
-                &format!("src_{slot_idx}"),
-                &mut current_src,
-                true,
-            );
+            let src_changed =
+                language_picker(ui, &format!("src_{slot_idx}"), &mut current_src, true);
 
             if src_changed {
                 let old_src = slot.source_lang.clone();
@@ -295,5 +296,148 @@ pub fn render_slot_item(
     SlotUiResponse {
         do_crop,
         should_remove,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_picker_frame(
+        ctx: &egui::Context,
+        id: &str,
+        current: &mut String,
+        include_auto: bool,
+        events: Vec<egui::Event>,
+    ) -> egui::Id {
+        let mut picker_id = egui::Id::NULL;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                picker_id = ui.make_persistent_id(egui::Id::new(id));
+                language_picker(ui, id, current, include_auto);
+            });
+        });
+        picker_id
+    }
+
+    fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn source_and_target_search_accept_clicks_and_typing() {
+        for (id, include_auto) in [("src_0", true), ("tgt_0", false)] {
+            let ctx = egui::Context::default();
+            let mut current = "en".to_string();
+            let picker_id = run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            ctx.memory_mut(|memory| memory.open_popup(picker_id.with("popup")));
+            run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            let filter_id = egui::Id::new(id).with("filter");
+            let search = ctx
+                .read_response(filter_id.with("input"))
+                .expect("search field should be visible")
+                .rect
+                .center();
+
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![
+                    egui::Event::PointerMoved(search),
+                    pointer_button(search, true),
+                ],
+            );
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![pointer_button(search, false)],
+            );
+            assert!(
+                egui::ComboBox::is_open(&ctx, picker_id),
+                "{id} closed when clicking search"
+            );
+
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![egui::Event::Text("jap".to_string())],
+            );
+            assert_eq!(
+                ctx.data(|data| data.get_temp::<String>(filter_id)),
+                Some("jap".to_string())
+            );
+            assert!(egui::ComboBox::is_open(&ctx, picker_id));
+
+            // After filtering, Japanese is the only visible result immediately below search.
+            run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            let search_rect = ctx.read_response(filter_id.with("input")).unwrap().rect;
+            let result = egui::pos2(search_rect.center().x, search_rect.max.y + 12.0);
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![
+                    egui::Event::PointerMoved(result),
+                    pointer_button(result, true),
+                ],
+            );
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![pointer_button(result, false)],
+            );
+            assert_eq!(current, "ja");
+            assert!(!egui::ComboBox::is_open(&ctx, picker_id));
+            assert_eq!(ctx.data(|data| data.get_temp::<String>(filter_id)), None);
+
+            ctx.memory_mut(|memory| memory.open_popup(picker_id.with("popup")));
+            run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            run_picker_frame(&ctx, id, &mut current, include_auto, vec![]);
+            let outside = egui::pos2(700.0, 500.0);
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![
+                    egui::Event::PointerMoved(outside),
+                    pointer_button(outside, true),
+                ],
+            );
+            run_picker_frame(
+                &ctx,
+                id,
+                &mut current,
+                include_auto,
+                vec![pointer_button(outside, false)],
+            );
+            assert!(
+                !egui::ComboBox::is_open(&ctx, picker_id),
+                "{id} should close on an outside click"
+            );
+        }
     }
 }

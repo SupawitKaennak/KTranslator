@@ -2,20 +2,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum ErrorSeverity {
-    Warning,
-    Error,
-    Critical,
-}
-
 #[derive(Debug, Clone)]
 pub struct AppError {
-    #[allow(dead_code)]
-    pub id: usize,
-    #[allow(dead_code)]
-    pub severity: ErrorSeverity,
     pub message: String,
 }
 
@@ -35,34 +23,20 @@ impl ErrorHandler {
         }
     }
 
-    /// Logs a new error with standard severity and auto-incrementing ID.
-    pub fn report(&self, severity: ErrorSeverity, message: impl Into<String>) -> usize {
+    /// Logs a new error with an auto-incrementing ID.
+    pub fn report_simple(&self, message: impl Into<String>) -> usize {
         let mut next = self.next_id.lock();
         let id = *next;
         *next += 1;
 
         let msg = message.into();
 
-        // Structured logging integration
-        match severity {
-            ErrorSeverity::Warning => tracing::warn!("[Error #{id}] {msg}"),
-            ErrorSeverity::Error => tracing::error!("[Error #{id}] {msg}"),
-            ErrorSeverity::Critical => tracing::error!("[CRITICAL #{id}] {msg}"),
-        }
+        tracing::error!("[Error #{id}] {msg}");
 
-        let err = AppError {
-            id,
-            severity,
-            message: msg,
-        };
+        let err = AppError { message: msg };
 
         self.errors.lock().insert(id, err);
         id
-    }
-
-    /// Quickly logs a standard error.
-    pub fn report_simple(&self, message: impl Into<String>) -> usize {
-        self.report(ErrorSeverity::Error, message)
     }
 
     /// Dismisses a specific error by ID.
@@ -83,5 +57,22 @@ impl ErrorHandler {
     /// Checks if any errors are actively unaddressed.
     pub fn has_errors(&self) -> bool {
         !self.errors.lock().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ErrorHandler;
+
+    #[test]
+    fn errors_can_be_reported_and_dismissed_individually() {
+        let handler = ErrorHandler::new();
+        let first = handler.report_simple("first");
+        let second = handler.report_simple("second");
+        assert_ne!(first, second);
+        handler.dismiss(first);
+        assert_eq!(handler.get_all_errors()[0].message, "second");
+        handler.clear_all();
+        assert!(!handler.has_errors());
     }
 }

@@ -72,4 +72,5 @@ pub type TranslationCache =
 pub type TextTranslationCache =
     indexmap::IndexMap<(u64, usize, Option<String>, String), CachedTextTranslation>;
 /// Per-block cache key: (block_text_hash, configured_source_lang, target_lang) -> block translation.
-pub type BlockTranslationCache = indexmap::IndexMap<(u64, Option<String>, String), String>;
+pub type BlockCacheKey = (u64, Option<String>, String);
+pub type BlockTranslationCache = indexmap::IndexMap<BlockCacheKey, String>;

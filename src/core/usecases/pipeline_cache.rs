@@ -1,6 +1,6 @@
 use crate::core::pipeline_execution_result::BgResult;
 use crate::core::types::{
-    BlockTranslationCache, CachedFrame, CachedTextTranslation, TextTranslationCache,
+    BlockCacheKey, BlockTranslationCache, CachedFrame, CachedTextTranslation, TextTranslationCache,
     TranslationCache,
 };
 use parking_lot::Mutex;
@@ -105,7 +105,7 @@ pub fn update_cache(
     block_cache_arc: &Arc<Mutex<BlockTranslationCache>>,
     frame_cache_key: (u64, (u32, u32), Option<String>, String),
     text_cache_keys: Vec<(u64, usize, Option<String>, String)>,
-    block_cache_entries: Vec<((u64, Option<String>, String), String)>,
+    block_cache_entries: Vec<(BlockCacheKey, String)>,
     ocr_text: String,
     translated: String,
     ocr_lines: Vec<crate::core::ports::OcrTextLine>,

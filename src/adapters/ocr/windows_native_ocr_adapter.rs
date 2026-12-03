@@ -224,11 +224,7 @@ impl WindowsOcr {
         }
 
         let total_pixels = final_img.width() as u64 * final_img.height() as u64;
-        let avg_v = if total_pixels > 0 {
-            (sum_v / total_pixels) as u8
-        } else {
-            128
-        };
+        let avg_v = sum_v.checked_div(total_pixels).map_or(128, |avg| avg as u8);
         let should_invert = avg_v < 100;
 
         if max_v > min_v {
@@ -354,19 +350,6 @@ fn wait_for<F: std::future::Future>(f: F) -> F::Output {
 }
 
 impl OcrEngineTrait for WindowsOcr {
-    fn recognize(
-        &self,
-        frame: FrameRgba,
-        lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
-        let (lines, _) = self.recognize_lines_with_lang(frame, lang_hint)?;
-        Ok(lines
-            .into_iter()
-            .map(|l| l.text)
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-
     fn recognize_lines(
         &self,
         frame: FrameRgba,
