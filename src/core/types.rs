@@ -4,6 +4,10 @@ use crate::core::ports::OcrTextLine;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RegionId(pub usize); // 0..5
 
+/// Smallest selectable capture region, in physical screen pixels.
+pub const MIN_REGION_WIDTH_PX: f32 = 32.0;
+pub const MIN_REGION_HEIGHT_PX: f32 = 24.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f32,
@@ -55,7 +59,22 @@ pub struct CachedFrame {
     pub ocr_lines: Vec<OcrTextLine>,
     pub trans_lines: Vec<String>,
     pub yolo_bubbles: Vec<OcrTextLine>,
+    pub detected_source_lang: Option<String>,
 }
 
-pub type TranslationCache = indexmap::IndexMap<(u64, Option<String>, String), CachedFrame>;
-pub type TextTranslationCache = indexmap::IndexMap<(u64, Option<String>, String), String>;
+/// Cached full-screen text translation preserving per-block boundaries (`block_translations`).
+#[derive(Debug, Clone)]
+pub struct CachedTextTranslation {
+    pub block_translations: Vec<String>,
+    pub detected_source_lang: Option<String>,
+}
+
+/// Frame cache key: (frame_hash, (width, height), configured_source_lang, target_lang).
+pub type TranslationCache =
+    indexmap::IndexMap<(u64, (u32, u32), Option<String>, String), CachedFrame>;
+/// Text cache key: (text_hash, block_count, configured_source_lang, target_lang).
+pub type TextTranslationCache =
+    indexmap::IndexMap<(u64, usize, Option<String>, String), CachedTextTranslation>;
+/// Per-block cache key: (block_text_hash, configured_source_lang, target_lang) -> block translation.
+pub type BlockCacheKey = (u64, Option<String>, String);
+pub type BlockTranslationCache = indexmap::IndexMap<BlockCacheKey, String>;

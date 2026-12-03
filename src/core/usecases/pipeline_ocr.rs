@@ -1,8 +1,23 @@
-use crate::adapters::ocr::craft_text_detector_adapter::CraftTextDetector;
 use crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector;
-use crate::core::ports::{FrameRgba, OcrEngine, OcrTextLine};
+use crate::core::{ports::{FrameRgba, OcrEngine, OcrTextLine}, types::LanguageTag};
 use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
 use std::sync::Arc;
+
+type OcrOutput = (Vec<Vec<OcrTextLine>>, Vec<OcrTextLine>, Option<LanguageTag>);
+
+fn sort_bubbles(bubbles: &mut [crate::adapters::ocr::yolo_bubble_detector_adapter::BubbleBox], right_to_left: bool) {
+    let mut heights: Vec<f32> = bubbles.iter().map(|b| b.y2 - b.y1)
+        .filter(|h| h.is_finite() && *h > 0.0).collect();
+    heights.sort_by(f32::total_cmp);
+    let band_size = heights.get(heights.len() / 2).copied().unwrap_or(12.5).mul_add(0.4, 0.0).max(5.0);
+    bubbles.sort_by(|a, b| {
+        let a_band = (a.y1 / band_size).round() as i32;
+        let b_band = (b.y1 / band_size).round() as i32;
+        a_band.cmp(&b_band).then_with(|| {
+            if right_to_left { b.x1.total_cmp(&a.x1) } else { a.x1.total_cmp(&b.x1) }
+        }).then_with(|| a.y1.total_cmp(&b.y1))
+    });
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn perform_ocr(
@@ -10,31 +25,24 @@ pub fn perform_ocr(
     ocr_engine: &Arc<dyn OcrEngine>,
     source_lang: Option<&crate::core::types::LanguageTag>,
     yolo_detector: Option<&Arc<YoloBubbleDetector>>,
-    craft_detector: Option<&Arc<CraftTextDetector>>,
     text_detector_mode: TextDetectorMode,
     img_proc_cfg: &ImageProcessingSettings,
     jp_merge_vertical: bool,
-) -> anyhow::Result<(Vec<Vec<OcrTextLine>>, Vec<OcrTextLine>, bool)> {
+) -> anyhow::Result<OcrOutput> {
     let mut detection_boxes = Vec::new();
     let mut grouped_ocr_lines = Vec::new();
     let mut detection_successful = false;
+    let mut detected_ocr_lang: Option<crate::core::types::LanguageTag> = None;
 
     // Convert frame to DynamicImage once if any detector is active
     let dynamic_img = if matches!(
         text_detector_mode,
-        TextDetectorMode::YoloBubble | TextDetectorMode::CraftRegion | TextDetectorMode::YoloFullPageHybrid
+        TextDetectorMode::YoloBubble
     ) {
-        // frame.data is BGRA from Windows GDI. Swap B and R to make it proper RGBA
-        let mut rgba_data = (*frame.data).clone();
-        for chunk in rgba_data.chunks_exact_mut(4) {
-            let b = chunk[0];
-            let r = chunk[2];
-            chunk[0] = r;
-            chunk[2] = b;
-        }
-
-        image::RgbaImage::from_raw(frame.width, frame.height, rgba_data)
-            .map(image::DynamicImage::ImageRgba8)
+        Some(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone())
+                .ok_or_else(|| anyhow::anyhow!("Invalid frame data for YOLO detection"))?,
+        ))
     } else {
         None
     };
@@ -42,28 +50,14 @@ pub fn perform_ocr(
     // Run the selected text detector
     if let Some(ref dyn_img) = dynamic_img {
         match text_detector_mode {
-            TextDetectorMode::YoloBubble | TextDetectorMode::YoloFullPageHybrid => {
-                if let Some(detector) = yolo_detector {
-                    if let Ok(mut bubbles) = detector.detect_bubbles(dyn_img) {
+            TextDetectorMode::YoloBubble => {
+                {
+                    let detector = yolo_detector.ok_or_else(|| anyhow::anyhow!("YOLO detector is not available"))?;
+                    {
+                        let mut bubbles = crate::adapters::ocr::non_max_suppression_utils::nms(detector.detect_bubbles(dyn_img)?, 0.6);
                         if !bubbles.is_empty() {
                             // Sort bubbles in natural reading order
-                            bubbles.sort_by(|a, b| {
-                                let a_h = a.y2 - a.y1;
-                                let b_h = b.y2 - b.y1;
-                                let band_size = a_h.min(b_h) * 0.4;
-                                let band_size = if band_size < 5.0 { 5.0 } else { band_size };
-
-                                let a_band = (a.y1 / band_size).round() as i32;
-                                let b_band = (b.y1 / band_size).round() as i32;
-
-                                if a_band != b_band {
-                                    a_band.cmp(&b_band)
-                                } else if jp_merge_vertical {
-                                    b.x1.partial_cmp(&a.x1).unwrap_or(std::cmp::Ordering::Equal)
-                                } else {
-                                    a.x1.partial_cmp(&b.x1).unwrap_or(std::cmp::Ordering::Equal)
-                                }
-                            });
+                            sort_bubbles(&mut bubbles, jp_merge_vertical);
 
                             detection_successful = true;
                             for b in &bubbles {
@@ -80,44 +74,6 @@ pub fn perform_ocr(
                     }
                 }
             }
-            TextDetectorMode::CraftRegion => {
-                if let Some(detector) = craft_detector {
-                    if let Ok(mut regions) = detector.detect_text_regions(dyn_img) {
-                        if !regions.is_empty() {
-                            // Sort text regions in reading order (top-to-bottom, left-to-right)
-                            regions.sort_by(|a, b| {
-                                let a_h = a.y2 - a.y1;
-                                let b_h = b.y2 - b.y1;
-                                let band_size = a_h.min(b_h) * 0.4;
-                                let band_size = if band_size < 5.0 { 5.0 } else { band_size };
-
-                                let a_band = (a.y1 / band_size).round() as i32;
-                                let b_band = (b.y1 / band_size).round() as i32;
-
-                                if a_band != b_band {
-                                    a_band.cmp(&b_band)
-                                } else if jp_merge_vertical {
-                                    b.x1.partial_cmp(&a.x1).unwrap_or(std::cmp::Ordering::Equal)
-                                } else {
-                                    a.x1.partial_cmp(&b.x1).unwrap_or(std::cmp::Ordering::Equal)
-                                }
-                            });
-
-                            detection_successful = true;
-                            for r in &regions {
-                                detection_boxes.push(OcrTextLine {
-                                    text: String::new(),
-                                    x: r.x1,
-                                    y: r.y1,
-                                    w: r.x2 - r.x1,
-                                    h: r.y2 - r.y1,
-                                    bubble_idx: None,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
             TextDetectorMode::None => {}
         }
     }
@@ -125,7 +81,7 @@ pub fn perform_ocr(
     let yolo_bubbles = detection_boxes.clone();
 
     // Standard detection behavior (Crop & OCR)
-    if detection_successful && text_detector_mode != TextDetectorMode::YoloFullPageHybrid {
+    if detection_successful {
         for (b_idx, region) in detection_boxes.iter().enumerate() {
             let pad = 6;
             let crop_x = (region.x - pad as f32).max(0.0) as u32;
@@ -152,8 +108,11 @@ pub fn perform_ocr(
                 processed_crop.width = proc_w;
                 processed_crop.height = proc_h;
 
-                match ocr_engine.recognize_lines(processed_crop, source_lang) {
-                    Ok(mut lines) => {
+                match ocr_engine.recognize_lines_with_lang(processed_crop, source_lang) {
+                    Ok((mut lines, lang_opt)) => {
+                        if !lines.is_empty() && detected_ocr_lang.is_none() {
+                            detected_ocr_lang = lang_opt;
+                        }
                         let mut current_group = Vec::new();
                         let scale = img_proc_cfg.resize_scale;
                         for line in &mut lines {
@@ -173,16 +132,15 @@ pub fn perform_ocr(
                         }
                     }
                     Err(e) => {
-                        tracing::warn!("OCR failed on cropped region: {:?}", e);
-                        // We continue with other crops rather than failing the whole frame
+                        return Err(e.context("OCR failed on detected speech bubble"));
                     }
                 }
             }
         }
     }
 
-    // Full Page OCR for None or YoloFullPageHybrid mode
-    if !detection_successful || text_detector_mode == TextDetectorMode::YoloFullPageHybrid {
+    // Fall back to the full frame when no speech bubbles are detected.
+    if !detection_successful {
         // Perform Image pre-processing IN-PLACE on frame
         let (proc_data, proc_w, proc_h) =
             crate::core::usecases::image_processing_usecase::process_image_for_ocr(
@@ -196,8 +154,11 @@ pub fn perform_ocr(
         processed_frame.width = proc_w;
         processed_frame.height = proc_h;
 
-        match ocr_engine.recognize_lines(processed_frame, source_lang) {
-            Ok(mut lines) => {
+        match ocr_engine.recognize_lines_with_lang(processed_frame, source_lang) {
+            Ok((mut lines, lang_opt)) => {
+                if !lines.is_empty() && detected_ocr_lang.is_none() {
+                    detected_ocr_lang = lang_opt;
+                }
                 if (img_proc_cfg.resize_scale - 1.0).abs() > 0.01 {
                     let scale = img_proc_cfg.resize_scale;
                     for line in &mut lines {
@@ -208,44 +169,7 @@ pub fn perform_ocr(
                     }
                 }
 
-                if text_detector_mode == TextDetectorMode::YoloFullPageHybrid && detection_successful {
-                    // Hybrid logic: Assign lines to YOLO bubbles based on intersection
-                    let mut unassigned_lines = Vec::new();
-                    // Pre-allocate groups for each bubble
-                    let mut bubble_groups: Vec<Vec<OcrTextLine>> = vec![Vec::new(); yolo_bubbles.len()];
-
-                    for mut line in lines {
-                        let center_x = line.x + (line.w / 2.0);
-                        let center_y = line.y + (line.h / 2.0);
-                        
-                        let mut assigned = false;
-                        for (b_idx, bubble) in yolo_bubbles.iter().enumerate() {
-                            if center_x >= bubble.x && center_x <= bubble.x + bubble.w &&
-                               center_y >= bubble.y && center_y <= bubble.y + bubble.h {
-                                line.bubble_idx = Some(b_idx);
-                                bubble_groups[b_idx].push(line.clone());
-                                assigned = true;
-                                break;
-                            }
-                        }
-                        
-                        if !assigned {
-                            unassigned_lines.push(line);
-                        }
-                    }
-
-                    // Push populated bubble groups
-                    for group in bubble_groups {
-                        if !group.is_empty() {
-                            grouped_ocr_lines.push(group);
-                        }
-                    }
-                    
-                    // Push unassigned lines as a separate group for smart_merge to handle
-                    if !unassigned_lines.is_empty() {
-                        grouped_ocr_lines.push(unassigned_lines);
-                    }
-                } else if !lines.is_empty() {
+                if !lines.is_empty() {
                     grouped_ocr_lines.push(lines);
                 }
             }
@@ -255,5 +179,47 @@ pub fn perform_ocr(
         }
     }
 
-    Ok((grouped_ocr_lines, yolo_bubbles, detection_successful))
+    Ok((
+        grouped_ocr_lines,
+        yolo_bubbles,
+        detected_ocr_lang,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::types::LanguageTag;
+
+    #[test]
+    fn bubble_sort_uses_one_band_size_for_all_pairs() {
+        use crate::adapters::ocr::non_max_suppression_utils::DetectionBox;
+        let make = |x, y, h| DetectionBox { x1: x, y1: y, x2: x + 20.0, y2: y + h, prob: 0.9, class_id: 0 };
+        // These three heights formed a comparison cycle with the old pair-dependent band size.
+        let original = [make(22.0, 33.0, 44.0), make(81.0, 33.0, 116.0), make(21.0, 43.0, 62.0)];
+        for offset in 0..3 {
+            let mut bubbles = original.to_vec();
+            bubbles.rotate_left(offset);
+            sort_bubbles(&mut bubbles, false);
+            assert_eq!(bubbles.iter().map(|b| b.x1 as i32).collect::<Vec<_>>(), vec![22, 81, 21]);
+        }
+    }
+
+    struct StubOcr;
+    impl OcrEngine for StubOcr {
+        fn recognize_lines(&self, frame: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<Vec<OcrTextLine>> {
+            Ok(vec![OcrTextLine { text: "text".into(), w: frame.width as f32, h: frame.height as f32, ..Default::default() }])
+        }
+    }
+
+    #[test]
+    fn full_frame_runs_selected_ocr_and_yolo_requires_a_detector() {
+        let frame = FrameRgba { width: 20, height: 10, data: Arc::new(vec![255; 20 * 10 * 4]) };
+        let engine: Arc<dyn OcrEngine> = Arc::new(StubOcr);
+        let settings = ImageProcessingSettings::default();
+        let (groups, boxes, _) = perform_ocr(&frame, &engine, None, None, TextDetectorMode::None, &settings, false).unwrap();
+        assert_eq!(groups[0][0].text, "text");
+        assert!(boxes.is_empty());
+        assert!(perform_ocr(&frame, &engine, None, None, TextDetectorMode::YoloBubble, &settings, false).is_err());
+    }
 }

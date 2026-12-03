@@ -1,6 +1,7 @@
 use crate::core::{
-    pipeline_execution_result::BgResult, region_slot_state::AppModel,
-    region_slot_state::SlotRuntimeState, types::TranslationCache,
+    pipeline_execution_result::BgResult,
+    ports::OcrTextLine,
+    region_slot_state::{AppModel, PendingStableResult, RegionSlot, SlotRuntimeState},
 };
 use parking_lot::Mutex;
 use std::sync::{mpsc, Arc};
@@ -30,12 +31,34 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
-        translation_cache: &Arc<Mutex<TranslationCache>>,
         settings: &crate::infrastructure::settings::Settings,
     ) -> bool {
         let mut processed_any = false;
         while let Ok(result) = bg_rx.try_recv() {
             processed_any = true;
+            let (result_slot, version, is_status) = match &result {
+                BgResult::Done { slot_idx, language_version, .. }
+                | BgResult::Unchanged { slot_idx, language_version }
+                | BgResult::HashChanged { slot_idx, language_version, .. }
+                | BgResult::WaitingDebounce { slot_idx, language_version }
+                | BgResult::CacheHit { slot_idx, language_version, .. }
+                | BgResult::Error { slot_idx, language_version, .. } => (*slot_idx, *language_version, false),
+                BgResult::StatusUpdate { slot_idx, language_version, .. } => (*slot_idx, *language_version, true),
+            };
+            let current = model_arc.lock().slots.get(result_slot).map(|slot| slot.language_version);
+            if current != Some(version) {
+                if !is_status {
+                    if let Some(runtime) = slots_runtime.get_mut(result_slot) {
+                        if runtime.active_version == Some(version) {
+                            runtime.busy = false;
+                            runtime.busy_since_ms = 0;
+                            runtime.processing = false;
+                            runtime.active_version = None;
+                        }
+                    }
+                }
+                continue;
+            }
             match result {
                 BgResult::Done {
                     slot_idx,
@@ -46,11 +69,11 @@ impl ResultDispatcher {
                     ocr_lines,
                     trans_lines,
                     yolo_bubbles,
+                    detected_source_lang,
                 } => Self::handle_done(
                     model_arc,
                     slots_runtime,
                     err_handler,
-                    translation_cache,
                     settings,
                     slot_idx,
                     language_version,
@@ -60,14 +83,15 @@ impl ResultDispatcher {
                     ocr_lines,
                     trans_lines,
                     yolo_bubbles,
+                    detected_source_lang,
                 ),
-                BgResult::Unchanged { slot_idx } => {
-                    Self::handle_unchanged(model_arc, slots_runtime, slot_idx);
+                BgResult::Unchanged { slot_idx, .. } => {
+                    Self::handle_unchanged(model_arc, slots_runtime, settings, slot_idx);
                 }
-                BgResult::HashChanged { slot_idx, new_hash } => {
+                BgResult::HashChanged { slot_idx, new_hash, .. } => {
                     Self::handle_hash_changed(model_arc, slots_runtime, slot_idx, new_hash);
                 }
-                BgResult::WaitingDebounce { slot_idx } => {
+                BgResult::WaitingDebounce { slot_idx, .. } => {
                     Self::handle_waiting_debounce(model_arc, slots_runtime, slot_idx);
                 }
                 BgResult::CacheHit {
@@ -79,10 +103,12 @@ impl ResultDispatcher {
                     ocr_lines,
                     trans_lines,
                     yolo_bubbles,
+                    detected_source_lang,
                 } => Self::handle_cache_hit(
                     model_arc,
                     slots_runtime,
                     err_handler,
+                    settings,
                     slot_idx,
                     language_version,
                     ocr_text,
@@ -91,8 +117,9 @@ impl ResultDispatcher {
                     ocr_lines,
                     trans_lines,
                     yolo_bubbles,
+                    detected_source_lang,
                 ),
-                BgResult::StatusUpdate { slot_idx, status } => {
+                BgResult::StatusUpdate { slot_idx, status, .. } => {
                     Self::handle_status_update(slots_runtime, slot_idx, status);
                 }
                 BgResult::Error {
@@ -112,21 +139,125 @@ impl ResultDispatcher {
         processed_any
     }
 
+    /// Detects whether any OCR text bounding box or detected bubble moved or resized beyond 2px.
+    pub(crate) fn has_layout_shifted(
+        old_lines: &[OcrTextLine],
+        new_lines: &[OcrTextLine],
+        old_bubbles: &[OcrTextLine],
+        new_bubbles: &[OcrTextLine],
+    ) -> bool {
+        const SCROLL_SHIFT_PX: f32 = 2.0;
+        let box_changed = |a: &OcrTextLine, b: &OcrTextLine| {
+            (a.x - b.x).abs() > SCROLL_SHIFT_PX
+                || (a.y - b.y).abs() > SCROLL_SHIFT_PX
+                || (a.w - b.w).abs() > SCROLL_SHIFT_PX
+                || (a.h - b.h).abs() > SCROLL_SHIFT_PX
+        };
+        if old_lines.len() != new_lines.len() || old_bubbles.len() != new_bubbles.len() {
+            return true;
+        }
+        old_lines
+            .iter()
+            .zip(new_lines.iter())
+            .any(|(a, b)| box_changed(a, b))
+            || old_bubbles
+                .iter()
+                .zip(new_bubbles.iter())
+                .any(|(a, b)| box_changed(a, b))
+    }
+
+    fn format_ready_status(
+        base: &str,
+        configured_source: Option<&crate::core::types::LanguageTag>,
+        detected: Option<&str>,
+    ) -> String {
+        if configured_source.is_none() {
+            if let Some(code) = detected.filter(|s| !s.trim().is_empty()) {
+                return format!("{base} [{}]", code.to_uppercase());
+            }
+        }
+        base.to_string()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_completed_translation(
+        slot: &mut RegionSlot,
+        runtime: &mut SlotRuntimeState,
+        settings: &crate::infrastructure::settings::Settings,
+        now: u64,
+        ocr_text: String,
+        translated: String,
+        frame_hash: u64,
+        ocr_lines: Vec<OcrTextLine>,
+        trans_lines: Vec<String>,
+        yolo_bubbles: Vec<OcrTextLine>,
+        detected_source_lang: Option<String>,
+    ) {
+        runtime.last_seen_text_at_ms = now;
+        runtime.last_detected_source_lang = detected_source_lang.clone();
+        runtime.status = Self::format_ready_status(
+            "Ready",
+            slot.source_lang.as_ref(),
+            detected_source_lang.as_deref(),
+        );
+        let new_ocr = ocr_text.trim();
+        let old_ocr = slot.last_ocr_text.trim();
+
+        if new_ocr != old_ocr {
+            slot.last_ocr_text = ocr_text.clone();
+            slot.last_translation = translated.clone();
+            slot.last_ocr_lines = ocr_lines;
+            slot.last_trans_lines = trans_lines;
+            slot.last_yolo_bubbles = yolo_bubbles;
+
+            if !translated.trim().is_empty() {
+                let cap = settings.realtime.context_window_size.max(1) as usize;
+                runtime
+                    .recent_translations
+                    .push_back(translated.trim().to_string());
+                while runtime.recent_translations.len() > cap {
+                    runtime.recent_translations.pop_front();
+                }
+            }
+        } else {
+            let positions_shifted = Self::has_layout_shifted(
+                &slot.last_ocr_lines,
+                &ocr_lines,
+                &slot.last_yolo_bubbles,
+                &yolo_bubbles,
+            );
+
+            if positions_shifted || slot.last_translation.trim().is_empty() {
+                slot.last_translation = translated;
+                slot.last_trans_lines = trans_lines;
+                slot.last_ocr_lines = ocr_lines;
+                slot.last_yolo_bubbles = yolo_bubbles;
+            }
+            runtime.last_hash = frame_hash;
+        }
+
+        if !slot.last_translation.trim().is_empty() {
+            *runtime.persistent_translation.lock() = Some(slot.last_translation.clone());
+            *runtime.persistent_ocr_lines.lock() = slot.last_ocr_lines.clone();
+            *runtime.persistent_trans_lines.lock() = slot.last_trans_lines.clone();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_done(
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
-        translation_cache: &Arc<Mutex<TranslationCache>>,
         settings: &crate::infrastructure::settings::Settings,
         slot_idx: usize,
         language_version: u32,
         ocr_text: String,
         translated: String,
         frame_hash: u64,
-        ocr_lines: Vec<crate::core::ports::OcrTextLine>,
+        ocr_lines: Vec<OcrTextLine>,
         trans_lines: Vec<String>,
-        yolo_bubbles: Vec<crate::core::ports::OcrTextLine>,
+        yolo_bubbles: Vec<OcrTextLine>,
+        detected_source_lang: Option<String>,
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             let mut model = model_arc.lock();
@@ -140,6 +271,7 @@ impl ResultDispatcher {
                 runtime.busy_since_ms = 0;
                 runtime.processing = false;
                 runtime.first_unstable_at = 0;
+                runtime.pending_result = None;
                 slot.next_tick_at_ms = 0;
                 return;
             }
@@ -148,7 +280,14 @@ impl ResultDispatcher {
             runtime.busy_since_ms = 0;
             runtime.processing = false;
             runtime.first_unstable_at = 0;
-            runtime.status = "Ready".to_string();
+            if let Some(ref lang) = detected_source_lang {
+                runtime.last_detected_source_lang = Some(lang.clone());
+            }
+            runtime.status = Self::format_ready_status(
+                "Ready",
+                slot.source_lang.as_ref(),
+                runtime.last_detected_source_lang.as_deref(),
+            );
             runtime.last_hash = frame_hash;
 
             let now = crate::core::utils::now_ms();
@@ -156,10 +295,10 @@ impl ResultDispatcher {
             slot.next_tick_at_ms = now.saturating_add(slot.refresh_ms.max(100));
 
             let new_ocr = ocr_text.trim();
-            let old_ocr = slot.last_ocr_text.trim();
             let realtime = &settings.realtime;
 
             if new_ocr.is_empty() {
+                runtime.pending_result = None;
                 // ── Persistence Check ──
                 if now < runtime.last_seen_text_at_ms + realtime.subtitle_persistence_ms {
                     let pers_trans = runtime.persistent_translation.lock().clone();
@@ -197,88 +336,33 @@ impl ResultDispatcher {
                     runtime.identical_frames_count = 1;
                 }
 
-                if runtime.identical_frames_count >= realtime.stability_threshold_frames {
-                    runtime.last_seen_text_at_ms = now;
-
-                    if new_ocr != old_ocr {
-                        // Text actually changed — update everything including positions
-                        slot.last_ocr_text = ocr_text.clone();
-                        slot.last_translation = translated.clone();
-                        slot.last_ocr_lines = ocr_lines.clone();
-                        slot.last_trans_lines = trans_lines.clone();
-                        slot.last_yolo_bubbles = yolo_bubbles.clone();
-
-                        if !translated.trim().is_empty() {
-                            let cap = settings.realtime.context_window_size.max(1) as usize;
-                            runtime
-                                .recent_translations
-                                .push_back(translated.trim().to_string());
-                            while runtime.recent_translations.len() > cap {
-                                runtime.recent_translations.pop_front();
-                            }
-                        }
-
-                        if frame_hash != 0 {
-                            let cache_key = (
-                                frame_hash,
-                                slot.source_lang.as_ref().map(|l| l.0.clone()),
-                                slot.target_lang.0.clone(),
-                            );
-                            translation_cache
-                                .lock()
-                                .insert(cache_key, crate::core::types::CachedFrame {
-                                    ocr_text: ocr_text.clone(),
-                                    translated: translated.clone(),
-                                    ocr_lines: ocr_lines.clone(),
-                                    trans_lines: trans_lines.clone(),
-                                    yolo_bubbles: yolo_bubbles.clone(),
-                                });
-                        }
-                    } else {
-                        // ── STABILITY FIX: Text is unchanged ──
-                        // The frame pixels changed but OCR text is the same.
-                        // We need to distinguish between two cases:
-                        //   A) Game animation: pixels changed but text BOX is in the same position
-                        //      → Lock overlay position to prevent flickering
-                        //   B) Manga/Document scroll: user scrolled so same text is now at a
-                        //      DIFFERENT Y coordinate in the frame
-                        //      → MUST update positions or overlay will be stuck at wrong place
-                        //
-                        // Detection: compare avg Y of the first OCR line between old and new result.
-                        // If it shifted more than SCROLL_SHIFT_PX pixels → treat as a scroll event.
-                        const SCROLL_SHIFT_PX: f32 = 2.0;
-                        let positions_shifted = {
-                            let old_pos = slot.last_ocr_lines.first().map(|l| (l.x, l.y));
-                            let new_pos = ocr_lines.first().map(|l| (l.x, l.y));
-                            match (old_pos, new_pos) {
-                                (Some((ox, oy)), Some((nx, ny))) => {
-                                    (ox - nx).abs() > SCROLL_SHIFT_PX || (oy - ny).abs() > SCROLL_SHIFT_PX
-                                },
-                                // Different line count → content layout changed → update
-                                _ => slot.last_ocr_lines.len() != ocr_lines.len(),
-                            }
-                        };
-
-                        if positions_shifted || slot.last_translation.trim().is_empty() {
-                            // Scroll or new translation → update positions and content
-                            slot.last_translation = translated.clone();
-                            slot.last_trans_lines = trans_lines.clone();
-                            slot.last_ocr_lines = ocr_lines.clone();
-                            slot.last_yolo_bubbles = yolo_bubbles.clone();
-                        }
-                        // Always update frame hash so next identical frame hits frame-cache
-                        runtime.last_hash = frame_hash;
-                    }
-
-                    // Save to persistence store
-                    if !slot.last_translation.trim().is_empty() {
-                        *runtime.persistent_translation.lock() =
-                            Some(slot.last_translation.clone());
-                        *runtime.persistent_ocr_lines.lock() = slot.last_ocr_lines.clone();
-                        *runtime.persistent_trans_lines.lock() = slot.last_trans_lines.clone();
-                    }
+                if runtime.identical_frames_count >= realtime.stability_threshold_frames.max(1) {
+                    runtime.pending_result = None;
+                    Self::apply_completed_translation(
+                        slot,
+                        runtime,
+                        settings,
+                        now,
+                        ocr_text,
+                        translated,
+                        frame_hash,
+                        ocr_lines,
+                        trans_lines,
+                        yolo_bubbles,
+                        detected_source_lang,
+                    );
                 } else {
-                    // Still debouncing typewriter animation
+                    // Stage result so subsequent Unchanged static frames can promote it cleanly.
+                    runtime.pending_result = Some(PendingStableResult {
+                        ocr_text,
+                        translated,
+                        frame_hash,
+                        ocr_lines,
+                        trans_lines,
+                        yolo_bubbles,
+                        detected_source_lang,
+                    });
+
                     let pers_trans = runtime.persistent_translation.lock().clone();
                     let pers_ocr = runtime.persistent_ocr_lines.lock().clone();
                     let pers_trans_lines = runtime.persistent_trans_lines.lock().clone();
@@ -303,31 +387,36 @@ impl ResultDispatcher {
     fn handle_unchanged(
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
+        settings: &crate::infrastructure::settings::Settings,
         slot_idx: usize,
     ) {
-        // FIX #1: Debounce Deadlock
-        // When the pipeline returns Unchanged, the screen hash hasn't moved —
-        // meaning OCR text *would be* identical to the previous run.
-        // We advance identical_frames_count here so the typewriter debounce
-        // threshold can be reached even when the frame is perfectly static.
-        // Without this, a perfectly still screen would NEVER flush a translation
-        // because Unchanged skips the Done path that increments the counter.
         let now = crate::core::utils::now_ms();
         {
             let mut model = model_arc.lock();
             if let Some(slot) = model.slots.get_mut(slot_idx) {
                 if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
-                    // Bump the stability counter as if we got an identical OCR result.
                     runtime.identical_frames_count =
                         runtime.identical_frames_count.saturating_add(1);
 
-                    // If we now meet the threshold and have a pending translation,
-                    // flush it out immediately so it appears on screen.
-                    let threshold = 1; // use 1 as safe default — real check happens in handle_done
+                    let threshold = settings.realtime.stability_threshold_frames.max(1);
                     if runtime.identical_frames_count >= threshold {
-                        let pers_trans = runtime.persistent_translation.lock().clone();
-                        if let Some(pt) = pers_trans {
-                            if slot.last_translation.is_empty() {
+                        if let Some(pending) = runtime.pending_result.take() {
+                            Self::apply_completed_translation(
+                                slot,
+                                runtime,
+                                settings,
+                                now,
+                                pending.ocr_text,
+                                pending.translated,
+                                pending.frame_hash,
+                                pending.ocr_lines,
+                                pending.trans_lines,
+                                pending.yolo_bubbles,
+                                pending.detected_source_lang,
+                            );
+                        } else if slot.last_translation.is_empty() {
+                            let pers_trans = runtime.persistent_translation.lock().clone();
+                            if let Some(pt) = pers_trans {
                                 let pers_ocr = runtime.persistent_ocr_lines.lock().clone();
                                 let pers_trans_lines = runtime.persistent_trans_lines.lock().clone();
                                 slot.last_translation = pt;
@@ -337,15 +426,18 @@ impl ResultDispatcher {
                         }
                     }
 
-                    // FIX #4: Lowered hardcoded cap from 100ms → 30ms.
                     slot.next_tick_at_ms = now.saturating_add(slot.refresh_ms.max(30));
+                    runtime.status = Self::format_ready_status(
+                        "Ready",
+                        slot.source_lang.as_ref(),
+                        runtime.last_detected_source_lang.as_deref(),
+                    );
                 }
             }
         }
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             runtime.busy = false;
             runtime.busy_since_ms = 0;
-            runtime.status = "Ready".to_string();
             runtime.first_unstable_at = 0;
         }
     }
@@ -392,14 +484,16 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
+        settings: &crate::infrastructure::settings::Settings,
         slot_idx: usize,
         language_version: u32,
         ocr_text: String,
         translated: String,
         frame_hash: u64,
-        ocr_lines: Vec<crate::core::ports::OcrTextLine>,
+        ocr_lines: Vec<OcrTextLine>,
         trans_lines: Vec<String>,
-        yolo_bubbles: Vec<crate::core::ports::OcrTextLine>,
+        yolo_bubbles: Vec<OcrTextLine>,
+        detected_source_lang: Option<String>,
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             let mut model = model_arc.lock();
@@ -415,24 +509,40 @@ impl ResultDispatcher {
                 return;
             }
 
+            let now = crate::core::utils::now_ms();
             runtime.busy = false;
             runtime.busy_since_ms = 0;
             runtime.processing = false;
-            runtime.status = "Ready (Cached)".to_string();
+            runtime.last_detected_source_lang = detected_source_lang;
+            runtime.status = Self::format_ready_status(
+                "Ready (Cached)",
+                slot.source_lang.as_ref(),
+                runtime.last_detected_source_lang.as_deref(),
+            );
             runtime.error_streak = 0;
             if let Some(err_id) = runtime.active_error_id.take() {
                 err_handler.dismiss(err_id);
             }
             runtime.first_unstable_at = 0;
+            runtime.pending_result = None;
             runtime.last_hash = frame_hash;
+            runtime.last_stable_ocr_text = ocr_text.trim().to_string();
+            runtime.identical_frames_count = settings.realtime.stability_threshold_frames.max(1);
+            runtime.last_seen_text_at_ms = now;
 
             slot.last_ocr_text = ocr_text;
             slot.last_translation = translated.clone();
-            slot.last_ocr_lines = ocr_lines;
+            slot.last_ocr_lines = ocr_lines.clone();
             slot.last_yolo_bubbles = yolo_bubbles;
-            slot.last_trans_lines = trans_lines;
+            slot.last_trans_lines = trans_lines.clone();
 
-            slot.next_tick_at_ms = crate::core::utils::now_ms() + slot.refresh_ms.max(200);
+            if !translated.trim().is_empty() {
+                *runtime.persistent_translation.lock() = Some(translated);
+                *runtime.persistent_ocr_lines.lock() = ocr_lines;
+                *runtime.persistent_trans_lines.lock() = trans_lines;
+            }
+
+            slot.next_tick_at_ms = now + slot.refresh_ms.max(200);
         }
     }
 
@@ -531,5 +641,132 @@ impl ResultDispatcher {
                 slot.next_tick_at_ms = crate::core::utils::now_ms() + retry_delay_ms;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{
+        ports::OcrTextLine,
+        region_slot_state::{AppModel, SlotRuntimeState},
+        usecases::error_handler::ErrorHandler,
+    };
+    use crate::infrastructure::settings::Settings;
+
+    #[test]
+    fn stale_ocr_result_releases_only_its_own_worker() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        model.lock().slots[0].language_version = 2;
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        runtime[0].active_version = Some(1);
+        let (tx, rx) = mpsc::channel();
+        let errors = ErrorHandler::new();
+        tx.send(BgResult::Error { slot_idx: 0, language_version: 1, err: "old engine error".into() }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
+        assert!(!runtime[0].busy);
+        assert_eq!(runtime[0].error_streak, 0);
+
+        runtime[0].busy = true;
+        runtime[0].active_version = Some(2);
+        tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 1 }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
+        assert!(runtime[0].busy);
+        assert_eq!(runtime[0].active_version, Some(2));
+    }
+
+    #[test]
+    fn stability_threshold_gt_one_promotes_pending_on_unchanged() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        let err_handler = ErrorHandler::new();
+        let mut settings = Settings::default();
+        settings.realtime.stability_threshold_frames = 2;
+
+        let (tx, rx) = mpsc::channel();
+        let line = OcrTextLine {
+            text: "Hello".to_string(),
+            x: 10.0,
+            y: 20.0,
+            w: 100.0,
+            h: 25.0,
+            bubble_idx: None,
+        };
+
+        tx.send(BgResult::Done {
+            slot_idx: 0,
+            language_version: 0,
+            ocr_text: "Hello".to_string(),
+            translated: "สวัสดี".to_string(),
+            frame_hash: 12345,
+            ocr_lines: vec![line.clone()],
+            trans_lines: vec!["สวัสดี".to_string()],
+            yolo_bubbles: vec![],
+            detected_source_lang: Some("en".to_string()),
+        })
+        .unwrap();
+
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &err_handler, &settings);
+        // After 1 frame (< threshold 2), translation should be pending, not shown yet.
+        assert_eq!(model.lock().slots[0].last_translation, "");
+        assert!(runtime[0].pending_result.is_some());
+
+        // Frame 2 hits Unchanged -> promotes pending result immediately.
+        tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 0 }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &err_handler, &settings);
+
+        let m = model.lock();
+        assert_eq!(m.slots[0].last_translation, "สวัสดี");
+        assert_eq!(m.slots[0].last_ocr_lines.len(), 1);
+        assert!(runtime[0].pending_result.is_none());
+        assert_eq!(runtime[0].status, "Ready [EN]");
+    }
+
+    #[test]
+    fn cache_hit_syncs_persistent_lines_and_ocr_state() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        let err_handler = ErrorHandler::new();
+        let settings = Settings::default();
+        let (tx, rx) = mpsc::channel();
+
+        let new_line = OcrTextLine {
+            text: "Cached".to_string(),
+            x: 80.0,
+            y: 120.0,
+            w: 60.0,
+            h: 20.0,
+            bubble_idx: None,
+        };
+        tx.send(BgResult::CacheHit {
+            slot_idx: 0,
+            language_version: 0,
+            ocr_text: "Cached".to_string(),
+            translated: "จากแคช".to_string(),
+            frame_hash: 99,
+            ocr_lines: vec![new_line],
+            trans_lines: vec!["จากแคช".to_string()],
+            yolo_bubbles: vec![],
+            detected_source_lang: Some("ja".to_string()),
+        })
+        .unwrap();
+
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &err_handler, &settings);
+        assert_eq!(runtime[0].last_stable_ocr_text, "Cached");
+        assert_eq!(runtime[0].persistent_ocr_lines.lock()[0].x, 80.0);
+        assert_eq!(runtime[0].persistent_trans_lines.lock()[0], "จากแคช");
+        assert_eq!(runtime[0].status, "Ready (Cached) [JA]");
+    }
+
+    #[test]
+    fn has_layout_shifted_detects_second_line_or_bubble_movement() {
+        let l1 = OcrTextLine { text: "A".into(), x: 10.0, y: 10.0, w: 40.0, h: 20.0, bubble_idx: None };
+        let l2 = OcrTextLine { text: "B".into(), x: 10.0, y: 40.0, w: 50.0, h: 20.0, bubble_idx: None };
+        let l2_moved = OcrTextLine { text: "B".into(), x: 10.0, y: 55.0, w: 50.0, h: 20.0, bubble_idx: None };
+
+        assert!(!ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2.clone()], &[], &[]));
+        assert!(ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2_moved], &[], &[]));
+        assert!(ResultDispatcher::has_layout_shifted(std::slice::from_ref(&l1), std::slice::from_ref(&l1), &[], &[l2]));
     }
 }

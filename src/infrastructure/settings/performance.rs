@@ -29,13 +29,28 @@ pub enum PerformancePreset {
     Custom,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum GpuBackend {
-    Auto,
     Cpu,
     Cuda,
+    #[default]
     DirectMl,
     TensorRt,
+}
+
+fn deserialize_gpu_backend<'de, D>(deserializer: D) -> Result<GpuBackend, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(match raw.as_str() {
+        "Cpu" => GpuBackend::Cpu,
+        "Cuda" => GpuBackend::Cuda,
+        "DirectMl" => GpuBackend::DirectMl,
+        "TensorRt" => GpuBackend::TensorRt,
+        // Legacy "Auto" or unrecognized values cleanly migrate to DirectMl.
+        _ => GpuBackend::DirectMl,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,12 +58,12 @@ pub enum GpuBackend {
 pub struct PerformanceSettings {
     pub preset: PerformancePreset,
     pub worker_threads: usize,
+    #[serde(deserialize_with = "deserialize_gpu_backend")]
     pub gpu_backend: GpuBackend,
     pub parallel_ocr: bool,
     pub enable_batching: bool,
-    pub memory_cleanup_interval_secs: u64,
     pub max_cache_entries: usize,
-    pub vram_limit_mb: u32, // 0 = unlimited
+    pub vram_limit_mb: u32, // 0 = unlimited (CUDA only)
 }
 
 impl Default for PerformanceSettings {
@@ -56,10 +71,9 @@ impl Default for PerformanceSettings {
         Self {
             preset: PerformancePreset::Balanced,
             worker_threads: 4,
-            gpu_backend: GpuBackend::Auto,
-            parallel_ocr: false,
-            enable_batching: false,
-            memory_cleanup_interval_secs: 300, // 5 minutes
+            gpu_backend: GpuBackend::DirectMl,
+            parallel_ocr: true,
+            enable_batching: true,
             max_cache_entries: 5000,
             vram_limit_mb: 0,
         }
@@ -67,52 +81,85 @@ impl Default for PerformanceSettings {
 }
 
 impl PerformanceSettings {
-    pub fn apply_preset(&mut self, preset: PerformancePreset) {
+    pub fn apply_preset(
+        &mut self,
+        preset: PerformancePreset,
+        realtime: &mut RealtimeStabilitySettings,
+        max_threads: usize,
+    ) {
         self.preset = preset;
+        let max_t = max_threads.max(1);
         match preset {
             PerformancePreset::Eco => {
-                self.worker_threads = 2;
+                self.worker_threads = 2.min(max_t);
                 self.parallel_ocr = false;
                 self.enable_batching = true;
-                self.memory_cleanup_interval_secs = 60;
                 self.max_cache_entries = 1000;
                 self.vram_limit_mb = 1024;
+                realtime.debounce_timeout_ms = 300;
             }
             PerformancePreset::Balanced => {
-                self.worker_threads = 4;
+                self.worker_threads = 4.min(max_t);
                 self.parallel_ocr = true;
                 self.enable_batching = true;
-                self.memory_cleanup_interval_secs = 300;
                 self.max_cache_entries = 5000;
                 self.vram_limit_mb = 0;
+                realtime.debounce_timeout_ms = 150;
             }
             PerformancePreset::Performance => {
-                self.worker_threads = 8;
+                self.worker_threads = 8.min(max_t);
                 self.parallel_ocr = true;
                 self.enable_batching = true;
-                self.memory_cleanup_interval_secs = 600;
                 self.max_cache_entries = 20000;
                 self.vram_limit_mb = 0;
+                realtime.debounce_timeout_ms = 100;
             }
             PerformancePreset::Ultra => {
-                self.worker_threads = 16;
+                self.worker_threads = max_t;
                 self.parallel_ocr = true;
                 self.enable_batching = true;
-                self.memory_cleanup_interval_secs = 1200;
                 self.max_cache_entries = 50000;
                 self.vram_limit_mb = 0;
+                realtime.debounce_timeout_ms = 50;
             }
             PerformancePreset::Custom => {
                 // Keep values as-is to allow manual user fine-tuning
             }
         }
     }
+}
 
-    pub fn enforce_preset_locks(&mut self) {
-        // Automatically restore locked preset values if preset is not Custom
-        let current_preset = self.preset;
-        if current_preset != PerformancePreset::Custom {
-            self.apply_preset(current_preset);
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_auto_gpu_backend_deserializes_to_directml() {
+        let json = r#"{"gpu_backend":"Auto","worker_threads":4}"#;
+        let parsed: PerformanceSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.gpu_backend, GpuBackend::DirectMl);
+    }
+
+    #[test]
+    fn legacy_memory_cleanup_field_ignored() {
+        let json = r#"{"memory_cleanup_interval_secs":300,"max_cache_entries":2500}"#;
+        let parsed: PerformanceSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.max_cache_entries, 2500);
+    }
+
+    #[test]
+    fn presets_differentiate_latency_and_threads() {
+        let mut perf = PerformanceSettings::default();
+        let mut rt = RealtimeStabilitySettings::default();
+
+        perf.apply_preset(PerformancePreset::Eco, &mut rt, 16);
+        assert_eq!(perf.worker_threads, 2);
+        assert!(!perf.parallel_ocr);
+        assert_eq!(rt.debounce_timeout_ms, 300);
+
+        perf.apply_preset(PerformancePreset::Ultra, &mut rt, 12);
+        assert_eq!(perf.worker_threads, 12);
+        assert!(perf.parallel_ocr);
+        assert_eq!(rt.debounce_timeout_ms, 50);
     }
 }

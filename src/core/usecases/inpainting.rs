@@ -1,12 +1,7 @@
-/// Fast background color estimation for manga text removal.
-///
-/// For each OCR bounding box, samples pixels along the outer border of the box
-/// (the surrounding area, not the text area itself) and returns the average color.
-/// This gives a very good approximation of the background color which can then
-/// be used to fill over the text in the overlay, making it appear "inpainted".
-///
-/// Works best for manga which typically has white/solid-color backgrounds.
-/// For complex backgrounds, consider LaMa ONNX inpainting in future.
+//! Fast background color estimation for manga text removal.
+//!
+//! For each OCR bounding box, sample pixels along its outer border to estimate
+//! a background color. This works best with white or solid-color backgrounds.
 
 use crate::core::ports::{FrameRgba, OcrTextLine};
 

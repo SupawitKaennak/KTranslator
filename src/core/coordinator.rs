@@ -3,7 +3,7 @@ use crate::core::{
     ports::{FrameSource, OcrEngine, Translator},
     region_slot_state::AppModel,
     region_slot_state::SlotRuntimeState,
-    types::{TextTranslationCache, TranslationCache},
+    types::{BlockTranslationCache, TextTranslationCache, TranslationCache},
     usecases::pipeline::TranslationPipeline,
 };
 use parking_lot::Mutex;
@@ -19,9 +19,6 @@ pub struct BackgroundCoordinator {
     yolo_bubble: Arc<
         Mutex<Option<Arc<crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector>>>,
     >,
-    craft_text: Arc<
-        Mutex<Option<Arc<crate::adapters::ocr::craft_text_detector_adapter::CraftTextDetector>>>,
-    >,
 }
 
 impl BackgroundCoordinator {
@@ -29,19 +26,16 @@ impl BackgroundCoordinator {
         let (bg_tx, bg_rx) = mpsc::channel();
         let pool = Mutex::new(threadpool::ThreadPool::new(4)); // Default 4 worker threads
         let yolo_bubble = Arc::new(Mutex::new(None));
-        let craft_text = Arc::new(Mutex::new(None));
         Self {
             bg_tx,
             bg_rx,
             pool,
             yolo_bubble,
-            craft_text,
         }
     }
 
     pub fn invalidate_detectors(&self) {
         *self.yolo_bubble.lock() = None;
-        *self.craft_text.lock() = None;
     }
 
     #[allow(clippy::too_many_arguments, clippy::ptr_arg)]
@@ -54,6 +48,7 @@ impl BackgroundCoordinator {
         translator: &Option<Arc<dyn Translator + Send + Sync>>,
         translation_cache: &Arc<Mutex<TranslationCache>>,
         text_translation_cache: &Arc<Mutex<TextTranslationCache>>,
+        block_translation_cache: &Arc<Mutex<BlockTranslationCache>>,
         settings: &crate::infrastructure::settings::Settings,
         platform: &Arc<dyn crate::infrastructure::platform::PlatformServices>,
         ctx: egui::Context,
@@ -70,37 +65,14 @@ impl BackgroundCoordinator {
         }
 
         let yolo_detector = if settings.text_detector
-            == crate::infrastructure::settings::TextDetectorMode::YoloBubble
-            || settings.text_detector
-                == crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid
-        {
+            == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
             let mut guard = self.yolo_bubble.lock();
-            if guard.is_none()
-                && crate::infrastructure::asset_download_manager::check_bubble_yolo_exists()
-            {
+            if guard.is_none() {
                 *guard = Some(Arc::new(
                     crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector::new(
                         settings.perf.gpu_backend,
                         settings.perf.vram_limit_mb,
-                    ),
-                ));
-            }
-            guard.clone()
-        } else {
-            None
-        };
-
-        let craft_detector = if settings.text_detector
-            == crate::infrastructure::settings::TextDetectorMode::CraftRegion
-        {
-            let mut guard = self.craft_text.lock();
-            if guard.is_none()
-                && crate::infrastructure::asset_download_manager::check_craft_exists()
-            {
-                *guard = Some(Arc::new(
-                    crate::adapters::ocr::craft_text_detector_adapter::CraftTextDetector::new(
-                        settings.perf.gpu_backend,
-                        settings.perf.vram_limit_mb,
+                        settings.perf.worker_threads,
                     ),
                 ));
             }
@@ -131,9 +103,11 @@ impl BackgroundCoordinator {
                 slots_runtime[i].last_langs = (cur_src, cur_tgt);
                 slots_runtime[i].last_ppocr_model = Some(settings.ppocr_model);
                 slots_runtime[i].last_hash = 0;
+                slots_runtime[i].last_detected_source_lang = None;
                 slots_runtime[i].recent_translations.clear();
                 translation_cache.lock().clear();
                 text_translation_cache.lock().clear();
+                block_translation_cache.lock().clear();
 
                 let mut model = model_arc.lock();
                 if let Some(m_slot) = model.slots.get_mut(i) {
@@ -178,6 +152,7 @@ impl BackgroundCoordinator {
 
             slots_runtime[i].busy = true;
             slots_runtime[i].busy_since_ms = now;  // record when busy started
+            slots_runtime[i].active_version = Some(slot.language_version);
             slots_runtime[i].processing = false;
             {
                 let mut m = model_arc.lock();
@@ -199,7 +174,6 @@ impl BackgroundCoordinator {
                     translator: translator.clone(),
                     platform: platform.clone(),
                     yolo_detector: yolo_detector.clone(),
-                    craft_detector: craft_detector.clone(),
                     text_detector_mode: settings.text_detector,
                     prev_hash: slots_runtime[i].last_hash,
                     stable_hash: slot.stable_hash,
@@ -207,8 +181,10 @@ impl BackgroundCoordinator {
                     first_unstable_at: slots_runtime[i].first_unstable_at,
                     cache_arc: translation_cache.clone(),
                     text_cache_arc: text_translation_cache.clone(),
+                    block_cache_arc: block_translation_cache.clone(),
                     max_cache_entries: settings.perf.max_cache_entries,
                     smart_merge: settings.smart_merge,
+                    manga_layout: settings.ocr_mode == crate::infrastructure::settings::OcrMode::Manga,
                     debounce_timeout_ms: settings.realtime.debounce_timeout_ms,
                     img_proc_cfg: settings.img_proc.clone(),
                     txt_proc_cfg: settings.txt_proc.clone(),
@@ -272,11 +248,14 @@ impl SlotTask {
             }
         }));
 
-        if res.is_err() {
+        if let Err(payload) = res {
+            let message = payload.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown panic");
             let _ = tx_for_panic.send(BgResult::Error {
                 slot_idx,
                 language_version,
-                err: "Background thread panicked (system error)".to_string(),
+                err: format!("Background task failed: {message}"),
             });
             ctx_for_panic.request_repaint();
         }

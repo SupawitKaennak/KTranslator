@@ -1,4 +1,5 @@
 use crate::infrastructure::settings::Settings;
+use crate::user_interface::application_services::ModelDownloadRequest;
 use eframe::egui;
 
 pub fn render_tab_ocr(
@@ -6,7 +7,7 @@ pub fn render_tab_ocr(
     settings: &mut Settings,
     i18n: &crate::user_interface::i18n::I18n,
     download_progress: &crate::core::types::DownloadProgress,
-    download_trigger_tx: &std::sync::mpsc::Sender<crate::infrastructure::settings::OcrEngineType>,
+    download_trigger_tx: &std::sync::mpsc::Sender<ModelDownloadRequest>,
 ) {
     ui.heading(i18n.tab_ocr);
     ui.add_space(8.0);
@@ -83,15 +84,9 @@ pub fn render_tab_ocr(
                     format!("Error: {}", err),
                 );
             }
-            let enc_p = "models/manga-ocr/encoder_model.onnx";
-            let dec_p = "models/manga-ocr/decoder_model.onnx";
-            let tok_p = "models/manga-ocr/tokenizer.json";
-            let yolo_p = "models/manga-ocr/manga109_yolo_s.onnx";
-
-            let models_exist = super::check_file_exists(enc_p)
-                && super::check_file_exists(dec_p)
-                && super::check_file_exists(tok_p)
-                && super::check_file_exists(yolo_p);
+            let models_exist = crate::adapters::ocr::manga_ocr_onnx_adapter::resolve_models_dir(
+                std::path::Path::new("models/manga-ocr"),
+            ).is_ok();
 
             if !models_exist {
                 ui.colored_label(
@@ -100,7 +95,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.download_install).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::MangaOCR);
+                        .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             } else {
@@ -110,7 +105,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.reinstall_update).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::MangaOCR);
+                        .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
@@ -126,11 +121,9 @@ pub fn render_tab_ocr(
             ui.label(i18n.ppocr_variant_label);
             egui::ComboBox::from_id_salt("ppocr_model_suite_combo")
                 .selected_text(match settings.ppocr_model {
-                    crate::infrastructure::settings::PpocrModelSuite::CnEnMobile => {
+                    crate::infrastructure::settings::PpocrModelSuite::CnEnMobile
+                    | crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile => {
                         i18n.ppocr_suite_cnen_mobile
-                    }
-                    crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile => {
-                        i18n.ppocr_suite_jp_mobile
                     }
                     crate::infrastructure::settings::PpocrModelSuite::KoreanMobile => {
                         i18n.ppocr_suite_ko_mobile
@@ -150,11 +143,6 @@ pub fn render_tab_ocr(
                         &mut settings.ppocr_model,
                         crate::infrastructure::settings::PpocrModelSuite::CnEnMobile,
                         i18n.ppocr_suite_cnen_mobile,
-                    );
-                    ui.selectable_value(
-                        &mut settings.ppocr_model,
-                        crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile,
-                        i18n.ppocr_suite_jp_mobile,
                     );
                     ui.selectable_value(
                         &mut settings.ppocr_model,
@@ -179,6 +167,7 @@ pub fn render_tab_ocr(
                 });
         });
 
+        ui.label(egui::RichText::new(i18n.ppocr_suite_hint).small().weak());
         ui.add_space(6.0);
 
         if download_progress.is_downloading && download_progress.current_file.contains("PP-OCR") {
@@ -214,7 +203,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.reinstall_update).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::BuiltinPaddle);
+                        .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             } else {
@@ -223,9 +212,9 @@ pub fn render_tab_ocr(
                     format!("⚠ {}: models/ppocr/{}", i18n.missing_models, folder_name),
                 );
                 ui.label(i18n.ppocr_download_hint);
-                if ui.button(i18n.download_install).clicked() {
+                if ui.button(i18n.ppocr_download_install).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::BuiltinPaddle);
+                        .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
@@ -269,10 +258,6 @@ pub fn render_tab_ocr(
             .selected_text(match settings.text_detector {
                 crate::infrastructure::settings::TextDetectorMode::None => i18n.detector_none,
                 crate::infrastructure::settings::TextDetectorMode::YoloBubble => i18n.detector_yolo,
-                crate::infrastructure::settings::TextDetectorMode::CraftRegion => i18n.detector_craft,
-                crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid => {
-                    i18n.yolo_full_page_hybrid
-                }
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
@@ -285,93 +270,43 @@ pub fn render_tab_ocr(
                     crate::infrastructure::settings::TextDetectorMode::YoloBubble,
                     i18n.detector_yolo,
                 );
-                ui.selectable_value(
-                    &mut settings.text_detector,
-                    crate::infrastructure::settings::TextDetectorMode::CraftRegion,
-                    i18n.detector_craft,
-                );
-                ui.selectable_value(
-                    &mut settings.text_detector,
-                    crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid,
-                    i18n.yolo_full_page_hybrid,
-                );
             });
     });
 
-    match settings.text_detector {
-        crate::infrastructure::settings::TextDetectorMode::YoloBubble | crate::infrastructure::settings::TextDetectorMode::YoloFullPageHybrid => {
-            let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
-            if !exists {
-                ui.add_space(8.0);
-                if download_progress.is_downloading
-                    && download_progress.current_file.contains("Bubble")
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!(
-                            "Downloading model: {}",
-                            download_progress.current_file
-                        ));
-                    });
-                    ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(235, 120, 0),
-                            "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
-                        );
-                        if ui.button("Download (6MB)").clicked() {
-                            let _ = download_trigger_tx
-                                .send(crate::infrastructure::settings::OcrEngineType::BubbleYOLO);
-                            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                        }
-                    });
-                }
+    if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
+        let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
+        if !exists {
+            ui.add_space(8.0);
+            if download_progress.is_downloading
+                && download_progress.current_file.contains("Bubble")
+            {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!(
+                        "Downloading model: {}",
+                        download_progress.current_file
+                    ));
+                });
+                ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
             } else {
-                ui.add_space(8.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(0, 180, 50),
-                    "✅ YOLO Speech Bubble model installed.",
-                );
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(235, 120, 0),
+                        "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
+                    );
+                    if ui.button("Download (6MB)").clicked() {
+                        let _ = download_trigger_tx
+                            .send(ModelDownloadRequest::BubbleYolo);
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                });
             }
+        } else {
+            ui.add_space(8.0);
+            ui.colored_label(
+                egui::Color32::from_rgb(0, 180, 50),
+                "✅ YOLO Speech Bubble model installed.",
+            );
         }
-        crate::infrastructure::settings::TextDetectorMode::CraftRegion => {
-            let exists = crate::infrastructure::asset_download_manager::check_craft_exists();
-            if !exists {
-                ui.add_space(8.0);
-                if download_progress.is_downloading
-                    && download_progress.current_file.contains("CRAFT")
-                {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!(
-                            "Downloading model: {}",
-                            download_progress.current_file
-                        ));
-                    });
-                    ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(235, 120, 0),
-                            "⚠ CRAFT Text Detector model is not installed.",
-                        );
-                        if ui.button("Download (83MB)").clicked() {
-                            let _ = download_trigger_tx.send(
-                                crate::infrastructure::settings::OcrEngineType::CraftDetector,
-                            );
-                            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                        }
-                    });
-                }
-            } else {
-                ui.add_space(8.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(0, 180, 50),
-                    "✅ CRAFT Text Detector model installed.",
-                );
-            }
-        }
-        _ => {}
     }
 }

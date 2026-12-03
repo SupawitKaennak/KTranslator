@@ -32,6 +32,7 @@ impl OcrAdapterFactory {
                         settings.ppocr_model,
                         settings.perf.gpu_backend,
                         settings.perf.vram_limit_mb,
+                        settings.perf.worker_threads,
                     )
                 }) {
                     Ok(engine) => (Arc::new(engine), None),
@@ -48,11 +49,12 @@ impl OcrAdapterFactory {
                     "models/manga-ocr",
                     settings.perf.gpu_backend,
                     settings.perf.vram_limit_mb,
+                    settings.perf.worker_threads,
                 )),
                 None,
             ),
             OcrEngineType::Windows => (Arc::new(WindowsOcr::new()), None),
-            OcrEngineType::BubbleYOLO | OcrEngineType::CraftDetector => {
+            OcrEngineType::BubbleYOLO => {
                 (Arc::new(WindowsOcr::new()), None)
             }
         }

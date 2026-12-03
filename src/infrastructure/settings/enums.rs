@@ -24,16 +24,17 @@ pub enum TranslationProvider {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OcrEngineType {
+    #[serde(alias = "CraftDetector")]
     Windows,
     /// Legacy alias — old configs with "Paddle" will deserialize to BuiltinPaddle
     #[serde(alias = "Paddle")]
     BuiltinPaddle,
     MangaOCR,
     BubbleYOLO,
-    CraftDetector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[allow(clippy::enum_variant_names)] // These names are stored in existing settings files.
 pub enum PpocrModelSuite {
     #[default]
     CnEnMobile,
@@ -45,10 +46,19 @@ pub enum PpocrModelSuite {
 }
 
 impl PpocrModelSuite {
+    pub fn canonical(self) -> Self {
+        match self {
+            Self::JapaneseMobile => Self::CnEnMobile,
+            other => other,
+        }
+    }
+
     pub fn folder_name(&self) -> &'static str {
         match self {
             PpocrModelSuite::CnEnMobile => "cn_en_mobile",
-            PpocrModelSuite::JapaneseMobile => "mobile_japanese",
+            // Older settings used a separate Japanese choice. PP-OCRv6 Small
+            // already covers Japanese, so reuse the same installed model.
+            PpocrModelSuite::JapaneseMobile => "cn_en_mobile",
             PpocrModelSuite::KoreanMobile => "mobile_korean",
             PpocrModelSuite::ThaiMobile => "mobile_thai",
             PpocrModelSuite::LatinMobile => "mobile_latin",
@@ -60,13 +70,9 @@ impl PpocrModelSuite {
     /// The detection model URL is shared across all suites and lives in PPOCR_MOBILE_MODELS[0].
     pub fn get_urls(&self) -> (&'static str, &'static str) {
         match self {
-            PpocrModelSuite::CnEnMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/pp-ocrv5_mobile_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_dict.txt",
-            ),
-            PpocrModelSuite::JapaneseMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/japan_pp-ocrv3_mobile_rec.onnx",
-                "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/release/2.7/ppocr/utils/dict/japan_dict.txt",
+            PpocrModelSuite::CnEnMobile | PpocrModelSuite::JapaneseMobile => (
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/pp-ocrv6_small_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_dict.txt",
             ),
             PpocrModelSuite::KoreanMobile => (
                 "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/korean_pp-ocrv5_mobile_rec.onnx",
@@ -134,14 +140,64 @@ pub enum ThaiSegmentationMode {
     SyllableLevel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum TextDetectorMode {
     /// No text detector — OCR runs on full frame or user-defined region
     None,
     /// YOLO Bubble Detector — optimized for manga/comic speech bubbles
     YoloBubble,
-    /// CRAFT Text Detector — precise character-level text region detection
-    CraftRegion,
-    /// YOLO + Full Page OCR Hybrid — groups full page OCR results using YOLO bubbles
-    YoloFullPageHybrid,
+}
+
+impl<'de> Deserialize<'de> for TextDetectorMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "None" | "CraftRegion" => Ok(Self::None),
+            "YoloBubble" | "YoloFullPageHybrid" => Ok(Self::YoloBubble),
+            _ => Err(serde::de::Error::unknown_variant(&value, &["None", "YoloBubble"])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod detector_mode_tests {
+    use super::TextDetectorMode;
+
+    #[test]
+    fn old_detector_settings_migrate_without_losing_other_settings() {
+        let craft: crate::infrastructure::settings::Settings = serde_json::from_str(
+            r#"{"text_detector":"CraftRegion","dark_mode":false}"#,
+        ).unwrap();
+        assert_eq!(craft.text_detector, TextDetectorMode::None);
+        assert!(!craft.dark_mode);
+        let hybrid: TextDetectorMode = serde_json::from_str(r#""YoloFullPageHybrid""#).unwrap();
+        assert_eq!(hybrid, TextDetectorMode::YoloBubble);
+    }
+}
+
+#[cfg(test)]
+mod ppocr_model_tests {
+    use super::PpocrModelSuite;
+
+    #[test]
+    fn legacy_japanese_setting_reuses_multilingual_model() {
+        let legacy: PpocrModelSuite = serde_json::from_str("\"JapaneseMobile\"").unwrap();
+        assert_eq!(legacy.canonical(), PpocrModelSuite::CnEnMobile);
+        assert_eq!(legacy.folder_name(), PpocrModelSuite::CnEnMobile.folder_name());
+        assert_eq!(legacy.get_urls(), PpocrModelSuite::CnEnMobile.get_urls());
+    }
+
+    #[test]
+    fn language_models_use_matching_v5_dictionaries() {
+        for (suite, model_name, dict_name) in [
+            (PpocrModelSuite::ThaiMobile, "th_pp-ocrv5_mobile_rec.onnx", "ppocrv5_th_dict.txt"),
+            (PpocrModelSuite::KoreanMobile, "korean_pp-ocrv5_mobile_rec.onnx", "ppocrv5_korean_dict.txt"),
+            (PpocrModelSuite::LatinMobile, "latin_pp-ocrv5_mobile_rec.onnx", "ppocrv5_latin_dict.txt"),
+            (PpocrModelSuite::CyrillicMobile, "cyrillic_pp-ocrv5_mobile_rec.onnx", "ppocrv5_cyrillic_dict.txt"),
+        ] {
+            let (model, dictionary) = suite.get_urls();
+            assert!(model.contains("/v0.3.0/") && model.ends_with(model_name));
+            assert!(dictionary.contains("/v0.3.0/") && dictionary.ends_with(dict_name));
+        }
+    }
 }

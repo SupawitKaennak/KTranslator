@@ -1,6 +1,8 @@
 pub mod background_result_dispatcher;
 pub mod chinese_convert;
 pub mod coordinator;
+pub mod language_detector;
+pub mod ocr_languages;
 pub mod llm_prompt_builder;
 pub mod pipeline_execution_result;
 pub mod ports;

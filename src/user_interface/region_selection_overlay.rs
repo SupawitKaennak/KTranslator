@@ -9,11 +9,13 @@ use egui::{self, Color32, Pos2, Sense, Stroke};
 use parking_lot::Mutex;
 use screenshots::Screen;
 
-use crate::core::types::Rect;
+use crate::core::types::{Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX};
 
-const MIN_W_PX: f32 = 150.0;
-const MIN_H_PX: f32 = 100.0;
 const HANDLE_RADIUS: f32 = 9.0;
+
+fn handle_radius(rect: egui::Rect) -> f32 {
+    HANDLE_RADIUS.min(rect.width().min(rect.height()) * 0.25)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Handle {
@@ -151,7 +153,7 @@ impl RegionOverlayState {
         let y = sy1.min(sy2);
         let w = (sx1 - sx2).abs();
         let h = (sy1 - sy2).abs();
-        if w < MIN_W_PX || h < MIN_H_PX {
+        if w < MIN_REGION_WIDTH_PX || h < MIN_REGION_HEIGHT_PX {
             return None;
         }
         Some(Rect { x, y, w, h })
@@ -165,7 +167,7 @@ impl RegionOverlayState {
             (egui_r.right_bottom(), Handle::Se),
         ];
         for (c, h) in corners {
-            if p.distance(c) <= HANDLE_RADIUS {
+            if p.distance(c) <= handle_radius(egui_r) {
                 return Some(h);
             }
         }
@@ -176,7 +178,7 @@ impl RegionOverlayState {
             (egui::pos2(egui_r.right(), egui_r.center().y), Handle::E),
         ];
         for (c, h) in edges {
-            if p.distance(c) <= HANDLE_RADIUS {
+            if p.distance(c) <= handle_radius(egui_r) {
                 return Some(h);
             }
         }
@@ -196,39 +198,39 @@ impl RegionOverlayState {
                 x += dx;
                 y += dy;
             }
-            Handle::E => w = (origin.w + dx).max(MIN_W_PX),
+            Handle::E => w = (origin.w + dx).max(MIN_REGION_WIDTH_PX),
             Handle::W => {
-                let nw = (origin.w - dx).max(MIN_W_PX);
+                let nw = (origin.w - dx).max(MIN_REGION_WIDTH_PX);
                 x = origin.x + origin.w - nw;
                 w = nw;
             }
-            Handle::S => h = (origin.h + dy).max(MIN_H_PX),
+            Handle::S => h = (origin.h + dy).max(MIN_REGION_HEIGHT_PX),
             Handle::N => {
-                let nh = (origin.h - dy).max(MIN_H_PX);
+                let nh = (origin.h - dy).max(MIN_REGION_HEIGHT_PX);
                 y = origin.y + origin.h - nh;
                 h = nh;
             }
             Handle::Se => {
-                w = (origin.w + dx).max(MIN_W_PX);
-                h = (origin.h + dy).max(MIN_H_PX);
+                w = (origin.w + dx).max(MIN_REGION_WIDTH_PX);
+                h = (origin.h + dy).max(MIN_REGION_HEIGHT_PX);
             }
             Handle::Sw => {
-                let nw = (origin.w - dx).max(MIN_W_PX);
+                let nw = (origin.w - dx).max(MIN_REGION_WIDTH_PX);
                 x = origin.x + origin.w - nw;
                 w = nw;
-                h = (origin.h + dy).max(MIN_H_PX);
+                h = (origin.h + dy).max(MIN_REGION_HEIGHT_PX);
             }
             Handle::Ne => {
-                w = (origin.w + dx).max(MIN_W_PX);
-                let nh = (origin.h - dy).max(MIN_H_PX);
+                w = (origin.w + dx).max(MIN_REGION_WIDTH_PX);
+                let nh = (origin.h - dy).max(MIN_REGION_HEIGHT_PX);
                 y = origin.y + origin.h - nh;
                 h = nh;
             }
             Handle::Nw => {
-                let nw = (origin.w - dx).max(MIN_W_PX);
+                let nw = (origin.w - dx).max(MIN_REGION_WIDTH_PX);
                 x = origin.x + origin.w - nw;
                 w = nw;
-                let nh = (origin.h - dy).max(MIN_H_PX);
+                let nh = (origin.h - dy).max(MIN_REGION_HEIGHT_PX);
                 y = origin.y + origin.h - nh;
                 h = nh;
             }
@@ -444,7 +446,7 @@ fn run_edit_mode(
             Color32::WHITE,
         );
         draw_handles(painter, egui_r);
-        let stroke = Stroke::new(2.5, Color32::from_rgb(0, 255, 128));
+        let stroke = Stroke::new(2.5_f32, Color32::from_rgb(0, 255, 128));
         painter.rect_stroke(egui_r, 0.0, stroke, egui::StrokeKind::Outside);
         let label = format!(
             "{} × {} — {}",
@@ -528,7 +530,8 @@ fn cursor_for_handle(h: Handle) -> egui::CursorIcon {
 
 fn draw_handles(painter: &egui::Painter, r: egui::Rect) {
     let fill = Color32::from_rgb(0, 220, 120);
-    let stroke = Stroke::new(1.5, Color32::WHITE);
+    let stroke = Stroke::new(1.5_f32, Color32::WHITE);
+    let radius = handle_radius(r);
     for c in [
         r.left_top(),
         r.right_top(),
@@ -536,7 +539,7 @@ fn draw_handles(painter: &egui::Painter, r: egui::Rect) {
         r.right_bottom(),
     ] {
         let hr =
-            egui::Rect::from_center_size(c, egui::vec2(HANDLE_RADIUS * 2.0, HANDLE_RADIUS * 2.0));
+            egui::Rect::from_center_size(c, egui::vec2(radius * 2.0, radius * 2.0));
         painter.rect_filled(hr, 3.0, fill);
         painter.rect_stroke(hr, 3.0, stroke, egui::StrokeKind::Outside);
     }
@@ -554,7 +557,7 @@ fn draw_selection_chrome(
     painter.rect_stroke(
         r,
         0.0,
-        Stroke::new(2.0, Color32::from_rgb(0, 255, 128)),
+        Stroke::new(2.0_f32, Color32::from_rgb(0, 255, 128)),
         egui::StrokeKind::Outside,
     );
     draw_handles(painter, r);
@@ -574,7 +577,7 @@ fn draw_selection_chrome(
 }
 
 fn draw_crosshair(painter: &egui::Painter, full_rect: egui::Rect, p: Pos2) {
-    let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 100));
+    let stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 100));
     painter.line_segment(
         [
             egui::pos2(full_rect.left(), p.y),
@@ -589,4 +592,46 @@ fn draw_crosshair(painter: &egui::Painter, full_rect: egui::Rect, p: Pos2) {
         ],
         stroke,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_small_areas_uses_physical_pixel_limits() {
+        let ctx = egui::Context::default();
+        let state = RegionOverlayState {
+            slot_idx: 0,
+            mode: RegionMode::Create,
+            session_id: "test".to_owned(),
+            texture: ctx.load_texture("test", egui::ColorImage::new([1, 1], Color32::BLACK), Default::default()),
+            origin: (100, 200),
+            px: (800, 600),
+            rect: None,
+            create_drag_start: None,
+            create_drag_current: None,
+            active_handle: None,
+            drag_pointer_start: None,
+            drag_rect_origin: None,
+            edit_drag_active: false,
+        };
+        // The image is displayed at half its physical size (e.g. HiDPI).
+        let image = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        assert_eq!(state.try_finish_create(&image, egui::pos2(10.0, 10.0), egui::pos2(26.0, 22.0)),
+            Some(Rect { x: 120.0, y: 220.0, w: 32.0, h: 24.0 }));
+        assert!(state.try_finish_create(&image, egui::pos2(10.0, 10.0), egui::pos2(25.0, 22.0)).is_none());
+    }
+
+    #[test]
+    fn small_region_has_usable_handles_and_resize_limits() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(32.0, 24.0));
+        assert_eq!(RegionOverlayState::hit_handle(rect, rect.center()), Some(Handle::Body));
+        assert_eq!(RegionOverlayState::hit_handle(rect, rect.left_top()), Some(Handle::Nw));
+        assert_eq!(RegionOverlayState::hit_handle(rect, rect.right_center()), Some(Handle::E));
+
+        let original = Rect { x: 10.0, y: 20.0, w: 80.0, h: 60.0 };
+        let resized = RegionOverlayState::apply_handle_drag(original, Handle::Nw, 100.0, 100.0);
+        assert_eq!(resized, Rect { x: 58.0, y: 56.0, w: 32.0, h: 24.0 });
+    }
 }

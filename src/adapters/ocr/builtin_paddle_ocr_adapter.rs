@@ -12,11 +12,12 @@ use crate::infrastructure::settings::PpocrModelSuite;
 /// Unlike PaddleOcr (subprocess), this runs the detection+recognition models
 /// directly in-process via ONNX Runtime, eliminating IPC overhead (~125ms).
 pub struct BuiltinPaddleOcr {
-    pipeline: Arc<Mutex<Option<(oar_ocr::oarocr::OAROCR, PpocrModelSuite)>>>,
+    pipeline: Arc<Mutex<Option<oar_ocr::oarocr::OAROCR>>>,
     models_dir: String,
-    model_suite: Arc<Mutex<PpocrModelSuite>>,
+    model_suite: PpocrModelSuite,
     gpu_backend: crate::infrastructure::settings::GpuBackend,
     vram_limit_mb: u32,
+    worker_threads: usize,
 }
 
 impl BuiltinPaddleOcr {
@@ -25,35 +26,24 @@ impl BuiltinPaddleOcr {
         model_suite: PpocrModelSuite,
         gpu_backend: crate::infrastructure::settings::GpuBackend,
         vram_limit_mb: u32,
+        worker_threads: usize,
     ) -> Self {
         Self {
             pipeline: Arc::new(Mutex::new(None)),
             models_dir,
-            model_suite: Arc::new(Mutex::new(model_suite)),
+            model_suite,
             gpu_backend,
             vram_limit_mb,
+            worker_threads,
         }
     }
 
-    /// Update the model suite when settings change (called from factory).
-    #[allow(dead_code)]
-    pub fn set_model_suite(&self, suite: PpocrModelSuite) {
-        *self.model_suite.lock() = suite;
-    }
-
     fn ensure_pipeline(&self) -> anyhow::Result<()> {
-        let current_suite = { *self.model_suite.lock() };
+        let current_suite = self.model_suite;
         let mut guard = self.pipeline.lock();
 
-        if let Some((_, active_suite)) = guard.as_ref() {
-            if *active_suite == current_suite {
-                return Ok(());
-            }
-            tracing::info!(
-                "Active PaddleOCR model suite changed from {:?} to {:?}. Invalidating cached pipeline...",
-                active_suite, current_suite
-            );
-            *guard = None; // Invalidate the cached pipeline to force reload
+        if guard.is_some() {
+            return Ok(());
         }
 
         let folder_name = current_suite.folder_name();
@@ -118,14 +108,28 @@ impl BuiltinPaddleOcr {
 
         let mut execution_providers = Vec::new();
         match self.gpu_backend {
-            crate::infrastructure::settings::GpuBackend::Cuda
-            | crate::infrastructure::settings::GpuBackend::TensorRt => {
+            crate::infrastructure::settings::GpuBackend::Cuda => {
                 execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CUDA {
                     device_id: Some(0),
                     gpu_mem_limit: vram_bytes,
                     arena_extend_strategy: None,
                     cudnn_conv_algo_search: None,
                     cudnn_conv_use_max_workspace: None,
+                });
+            }
+            crate::infrastructure::settings::GpuBackend::TensorRt => {
+                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::TensorRT {
+                    device_id: Some(0),
+                    max_workspace_size: None,
+                    min_subgraph_size: None,
+                    fp16_enable: Some(true),
+                    timing_cache: None,
+                    timing_cache_path: None,
+                    force_timing_cache: None,
+                    engine_cache: None,
+                    engine_cache_path: None,
+                    dump_ep_context_model: None,
+                    ep_context_file_path: None,
                 });
             }
             crate::infrastructure::settings::GpuBackend::DirectMl => {
@@ -133,28 +137,15 @@ impl BuiltinPaddleOcr {
                     device_id: Some(0),
                 });
             }
-            crate::infrastructure::settings::GpuBackend::Auto => {
-                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CUDA {
-                    device_id: Some(0),
-                    gpu_mem_limit: vram_bytes,
-                    arena_extend_strategy: None,
-                    cudnn_conv_algo_search: None,
-                    cudnn_conv_use_max_workspace: None,
-                });
-                execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::DirectML {
-                    device_id: Some(0),
-                });
-            }
-            _ => {}
+            crate::infrastructure::settings::GpuBackend::Cpu => {}
         }
         execution_providers.push(oar_ocr::core::config::OrtExecutionProvider::CPU);
 
-        let ort_config = oar_ocr::core::config::OrtSessionConfig {
-            execution_providers: Some(execution_providers),
-            ..Default::default()
-        };
+        let ort_config = oar_ocr::core::config::OrtSessionConfig::new()
+            .with_intra_threads(self.worker_threads.max(1))
+            .with_execution_providers(execution_providers);
 
-        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(&det_str, &rec_str, &dict_str)
+        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(det_str.as_str(), rec_str.as_str(), dict_str.as_str())
             .ort_session(ort_config)
             .build()
             .map_err(|e| {
@@ -164,7 +155,7 @@ impl BuiltinPaddleOcr {
                 ))
             })?;
 
-        *guard = Some((pipeline, current_suite));
+        *guard = Some(pipeline);
         tracing::info!(
             "Built-in PaddleOCR pipeline ready with {:?} GPU backend for {:?}",
             self.gpu_backend,
@@ -175,19 +166,6 @@ impl BuiltinPaddleOcr {
 }
 
 impl OcrEngine for BuiltinPaddleOcr {
-    fn recognize(
-        &self,
-        frame: FrameRgba,
-        lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
-        let lines = self.recognize_lines(frame, lang_hint)?;
-        Ok(lines
-            .iter()
-            .map(|l| l.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-
     fn recognize_lines(
         &self,
         frame: FrameRgba,
@@ -202,7 +180,7 @@ impl OcrEngine for BuiltinPaddleOcr {
         let pixel_count = (frame.width * frame.height) as usize;
         let mut rgb_data = Vec::with_capacity(pixel_count * 3);
 
-        for chunk in src_data.chunks_exact(4) {
+        for chunk in src_data.as_chunks::<4>().0 {
             rgb_data.push(chunk[0]);
             rgb_data.push(chunk[1]);
             rgb_data.push(chunk[2]);
@@ -222,7 +200,7 @@ impl OcrEngine for BuiltinPaddleOcr {
 
         // Run OCR pipeline — predict() takes Vec<ImageBuffer<Rgb<u8>>>
         let guard = self.pipeline.lock();
-        let (pipeline, _) = guard.as_ref().ok_or_else(|| {
+        let pipeline = guard.as_ref().ok_or_else(|| {
             anyhow::anyhow!("BuiltinPaddleOcr pipeline not initialized".to_string())
         })?;
         let results = pipeline.predict(vec![rgb_img]).map_err(|e| {
@@ -269,5 +247,39 @@ impl OcrEngine for BuiltinPaddleOcr {
         );
 
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod model_validation_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check models and generated test images"]
+    fn installed_language_models_read_their_scripts() {
+        let root = "target/ocr-model-check";
+        let models = format!("{root}/models");
+        for (suite, image_name, expected) in [
+            (PpocrModelSuite::ThaiMobile, "thai", "สวัสดีครับ"),
+            (PpocrModelSuite::KoreanMobile, "korean", "안녕하세요"),
+            (PpocrModelSuite::CyrillicMobile, "cyrillic", "Приветмир"),
+            (PpocrModelSuite::LatinMobile, "latin", "Bonjourmonde"),
+            (PpocrModelSuite::CnEnMobile, "japanese", "こんにちは"),
+            (PpocrModelSuite::JapaneseMobile, "japanese", "こんにちは"),
+        ] {
+            let image = image::open(format!("{root}/{image_name}.png")).unwrap().to_rgba8();
+            let frame = FrameRgba {
+                width: image.width(),
+                height: image.height(),
+                data: Arc::new(image.into_raw()),
+            };
+            let engine = BuiltinPaddleOcr::new(
+                models.clone(), suite, crate::infrastructure::settings::GpuBackend::Cpu, 0, 2,
+            );
+            let result = engine.recognize_lines(frame, None).unwrap();
+            let actual: String = result.iter().flat_map(|line| line.text.chars())
+                .filter(|c| !c.is_whitespace()).collect();
+            assert!(actual.contains(expected), "{suite:?}: expected {expected:?}, got {actual:?}");
+        }
     }
 }

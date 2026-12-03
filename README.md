@@ -1,33 +1,35 @@
-# KTranslator V2
+# KTranslator
 [ภาษาไทย (Thai)](#thai) | [English](#english)
-
----
-<img width="2202" height="1317" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
+<hr>
+<p align="center">
+  <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
+</p>
+<hr>
+<img width="2245" height="1169" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
 <img width="2245" height="1169" alt="{CB32388A-95A4-4669-BD83-F3F1FD8C83FF}" src="https://github.com/user-attachments/assets/800453ff-888a-4630-8f55-4d9b6b8de1ce" /><br>
-<img width="2562" height="1440" alt="{6E9BAEBF-E11A-4561-8FF7-583830210EDA}" src="https://github.com/user-attachments/assets/cee5db85-4186-4c21-8608-c5c676a4ff01" /><br>
+<img width="2245" height="1169" alt="{6E9BAEBF-E11A-4561-8FF7-583830210EDA}" src="https://github.com/user-attachments/assets/cee5db85-4186-4c21-8608-c5c676a4ff01" /><br>
 
 <a name="thai"></a>
 ## ภาษาไทย (Thai)
 
-โปรแกรมแปลภาษาจากการจับภาพหน้าจอ (Screen Translator) เขียนด้วยภาษา Rust ใช้เฟรมเวิร์ก egui สำหรับหน้าจอติดต่อผู้ใช้ และใช้ ONNX Runtime ในการรันโมเดลปัญญาประดิษฐ์ (AI) 
+โปรแกรมแปลข้อความจากภาพหน้าจอบน Windows เขียนด้วย Rust ใช้ egui สำหรับหน้าจอติดต่อผู้ใช้ และใช้ Windows OCR หรือโมเดล ONNX ในการอ่านข้อความ ก่อนส่งข้อความไปยังผู้ให้บริการแปลที่เลือก
 
 ### ความสามารถของโปรแกรม
 - **การเลือกพื้นที่เพื่อจับภาพหน้าจอ**: ผู้ใช้สามารถกำหนดขอบเขตพื้นที่หน้าจอเพื่อจับภาพข้อความ โดยสามารถย้ายตำแหน่ง ปรับขนาดกล่องเลือกได้แบบเรียลไทม์ และมีโหมดแสดงคำแปลทับตำแหน่งข้อความเดิม (Overlay Mode)
-- **ตัวเลือกเอนจิน OCR (ONNX Runtime)**:
-  - Manga-OCR: โมเดลสแกนตัวอักษรภาษาญี่ปุ่นที่ครอบคลุมการอ่านทั้งแนวตั้งและแนวนอน
-  - PaddleOCR v4 & v5 (Mobile): ทำงานแบบไฮบริด (ใช้ v4 ในการตีกรอบ และ v5 ในการอ่านตัวอักษร) เพื่อความแม่นยำสูงสุดในหลายภาษาและฟอนต์ที่ซับซ้อน
-  - Windows OCR: ระบบรู้จำอักขระผ่าน API บิวท์อินของระบบปฏิบัติการ Windows
-- **การประมวลผลด้วย GPU (Hardware Acceleration)**: รองรับการเชื่อมต่อกับไดรเวอร์การ์ดจอ NVIDIA CUDA, TensorRT และ DirectML บนระบบปฏิบัติการ Windows 
-- **การวิเคราะห์การจัดหน้า (Layout Analysis)**:
-  - การตรวจจับกรอบคำพูด (Speech Bubble Detection): ค้นหากรอบคำพูดด้วยโมเดลตรวจจับวัตถุ YOLO 
-  - การเรียงลำดับคำสแกน (Smart Sorting): จัดทิศทางของข้อความให้อ่านจากขวาไปซ้าย (RTL) หรือจากบนลงล่างตามพิกัดของข้อความ
+- **เอนจิน OCR**: เลือก Windows OCR, Built-in PaddleOCR หรือ MangaOCR แยกสำหรับโหมด Game, Manga/Comic และ Document ได้
+  - **Windows OCR** ใช้ระบบรู้จำข้อความของ Windows และชุดภาษา OCR ที่ติดตั้งในเครื่อง
+  - **Built-in PaddleOCR** ใช้โมเดลตรวจข้อความ PP-OCRv6 ร่วมกับโมเดลอ่านหลายภาษา PP-OCRv6 หรือโมเดลอ่านเฉพาะภาษา PP-OCRv5 ผ่าน ONNX Runtime
+  - **MangaOCR** ใช้โมเดล ONNX สำหรับข้อความภาษาญี่ปุ่น รวมถึงข้อความแนวตั้ง
+- **การตรวจจับข้อความและการจัดหน้า**: ใน Settings > OCR System > Advanced Text Detection เลือกได้ระหว่าง **None (Full Frame)** ซึ่งส่งภาพทั้งพื้นที่ให้ OCR และ **YOLO Speech Bubble** ซึ่งตรวจจับบริเวณข้อความก่อนส่งภาพที่ตัดแล้วให้ OCR หาก YOLO ไม่พบกรอบ โปรแกรมจะใช้ภาพเต็มพื้นที่ ในโหมด Manga/Comic โปรแกรมจะจัดกลุ่มและเรียงข้อความตามตำแหน่งและกรอบที่ตรวจพบก่อนส่งแปล ทั้งนี้การจัดกลุ่มขึ้นอยู่กับผล OCR และการตรวจจับ จึงอาจคลาดเคลื่อนในบางภาพ
+- **การตรวจจับภาษาต้นฉบับ**: เมื่อเลือก Auto Detect โปรแกรมพยายามระบุภาษาจากข้อความ OCR และข้อมูลจากเอนจิน สำหรับ Windows OCR จะพิจารณาชุดภาษา OCR ที่ติดตั้งอยู่ หากระบุภาษาไม่ได้จะส่งต่อให้บริการแปลตรวจจับเอง
+- **การประมวลผลด้วย GPU**: ตั้งค่า CPU, DirectML, CUDA หรือ TensorRT ได้ใน Performance Tuning โดยต้องมีฮาร์ดแวร์และไลบรารีที่รองรับ
 - **การประมวลผลข้อความ (Text Processing)**:
   - ระบบคัดกรองขยะ (Garbage Filtering): ลบตัวอักษรที่ซ้ำซ้อน บรรทัดว่าง หรือกลุ่มสัญลักษณ์พิเศษก่อนส่งคำแปล
   - การแปลงภาษาญี่ปุ่น: จัดการรูปแบบอักขระคานะ ลบคำอ่านฟูริกานะ (Furigana) 
-  - การตัดบรรทัดภาษาไทย: แทรกช่องว่างขนาดศูนย์ (Zero Width Space) ในผลลัพธ์ภาษาไทยเพื่อให้เบราว์เซอร์และ UI จัดการตัดบรรทัดได้
+  - การตัดบรรทัดภาษาไทย: เพิ่มตำแหน่งแบ่งบรรทัดและพยายามรักษาสระและวรรณยุกต์ให้อยู่กับตัวอักษรที่เกี่ยวข้องใน Overlay
   - การแยกคำภาษาอังกฤษ: ใช้อัลกอริทึม wordninja ในการแยกตัวอักษรภาษาอังกฤษที่ติดกันออกเป็นคำ
 - **ระบบแปลภาษา (Translation Providers)**:
-  - Google Translate: การแปลผ่านหน้าเว็บ
+  - Google Translate: ส่งคำขอไปยังบริการ Google Translate ผ่าน HTTP
   - Gemini API: เชื่อมต่อผ่านรหัส API Key จาก Google AI Studio
   - Groq API: เชื่อมต่อผ่าน API ไปยังโมเดลเช่น Llama หรือ Gemma
   - Claude (Anthropic): ประมวลผลภาษาด้วยโมเดลตระกูล Claude (เช่น Sonnet/Opus)
@@ -37,20 +39,23 @@
   - Azure OpenAI: ระบบแปลภาษาสำหรับองค์กรผ่านเซิร์ฟเวอร์คลาวด์ของ Microsoft
   - OpenAI / Custom: ส่งคำขอไปยัง API ที่มีโครงสร้างแบบ OpenAI เช่น OpenRouter
 - **การจัดการและการตั้งค่าโปรแกรม**:
-  - แคชข้อความ (Translation Cache): บันทึกผลการแปลและ OCR ในหน่วยความจำ เพื่อนำมาแสดงซ้ำหากภาพหน้าจอยังคงเป็นข้อความเดิม 
-  - การปรับแต่งสไตล์: ตั้งค่าสีตัวอักษร ขนาดฟอนต์ สีพื้นหลัง และความโปร่งแสงในโหมด Overlay
+  - แคชในหน่วยความจำระดับภาพ ข้อความ และบล็อก ช่วยนำผลการแปลที่ตรงกันกลับมาใช้ซ้ำ โดยสามารถตรวจสอบจำนวนและล้างแคชได้ใน Performance Tuning
+  - ตั้งค่าสี ขนาดฟอนต์ ระยะขอบ และการจัดวาง Overlay ได้ รวมถึงเลือก Auto Inpaint เพื่อสุ่มสีพื้นหลังจากภาพรอบข้อความ
+  - **ปรับขนาดตัวอักษรอัตโนมัติ** ใช้ขนาด OCR และพื้นที่ที่มีเป็นเกณฑ์ โดยแถบขนาดตัวอักษรกำหนดค่าสูงสุด หากคำแปลยาวเกินพื้นที่อาจแสดง `…` และสามารถดูคำแปลเต็มใน Popup
 
 ### การติดตั้งและการเตรียมความพร้อม
-1. **การติดตั้งโมเดล (Model Installation)**:
-   - ไปที่เมนู Settings (ไอคอนฟันเฟือง) เลือกแท็บ OCR
-   - หากเลือกระบบ MangaOCR, Built-in PaddleOCR หรือ Bubble YOLO โปรแกรมจะตรวจสอบไฟล์โมเดลในเครื่อง หากไม่มีไฟล์ จะปรากฏปุ่ม "Download" 
-   - คลิกปุ่ม Download เพื่อโหลดและคลายซิปไฟล์ลงโฟลเดอร์ `models/` โดยอัตโนมัติ
+1. **เลือก OCR และติดตั้งโมเดล**:
+   - ไปที่ Settings > OCR System เลือกโหมด Game, Manga/Comic หรือ Document แล้วเลือกเอนจิน OCR สำหรับโหมดนั้น
+   - Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน MangaOCR และ Built-in PaddleOCR ต้องดาวน์โหลดโมเดลจากปุ่มในหน้าตั้งค่า โดย PaddleOCR ต้องเลือกชุดภาษาที่ต้องการก่อน
+   - โมเดล PaddleOCR แบบหลายภาษา PP-OCRv6 Small รองรับจีน ญี่ปุ่น อังกฤษ และ 46 ภาษาในกลุ่มอักษรละติน ส่วนภาษาไทย เกาหลี และอักษรซิริลลิกต้องเลือกโมเดลเฉพาะภาษา PP-OCRv5
+   - หากใช้ YOLO Speech Bubble ให้เลือกใน Advanced Text Detection แล้วกด Download เมื่อยังไม่มีโมเดล
+   - โปรแกรมดาวน์โหลดไฟล์โมเดลโดยตรงไปยัง `models/` ข้างไฟล์โปรแกรม เช่น `models/manga-ocr/`, `models/ppocr/<ชุดโมเดล>/` และ `models/bubble-yolo/` โดยไม่ต้องแตก ZIP เอง
 2. **การรันด้วย GPU**:
    - หากต้องการรันผ่านการ์ดจอ NVIDIA ให้ติดตั้งไดรเวอร์กราฟิกล่าสุด และ [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) 
    - หากเลือกใช้ TensorRT จำเป็นต้องตั้งค่าความเข้ากันได้ของระบบในส่วน ONNX เพิ่มเติม
-   - หากไม่ใช้ CUDA โปรแกรมจะทำงานผ่าน CPU หรือ Microsoft DirectML
+   - เลือก CPU หรือ DirectML ได้ใน Performance Tuning หากไม่ใช้ CUDA หรือ TensorRT
 3. **การรับคีย์เชื่อมต่อบริการแปลภาษา (API Setup)**:
-   - นำคีย์ API ใส่ในหน้า Settings > Translation:
+   - เลือกผู้ให้บริการและใส่คีย์ API ในหน้า Settings > AI Provider & API:
      - Google Translate: ใช้งานได้ทันทีโดยไม่ต้องใส่คีย์
      - Gemini: ขอคีย์ที่ [Google AI Studio](https://aistudio.google.com/)
      - Groq: ขอคีย์ที่ [Groq Console](https://console.groq.com/)
@@ -61,30 +66,44 @@
      - Azure OpenAI: ตั้งค่า Deployment Name และเชื่อมต่อคีย์ตามนโยบายองค์กร
      - OpenAI / Custom: ขอคีย์จาก [OpenAI Platform](https://platform.openai.com/) หรือ [OpenRouter](https://openrouter.ai/)
 
+### การเริ่มต้นใช้งาน
+1. เปิดโปรแกรมและตั้งค่าผู้ให้บริการแปลใน Settings > AI Provider & API
+2. ใน Settings > OCR System เลือกโหมดและเอนจิน OCR ที่ต้องการ แล้วดาวน์โหลดโมเดลหากจำเป็น สำหรับหน้ามังงะให้เลือก Manga/Comic Mode
+3. เลือกหน้าจอและพื้นที่ที่ต้องการแปลใน Region ตั้งค่าภาษาต้นฉบับและภาษาปลายทาง แล้วเริ่มแปล
+4. เปิด Overlay Mode เพื่อแสดงคำแปลทับภาพ หรือเปิด Popup เพื่อดูข้อความแยกจากภาพ ตั้งค่าฟอนต์และสีได้ที่ Settings > Display Settings
+
+### สร้างโปรแกรมจากซอร์ส
+ติดตั้ง Rust พร้อม Windows MSVC toolchain และเครื่องมือ C++ สำหรับ MSVC จากนั้นรันในโฟลเดอร์โปรเจกต์:
+
+```powershell
+cargo build --release
+```
+
+ไฟล์โปรแกรมอยู่ที่ `target/release/ktranslator.exe` หรือใช้ `cargo run --release` เพื่อสร้างและเปิดโปรแกรม การสร้างครั้งแรกอาจต้องเชื่อมต่ออินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+
 ---
 
 <a name="english"></a>
 ## English
 
-KTranslator V2 is a screen capture translation utility written in Rust. It utilizes the egui framework for its graphical interface and ONNX Runtime to execute artificial intelligence models.
+KTranslator V2 is a Windows screen translation application written in Rust. It uses egui for its interface and Windows OCR or ONNX models to recognize text before sending it to the selected translation provider.
 
 ### Capabilities
 - **Region-Based Capture**: Users can draw bounding boxes on the screen to specify the capture area. These boxes can be resized and moved in real time. The software includes an Overlay Mode to render translated text directly over the original screen contents.
-- **OCR Engine Selection (ONNX Runtime)**:
-  - Manga-OCR: A model for scanning Japanese text, covering both vertical and horizontal writing formats.
-  - PaddleOCR v4 & v5 (Mobile): A hybrid OCR pipeline (v4 for bounding box detection, v5 for text recognition) optimized for multi-language accuracy and complex fonts.
-  - Windows OCR: Text recognition utilizing the built-in Windows API.
-- **Hardware Acceleration**: Integrates with NVIDIA CUDA, TensorRT, and DirectML APIs on Windows to route ONNX computations through the GPU.
-- **Layout Analysis**:
-  - Speech Bubble Detection: Uses a YOLO object detection model to locate speech bubbles.
-  - Smart Sorting: Sorts recognized text boxes according to spatial coordinates (e.g., Right-to-Left or Top-to-Bottom).
+- **OCR engines**: Select Windows OCR, Built-in PaddleOCR, or MangaOCR separately for Game, Manga/Comic, and Document modes.
+  - **Windows OCR** uses the Windows recognition API and the OCR language packs installed on the device.
+  - **Built-in PaddleOCR** runs PP-OCRv6 detection with either PP-OCRv6 multilingual recognition or language-specific PP-OCRv5 recognition through ONNX Runtime.
+  - **MangaOCR** uses ONNX models for Japanese text, including vertical writing.
+- **Text detection and layout**: Settings > OCR System > Advanced Text Detection offers **None (Full Frame)**, which sends the entire selected area to OCR, and **YOLO Speech Bubble**, which detects text regions before running OCR on the crops. If YOLO finds no regions, OCR runs on the full area. Manga/Comic mode groups and orders text by its position and detected region before translation. Grouping depends on OCR and detection results and may be inaccurate for some images.
+- **Source-language detection**: When Auto Detect is selected, the application tries to identify the language from the OCR text and engine hints. Windows OCR considers the installed OCR language packs. If the language remains uncertain, detection is left to the translation provider.
+- **Hardware acceleration**: Performance Tuning offers CPU, DirectML, CUDA, and TensorRT backends, subject to compatible hardware and runtime libraries.
 - **Text Processing**:
   - Garbage Filtering: Removes repeating characters, empty lines, and excessive symbolic characters before passing text to the translator.
   - Japanese Normalization: Formats kana characters and removes furigana phonetic guides.
-  - Thai Word Wrap: Inserts Zero Width Spaces into Thai strings to allow correct line breaking on UI rendering.
+  - Thai Word Wrap: Adds line-break opportunities while attempting to keep vowels and tone marks with the relevant characters in the overlay.
   - English Word Segmentation: Uses the wordninja algorithm to split combined character sequences into distinct words.
 - **Translation Providers**:
-  - Google Translate: Web-based translation implementation.
+  - Google Translate: Sends HTTP requests to the Google Translate service.
   - Gemini API: Connects using API keys from Google AI Studio.
   - Groq API: Connects to Llama or Gemma inference endpoints via Groq.
   - Claude (Anthropic): Leverages the Claude models for translation.
@@ -93,21 +112,24 @@ KTranslator V2 is a screen capture translation utility written in Rust. It utili
   - Ollama / LM Studio: Target locally hosted servers for offline language model execution.
   - Azure OpenAI: Enterprise-grade translation endpoint integration via Microsoft Azure.
   - OpenAI / Custom: Sends requests to APIs implementing the OpenAI interface format, such as OpenRouter.
-- **Management and Configuration**:
-  - Translation Cache: Records OCR and translation outputs in memory, preventing duplicate API calls when the target screen content remains static.
-  - Styling Customization: Configuration of font colors, sizes, background colors, and overlay opacity.
+- **Management and configuration**:
+  - In-memory frame, text, and block caches reuse matching translations. Cache counts and a clear action are available in Performance Tuning.
+  - Configure overlay colors, font size, padding, and alignment, or use Auto Inpaint to sample background colors around the text.
+  - **Auto-fit font size** uses the OCR text size and available area; the Font Size slider sets the maximum. Text that cannot fit may be shown with `…`; the full translation remains available in the popup.
 
 ### Installation and Setup
-1. **Model Installation**:
-   - Go to Settings (gear icon) and select the OCR tab.
-   - If using MangaOCR, Built-in PaddleOCR, or Bubble YOLO, the program will check for local model files. If they are missing, a "Download" button is displayed.
-   - Click Download to automatically fetch and extract the files into the `models/` directory.
+1. **Choose OCR and install models**:
+   - Go to Settings > OCR System, select Game, Manga/Comic, or Document mode, and choose an OCR engine for that mode.
+   - Windows OCR uses the OCR language packs installed in Windows. MangaOCR and Built-in PaddleOCR require models downloaded from the settings page; select the PaddleOCR language suite first.
+   - The multilingual PP-OCRv6 Small model supports Chinese, Japanese, English, and 46 Latin-script languages. For Thai, Korean, and Cyrillic text, select the corresponding PP-OCRv5 recognition model.
+   - To use YOLO Speech Bubble, select it under Advanced Text Detection and use Download if the model is missing.
+   - The application downloads model files directly into `models/` next to the executable, for example `models/manga-ocr/`, `models/ppocr/<model-suite>/`, and `models/bubble-yolo/`. No manual ZIP extraction is required.
 2. **GPU Execution**:
    - To utilize an NVIDIA GPU, install the latest graphics drivers and the [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads).
    - Using TensorRT requires additional dependency configurations in the ONNX environment.
-   - If CUDA is not used, the program defaults to the CPU or Microsoft DirectML.
+   - Select CPU or DirectML in Performance Tuning when not using CUDA or TensorRT.
 3. **API Credentials Setup**:
-   - Enter API credentials in Settings > Translation:
+   - Select a provider and enter API credentials in Settings > AI Provider & API:
      - Google Translate: Operates without a key.
      - Gemini: Obtain an API key from [Google AI Studio](https://aistudio.google.com/).
      - Groq: Obtain an API key from [Groq Console](https://console.groq.com/).
@@ -118,13 +140,28 @@ KTranslator V2 is a screen capture translation utility written in Rust. It utili
      - Azure OpenAI: Configure the Deployment Name, API Version, and Endpoint via Azure Portal.
      - OpenAI / Custom: Obtain an API key from [OpenAI Platform](https://platform.openai.com/) or [OpenRouter](https://openrouter.ai/).
 
+### Getting started
+1. Launch the application and configure a translation provider in Settings > AI Provider & API.
+2. In Settings > OCR System, select a mode and OCR engine, then download its models if needed. Choose Manga/Comic Mode for manga pages.
+3. In a Region, select the screen and capture area, set the source and target languages, and start translation.
+4. Enable Overlay Mode to place the translation over the image, or open the popup to read it separately. Configure fonts and colors in Settings > Display Settings.
+
+### Build from source
+Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools, then run this from the project directory:
+
+```powershell
+cargo build --release
+```
+
+The executable is written to `target/release/ktranslator.exe`. You can also use `cargo run --release` to build and launch it. The first build may need an internet connection to download dependencies and ONNX Runtime.
+
 ---
 
 ### Tech Stack
 - **Language:** Rust (edition 2021)
 - **UI Framework:** egui
 - **ML Runtime:** ONNX Runtime (ort) with CUDA, TensorRT, and DirectML support
-- **OCR:** Manga-OCR (Vision Encoder-Decoder) and PaddleOCR v4/v5 (Hybrid Mobile Pipeline)
+- **OCR:** Windows OCR, Manga-OCR, and PP-OCRv6 / PP-OCRv5
 - **NLP:** wordninja, Thai word segmentation logic
 
 ### โครงการและข้อมูลอ้างอิงที่ใช้งาน (References)
@@ -132,20 +169,20 @@ KTranslator V2 is a screen capture translation utility written in Rust. It utili
 - **egui / eframe**: เฟรมเวิร์กสำหรับสร้างอินเตอร์เฟซผู้ใช้เขียนด้วยภาษา Rust พัฒนาโดย Emil Ernerfeldt
 - **ONNX Runtime (ort crate)**: รันไทม์ข้ามแพลตฟอร์มสำหรับรันโมเดลปัญญาประดิษฐ์ พัฒนาโดย Microsoft
 - **PaddleOCR**: ชุดโมเดลตรวจจับและจำแนกอักษร พัฒนาโดย PaddlePaddle (Baidu)
-- **oar-ocr**: ไลบรารีอ้างอิงและประมวลผลสำหรับนำโมเดล PaddleOCR และ Manga-OCR มารันบน ONNX ในภาษา Rust
+- **oar-ocr**: ไลบรารี Rust สำหรับรันกระบวนการ PaddleOCR ด้วย ONNX Runtime
 - **Manga-OCR**: โมเดลสแกนตัวหนังสือภาษาญี่ปุ่น พัฒนาโดย **kha-white** (แปลงเป็นเวอร์ชัน ONNX โดย **l0wgear**) อ้างอิงชุดข้อมูลโครงสร้างจากโครงการ Manga109
 - **wordninja**: โค้ดสำหรับแยกคำภาษาอังกฤษประมวลผลจากความถี่คำใน Wikipedia พัฒนาโดย Derek Anderson
-- **dxgcap / screenshots**: ไลบรารีสำหรับจับภาพหน้าจอผ่าน Windows Desktop Duplication API
+- **screenshots**: ไลบรารีสำหรับจับภาพหน้าจอ โดยตัวเลือก WGC และ DXGI ในปัจจุบันใช้เส้นทางจับภาพ GDI เป็นทางเลือกสำรอง
 
 ### References and Acknowledgements
 KTranslator V2 utilizes tools, models, and libraries from the following projects:
 - **egui / eframe**: Graphical user interface framework for Rust, created by Emil Ernerfeldt.
 - **ONNX Runtime (ort crate)**: A cross-platform machine learning accelerator developed by Microsoft.
 - **PaddleOCR**: Deep learning optical character recognition toolkits developed by PaddlePaddle (Baidu).
-- **oar-ocr**: A Rust wrapper library enabling PaddleOCR and Manga-OCR execution via ONNX Runtime.
+- **oar-ocr**: A Rust library used to run the PaddleOCR pipeline with ONNX Runtime.
 - **Manga-OCR**: A Japanese OCR model developed by **kha-white** (converted to ONNX by **l0wgear**), utilizing datasets from the Manga109 project.
 - **wordninja**: An English text segmenter based on Wikipedia unigram frequencies, developed by Derek Anderson.
-- **dxgcap / screenshots**: Screen capturing libraries utilizing the Windows Desktop Duplication API.
+- **screenshots**: The screen-capture library. The current WGC and DXGI choices fall back to the GDI capture path.
 
 ### License
 Copyright (c) 2026 Supawit Kaennak [GPL v3.0](LICENSE). All rights reserved.

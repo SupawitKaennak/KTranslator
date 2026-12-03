@@ -7,31 +7,7 @@ use std::sync::LazyLock;
 
 /// Convert a BCP-47-ish language tag to a human-readable name for AI prompts.
 pub fn lang_name(tag: &LanguageTag) -> &str {
-    match tag.0.as_str() {
-        "th" => "Thai",
-        "en" => "English",
-        "ja" => "Japanese",
-        "zh-Hans" => "Chinese Simplified",
-        "zh-Hant" => "Chinese Traditional",
-        "ko" => "Korean",
-        "vi" => "Vietnamese",
-        "id" => "Indonesian",
-        "ru" => "Russian",
-        "es" => "Spanish",
-        "fr" => "French",
-        "de" => "German",
-        "pt" => "Portuguese",
-        "it" => "Italian",
-        "ar" => "Arabic",
-        "hi" => "Hindi",
-        "uk" => "Ukrainian",
-        "bg" => "Bulgarian",
-        "sr" => "Serbian",
-        "hr" => "Croatian",
-        "sw" => "Swahili",
-        "af" => "Afrikaans",
-        other => other,
-    }
+    crate::core::ocr_languages::english_name(&tag.0).unwrap_or(tag.0.as_str())
 }
 
 /// Convert an optional source language tag to a name, defaulting to "auto-detect".
@@ -55,9 +31,6 @@ pub const LINE_SEPARATOR: &str = "|||";
 pub struct TranslationPrompt {
     pub system: String,
     pub user: String,
-    /// Number of input lines. 0 means single-line mode (no separator protocol).
-    #[allow(dead_code)] // kept for future validation use by callers
-    pub line_count: usize,
 }
 
 /// Build a translation prompt from OCR text lines.
@@ -85,7 +58,6 @@ pub fn build_translation_prompt(
         TranslationPrompt {
             system,
             user,
-            line_count: lines.len(),
         }
     } else {
         // ── Multi-line batch mode (Numbered List protocol) ───────────────
@@ -132,7 +104,6 @@ pub fn build_translation_prompt(
         TranslationPrompt {
             system,
             user,
-            line_count: lines.len(),
         }
     }
 }
@@ -276,6 +247,11 @@ pub fn parse_translation_response(raw: &str, expected_count: usize) -> Vec<Strin
 
     let trimmed = raw.trim();
 
+    // A single dialogue block may itself contain multiple translated lines.
+    if expected_count == 1 {
+        return vec![trimmed.to_string()];
+    }
+
     // ── Strategy 1: ||| separator ────────────────────────────────────────
     if trimmed.contains(LINE_SEPARATOR) {
         let parts: Vec<String> = trimmed
@@ -340,4 +316,14 @@ pub fn parse_translation_response(raw: &str, expected_count: usize) -> Vec<Strin
     }
 
     result
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::parse_translation_response;
+
+    #[test]
+    fn single_dialogue_keeps_every_translation_line() {
+        assert_eq!(parse_translation_response("บรรทัดแรก\nบรรทัดต่อไป", 1), vec!["บรรทัดแรก\nบรรทัดต่อไป"]);
+    }
 }

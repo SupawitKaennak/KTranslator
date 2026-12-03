@@ -72,6 +72,10 @@ pub fn render_tab_overlay(
             });
             ui.end_row();
 
+            ui.label(i18n.auto_font_size);
+            ui.checkbox(&mut settings.overlay_auto_font_size, "").on_hover_text(i18n.auto_font_size_hint);
+            ui.end_row();
+
             ui.label(format!("{}:", i18n.font_size));
             ui.add(egui::Slider::new(&mut settings.overlay_font_size, 8.0..=48.0).suffix("px"));
             ui.end_row();

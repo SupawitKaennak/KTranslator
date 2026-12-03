@@ -14,6 +14,7 @@ fn is_close(
     b: &OcrTextLine,
     jp_merge_vertical: bool,
     layout: &crate::infrastructure::settings::TextLayoutSettings,
+    manga: bool,
 ) -> bool {
     let char_size_a = get_char_size(a);
     let char_size_b = get_char_size(b);
@@ -41,10 +42,7 @@ fn is_close(
         let close_horizontally = x_gap < char_size * layout.merge_x_gap;
 
         if has_y_overlap && close_horizontally {
-            // Extra column separation guard: if separate vertical columns are too far, don't merge
-            let x_dist = (a.x - b.x).abs();
-            if x_dist > char_size * 1.2 {
-                // Stricter distance
+            if !manga && (a.x - b.x).abs() > char_size * 1.2 {
                 return false;
             }
             return true;
@@ -178,6 +176,25 @@ pub fn build_blocks(
     jp_merge_vertical: bool,
     layout: &crate::infrastructure::settings::TextLayoutSettings,
 ) -> Vec<OcrTextBlock> {
+    build_blocks_inner(lines, smart_merge, jp_merge_vertical, layout, false)
+}
+
+pub fn build_manga_blocks(
+    lines: Vec<OcrTextLine>,
+    jp_merge_vertical: bool,
+    layout: &crate::infrastructure::settings::TextLayoutSettings,
+) -> Vec<OcrTextBlock> {
+    let has_japanese = lines.iter().any(|line| line.text.chars().any(|c| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff)));
+    build_blocks_inner(lines, true, jp_merge_vertical || has_japanese, layout, true)
+}
+
+fn build_blocks_inner(
+    lines: Vec<OcrTextLine>,
+    smart_merge: bool,
+    jp_merge_vertical: bool,
+    layout: &crate::infrastructure::settings::TextLayoutSettings,
+    manga: bool,
+) -> Vec<OcrTextBlock> {
     if lines.is_empty() {
         return vec![];
     }
@@ -197,10 +214,28 @@ pub fn build_blocks(
     for line in lines {
         let mut matched_idx = None;
         for (i, block) in blocks.iter().enumerate() {
-            if block
+            let bubble = block.lines.first().and_then(|l| l.bubble_idx);
+            if manga && bubble != line.bubble_idx {
+                continue;
+            }
+            if manga && bubble.is_some() {
+                matched_idx = Some(i);
+                break;
+            }
+            let char_size = get_char_size(&line);
+            let compatible_scale = block.lines.iter().any(|existing| {
+                let other = get_char_size(existing);
+                char_size.max(other) <= char_size.min(other) * 2.0
+            });
+            let min_x = block.lines.iter().map(|l| l.x).fold(line.x, f32::min);
+            let min_y = block.lines.iter().map(|l| l.y).fold(line.y, f32::min);
+            let max_x = block.lines.iter().map(|l| l.x + l.w).fold(line.x + line.w, f32::max);
+            let max_y = block.lines.iter().map(|l| l.y + l.h).fold(line.y + line.h, f32::max);
+            let compact = max_x - min_x <= char_size * 12.0 && max_y - min_y <= char_size * 24.0;
+            if (!manga || (compatible_scale && compact)) && block
                 .lines
                 .iter()
-                .any(|existing_line| is_close(&line, existing_line, jp_merge_vertical, layout))
+                .any(|existing_line| is_close(&line, existing_line, jp_merge_vertical, layout, manga))
             {
                 matched_idx = Some(i);
                 break;
@@ -225,13 +260,10 @@ pub fn build_blocks(
             let sum: f32 = block.lines.iter().map(get_char_size).sum();
             sum / block.lines.len() as f32
         };
-        let band_size = avg_char_size * 0.5;
+        let band_size = (avg_char_size * 0.5).max(1.0);
+        let is_vertical = block.lines.iter().filter(|line| line.h > line.w * 1.2).count() * 2 > block.lines.len();
 
         block.lines.sort_by(|a, b| {
-            let is_a_vertical = a.h > a.w * 1.2;
-            let is_b_vertical = b.h > b.w * 1.2;
-            let is_vertical = is_a_vertical || is_b_vertical;
-
             if is_vertical {
                 // Vertical CJK reading order: Right-to-Left (x descending) primarily, then top-to-bottom
                 // Group X coordinates into vertical bands
@@ -240,7 +272,7 @@ pub fn build_blocks(
                 if a_band != b_band {
                     b_band.cmp(&a_band) // Descending
                 } else {
-                    a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal)
+                    a.y.total_cmp(&b.y)
                 }
             } else {
                 // Horizontal reading order: Top-to-Bottom (y ascending) primarily, then left-to-right
@@ -250,7 +282,7 @@ pub fn build_blocks(
                 if a_band != b_band {
                     a_band.cmp(&b_band)
                 } else {
-                    a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal)
+                    a.x.total_cmp(&b.x)
                 }
             }
         });
@@ -259,24 +291,27 @@ pub fn build_blocks(
     }
 
     // Sort blocks by reading order to preserve dialogue flow
+    let mut block_heights: Vec<f32> = blocks.iter().filter_map(|block| {
+        let top = block.lines.iter().map(|l| l.y).fold(f32::INFINITY, f32::min);
+        let bottom = block.lines.iter().map(|l| l.y + l.h).fold(f32::NEG_INFINITY, f32::max);
+        let height = bottom - top;
+        (height.is_finite() && height > 0.0).then_some(height)
+    }).collect();
+    block_heights.sort_by(f32::total_cmp);
+    let band_size = (block_heights.get(block_heights.len() / 2).copied().unwrap_or(12.5) * 0.4).max(5.0);
     blocks.sort_by(|a, b| {
-        let (a_x1, a_y1, _a_x2, a_y2) = a.lines.iter().fold(
+        let (a_x1, a_y1, _a_x2, _a_y2) = a.lines.iter().fold(
             (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
             |(min_x, min_y, max_x, max_y), l| {
                 (min_x.min(l.x), min_y.min(l.y), max_x.max(l.x + l.w), max_y.max(l.y + l.h))
             },
         );
-        let (b_x1, b_y1, _b_x2, b_y2) = b.lines.iter().fold(
+        let (b_x1, b_y1, _b_x2, _b_y2) = b.lines.iter().fold(
             (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
             |(min_x, min_y, max_x, max_y), l| {
                 (min_x.min(l.x), min_y.min(l.y), max_x.max(l.x + l.w), max_y.max(l.y + l.h))
             },
         );
-
-        let a_h = a_y2 - a_y1;
-        let b_h = b_y2 - b_y1;
-        let band_size = a_h.min(b_h) * 0.4;
-        let band_size = if band_size < 5.0 { 5.0 } else { band_size };
 
         let a_band = (a_y1 / band_size).round() as i32;
         let b_band = (b_y1 / band_size).round() as i32;
@@ -285,9 +320,9 @@ pub fn build_blocks(
             a_band.cmp(&b_band)
         } else {
             if jp_merge_vertical {
-                b_x1.partial_cmp(&a_x1).unwrap_or(std::cmp::Ordering::Equal)
+                b_x1.total_cmp(&a_x1)
             } else {
-                a_x1.partial_cmp(&b_x1).unwrap_or(std::cmp::Ordering::Equal)
+                a_x1.total_cmp(&b_x1)
             }
         }
     });
@@ -323,7 +358,7 @@ mod tests {
         let layout = crate::infrastructure::settings::TextLayoutSettings::default();
 
         // Should be close because they overlap horizontally and have small vertical gap
-        assert!(is_close(&a, &b, false, &layout));
+        assert!(is_close(&a, &b, false, &layout, false));
     }
 
     #[test]
@@ -333,7 +368,7 @@ mod tests {
         let layout = crate::infrastructure::settings::TextLayoutSettings::default();
 
         // Should be close in vertical context
-        assert!(is_close(&a, &b, true, &layout));
+        assert!(is_close(&a, &b, true, &layout, false));
     }
 
     #[test]
@@ -386,5 +421,34 @@ mod tests {
         let blocks = build_blocks(lines, true, false, &layout);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].source_text, "Line 1 Line 2");
+    }
+
+    #[test]
+    fn manga_combines_lines_within_each_detected_region_but_not_across_regions() {
+        let mut a = create_line("こんにちは", 100.0, 10.0, 15.0, 50.0);
+        let mut b = create_line("世界", 80.0, 15.0, 15.0, 30.0);
+        let mut c = create_line("別", 60.0, 15.0, 15.0, 30.0);
+        a.bubble_idx = Some(0);
+        b.bubble_idx = Some(0);
+        c.bubble_idx = Some(1);
+        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let blocks = build_manga_blocks(vec![c, b, a], false, &layout);
+        assert_eq!(blocks.len(), 2);
+        let joined = blocks.iter().find(|block| block.lines.len() == 2).unwrap();
+        assert_eq!(joined.source_text, "こんにちは世界");
+        assert!(joined.lines.iter().all(|line| line.bubble_idx == Some(0)));
+    }
+
+    #[test]
+    fn manga_groups_nearby_japanese_columns_without_absorbing_distant_dialogue() {
+        let lines = vec![
+            create_line("これ", 100.0, 10.0, 20.0, 80.0),
+            create_line("です", 76.0, 12.0, 20.0, 78.0),
+            create_line("別です", 300.0, 10.0, 20.0, 90.0),
+        ];
+        let blocks = build_manga_blocks(lines, false, &crate::infrastructure::settings::TextLayoutSettings::default());
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks.iter().any(|b| b.source_text == "これです"));
+        assert!(blocks.iter().any(|b| b.source_text == "別です"));
     }
 }
