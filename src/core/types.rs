@@ -4,6 +4,10 @@ use crate::core::ports::OcrTextLine;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RegionId(pub usize); // 0..5
 
+/// Smallest selectable capture region, in physical screen pixels.
+pub const MIN_REGION_WIDTH_PX: f32 = 32.0;
+pub const MIN_REGION_HEIGHT_PX: f32 = 24.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f32,

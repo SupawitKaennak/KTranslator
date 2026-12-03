@@ -1,4 +1,5 @@
 use crate::infrastructure::settings::Settings;
+use crate::user_interface::application_services::ModelDownloadRequest;
 use eframe::egui;
 
 pub fn render_tab_ocr(
@@ -6,7 +7,7 @@ pub fn render_tab_ocr(
     settings: &mut Settings,
     i18n: &crate::user_interface::i18n::I18n,
     download_progress: &crate::core::types::DownloadProgress,
-    download_trigger_tx: &std::sync::mpsc::Sender<crate::infrastructure::settings::OcrEngineType>,
+    download_trigger_tx: &std::sync::mpsc::Sender<ModelDownloadRequest>,
 ) {
     ui.heading(i18n.tab_ocr);
     ui.add_space(8.0);
@@ -94,7 +95,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.download_install).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::MangaOCR);
+                        .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             } else {
@@ -104,7 +105,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.reinstall_update).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::MangaOCR);
+                        .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
@@ -120,11 +121,9 @@ pub fn render_tab_ocr(
             ui.label(i18n.ppocr_variant_label);
             egui::ComboBox::from_id_salt("ppocr_model_suite_combo")
                 .selected_text(match settings.ppocr_model {
-                    crate::infrastructure::settings::PpocrModelSuite::CnEnMobile => {
+                    crate::infrastructure::settings::PpocrModelSuite::CnEnMobile
+                    | crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile => {
                         i18n.ppocr_suite_cnen_mobile
-                    }
-                    crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile => {
-                        i18n.ppocr_suite_jp_mobile
                     }
                     crate::infrastructure::settings::PpocrModelSuite::KoreanMobile => {
                         i18n.ppocr_suite_ko_mobile
@@ -144,11 +143,6 @@ pub fn render_tab_ocr(
                         &mut settings.ppocr_model,
                         crate::infrastructure::settings::PpocrModelSuite::CnEnMobile,
                         i18n.ppocr_suite_cnen_mobile,
-                    );
-                    ui.selectable_value(
-                        &mut settings.ppocr_model,
-                        crate::infrastructure::settings::PpocrModelSuite::JapaneseMobile,
-                        i18n.ppocr_suite_jp_mobile,
                     );
                     ui.selectable_value(
                         &mut settings.ppocr_model,
@@ -173,6 +167,7 @@ pub fn render_tab_ocr(
                 });
         });
 
+        ui.label(egui::RichText::new(i18n.ppocr_suite_hint).small().weak());
         ui.add_space(6.0);
 
         if download_progress.is_downloading && download_progress.current_file.contains("PP-OCR") {
@@ -208,7 +203,7 @@ pub fn render_tab_ocr(
                 );
                 if ui.button(i18n.reinstall_update).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::BuiltinPaddle);
+                        .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             } else {
@@ -217,9 +212,9 @@ pub fn render_tab_ocr(
                     format!("⚠ {}: models/ppocr/{}", i18n.missing_models, folder_name),
                 );
                 ui.label(i18n.ppocr_download_hint);
-                if ui.button(i18n.download_install).clicked() {
+                if ui.button(i18n.ppocr_download_install).clicked() {
                     let _ = download_trigger_tx
-                        .send(crate::infrastructure::settings::OcrEngineType::BuiltinPaddle);
+                        .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
@@ -301,7 +296,7 @@ pub fn render_tab_ocr(
                     );
                     if ui.button("Download (6MB)").clicked() {
                         let _ = download_trigger_tx
-                            .send(crate::infrastructure::settings::OcrEngineType::BubbleYOLO);
+                            .send(ModelDownloadRequest::BubbleYolo);
                         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     }
                 });

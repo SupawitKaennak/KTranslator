@@ -150,7 +150,8 @@ async fn download_asset_list(
         if !force && dest_path.exists() {
             if let Ok(meta) = fs::metadata(&dest_path) {
                 let is_onnx = dest_path.extension().and_then(|s| s.to_str()) == Some("onnx");
-                let threshold = if is_onnx { 1024 * 1024 } else { 5 * 1024 }; // 1MB for ONNX (mobile models are ~4MB), 5KB for others
+                // Several official PP-OCRv5 dictionaries are smaller than 5 KB.
+                let threshold = if is_onnx { 1024 * 1024 } else { 0 };
 
                 if meta.len() > threshold {
                     continue;
@@ -289,4 +290,25 @@ pub async fn download_bubble_yolo_model(
         });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "downloads PP-OCR models into the test executable directory"]
+    fn download_thai_suite_from_published_release() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        runtime.block_on(download_ppocr_models(
+            tx, false, crate::infrastructure::settings::PpocrModelSuite::ThaiMobile,
+        )).unwrap();
+        let dir = std::env::current_exe().unwrap().parent().unwrap()
+            .join("models/ppocr/mobile_thai");
+        assert!(fs::metadata(dir.join("det.onnx")).unwrap().len() > 1_000_000);
+        assert!(fs::metadata(dir.join("rec.onnx")).unwrap().len() > 1_000_000);
+        let dict = fs::read_to_string(dir.join("dict.txt")).unwrap();
+        assert!(dict.contains('ก'));
+    }
 }

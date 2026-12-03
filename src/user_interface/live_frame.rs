@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 
 use crate::core::region_slot_state::AppModel;
 use crate::core::region_slot_state::SlotRuntimeState;
-use crate::core::types::{physical_px_to_logical_points, Rect};
+use crate::core::types::{physical_px_to_logical_points, Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX};
 use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
@@ -24,6 +24,45 @@ enum Zone {
     Ne,
     Sw,
     Se,
+}
+
+#[derive(Clone, Copy)]
+struct ResizeDrag {
+    zone: Zone,
+    origin: Rect,
+    start_cursor: egui::Pos2,
+}
+
+fn resized_rect(drag: ResizeDrag, cursor: egui::Pos2) -> Rect {
+    let dx = cursor.x - drag.start_cursor.x;
+    let dy = cursor.y - drag.start_cursor.y;
+    let original = drag.origin;
+    let left = matches!(drag.zone, Zone::Nw | Zone::Sw);
+    let top = matches!(drag.zone, Zone::Nw | Zone::Ne);
+    let width = (original.w + if left { -dx } else { dx }).max(MIN_REGION_WIDTH_PX);
+    let height = (original.h + if top { -dy } else { dy }).max(MIN_REGION_HEIGHT_PX);
+    Rect {
+        x: if left { original.x + original.w - width } else { original.x },
+        y: if top { original.y + original.h - height } else { original.y },
+        w: width,
+        h: height,
+    }
+    .snap_to_pixels()
+}
+
+fn cursor_screen_pixels(ctx: &egui::Context, ppp: f32) -> Option<egui::Pos2> {
+    #[cfg(windows)]
+    {
+        let mut point = windows::Win32::Foundation::POINT::default();
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.is_ok() {
+            return Some(egui::pos2(point.x as f32, point.y as f32));
+        }
+    }
+    ctx.input(|input| {
+        let pos = input.pointer.interact_pos()?;
+        let origin = input.viewport().outer_rect?.min;
+        Some(egui::pos2((origin.x + pos.x) * ppp, (origin.y + pos.y) * ppp))
+    })
 }
 
 fn snap_logical(px: f32, ppp: f32) -> f32 {
@@ -40,8 +79,9 @@ fn hit_zone(full: egui::Rect, p: egui::Pos2) -> Option<Zone> {
         (full.left_bottom(), Zone::Sw),
         (full.right_bottom(), Zone::Se),
     ];
+    let handle_radius = HANDLE.min(full.width().min(full.height()) * 0.25);
     for (c, z) in corners {
-        if p.distance(c) <= HANDLE {
+        if p.distance(c) <= handle_radius {
             return Some(z);
         }
     }
@@ -95,6 +135,7 @@ pub fn render_live_frame_viewport(
                 d.remove::<Rect>(egui::Id::new(("last_physical_rect", slot_idx)));
                 d.remove::<f64>(egui::Id::new(("ignore_until", slot_idx)));
                 d.remove::<f64>(egui::Id::new(("debounce_rect", slot_idx)));
+                d.remove::<ResizeDrag>(egui::Id::new(("live_resize_drag", slot_idx)));
             });
             *runtime.visual_rect.lock() = None;
         }
@@ -118,7 +159,7 @@ pub fn render_live_frame_viewport(
             .with_visible(false)
             .with_always_on_top()
             .with_active(true)
-            .with_min_inner_size([150.0, 100.0])
+            .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
             .with_inner_size(egui::vec2(
                 snap_logical(r.w, ppp),
                 snap_logical(r.h, ppp),
@@ -182,34 +223,43 @@ pub fn render_live_frame_viewport(
             painter.rect_stroke(
                 full,
                 0.0,
-                egui::Stroke::new(BORDER, accent),
+                egui::Stroke::new(BORDER.min(full.width().min(full.height()) * 0.2), accent),
                 egui::StrokeKind::Inside,
             );
 
 
 
+            // Calculate corner resizing ourselves: native window dragging can enforce
+            // a larger tracking minimum than the capture region's 32x24 pixels.
+            let resize_id = egui::Id::new(("live_resize_drag", slot_idx));
             let pointer = ctx.input(|i| i.pointer.latest_pos());
-            if let Some(p) = pointer {
-                if ctx.input(|i| i.pointer.primary_pressed()) {
-                    if let Some(z) = hit_zone(full, p) {
-                        match z {
-                            Zone::Move => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
-                            Zone::Nw => ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                                egui::ResizeDirection::NorthWest,
-                            )),
-                            Zone::Ne => ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                                egui::ResizeDirection::NorthEast,
-                            )),
-                            Zone::Sw => ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                                egui::ResizeDirection::SouthWest,
-                            )),
-                            Zone::Se => ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(
-                                egui::ResizeDirection::SouthEast,
-                            )),
+            let pressed_at = ctx.input(|i| i.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed: true, ..
+                } => Some(*pos),
+                _ => None,
+            }));
+            if let Some(p) = pressed_at {
+                if let Some(z) = hit_zone(full, p) {
+                    match z {
+                        Zone::Move => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
+                        _ => {
+                            if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+                                let cursor = egui::pos2((outer.min.x + p.x) * ppp, (outer.min.y + p.y) * ppp);
+                                let origin = Rect {
+                                    x: outer.min.x * ppp,
+                                    y: outer.min.y * ppp,
+                                    w: outer.width() * ppp,
+                                    h: outer.height() * ppp,
+                                }.snap_to_pixels();
+                                ctx.data_mut(|d| d.insert_temp(resize_id, ResizeDrag { zone: z, origin, start_cursor: cursor }));
+                            }
                         }
                     }
                 }
+            }
 
+            if let Some(p) = pointer {
                 if let Some(z) = hit_zone(full, p) {
                     ctx.set_cursor_icon(cursor_for(z));
                 }
@@ -219,6 +269,41 @@ pub fn render_live_frame_viewport(
             let now = ctx.input(|i| i.time);
             let ignore_id = egui::Id::new(("ignore_until", slot_idx));
             let mut ignore_until: f64 = ctx.data(|d| d.get_temp(ignore_id).unwrap_or(0.0));
+
+            let resize_drag = ctx.data(|d| d.get_temp::<ResizeDrag>(resize_id));
+            let mut resizing = false;
+            if let Some(drag) = resize_drag {
+                if let Some(cursor) = cursor_screen_pixels(ctx, ppp) {
+                    resizing = true;
+                    let target = resized_rect(drag, cursor);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                        snap_logical(target.x, ppp), snap_logical(target.y, ppp),
+                    )));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        snap_logical(target.w, ppp), snap_logical(target.h, ppp),
+                    )));
+                    *visual_rect.lock() = Some(target);
+                    if let Some(slot) = model_inner.lock().slots.get(slot_idx) {
+                        if slot.overlay_mode {
+                            ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!("frame_overlay_{slot_idx}")));
+                        }
+                    }
+                    if ctx.input(|i| i.pointer.primary_down()) {
+                        ctx.request_repaint();
+                    } else {
+                        if let Some(slot) = model_inner.lock().slots.get_mut(slot_idx) {
+                            slot.rect = Some(target);
+                        }
+                        ctx.data_mut(|d| d.remove::<ResizeDrag>(resize_id));
+                        ignore_until = now + 0.25;
+                        ctx.data_mut(|d| d.insert_temp(ignore_id, ignore_until));
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                        ctx.request_repaint();
+                    }
+                } else if !ctx.input(|i| i.pointer.primary_down()) {
+                    ctx.data_mut(|d| d.remove::<ResizeDrag>(resize_id));
+                }
+            }
 
             let last_rect_id = egui::Id::new(("last_rect", slot_idx));
 
@@ -268,7 +353,8 @@ pub fn render_live_frame_viewport(
             let last_physical_rect_id = egui::Id::new(("last_physical_rect", slot_idx));
             let debounce_id = egui::Id::new(("debounce_rect", slot_idx));
 
-            if let Some(outer_rect) = ctx.input(|i| i.viewport().outer_rect) {
+            if !resizing {
+              if let Some(outer_rect) = ctx.input(|i| i.viewport().outer_rect) {
                 let physical_rect = Rect {
                     x: (outer_rect.min.x * ppp).round(),
                     y: (outer_rect.min.y * ppp).round(),
@@ -311,6 +397,7 @@ pub fn render_live_frame_viewport(
                         }
                     }
                 }
+              }
             }
 
             ctx.data_mut(|d| d.insert_temp(last_rect_id, current_r));
@@ -341,4 +428,32 @@ pub fn render_live_frame_viewport(
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_frame_keeps_separate_move_and_resize_targets() {
+        let frame = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(32.0, 24.0));
+        assert!(matches!(hit_zone(frame, frame.center()), Some(Zone::Move)));
+        assert!(matches!(hit_zone(frame, frame.left_top()), Some(Zone::Nw)));
+        assert!(matches!(hit_zone(frame, frame.right_bottom()), Some(Zone::Se)));
+    }
+
+    #[test]
+    fn dragging_each_corner_reaches_the_same_minimum_as_manual_size() {
+        let origin = Rect { x: 100.0, y: 200.0, w: 200.0, h: 150.0 };
+        for (zone, delta, expected_x, expected_y) in [
+            (Zone::Nw, egui::vec2(500.0, 500.0), 268.0, 326.0),
+            (Zone::Ne, egui::vec2(-500.0, 500.0), 100.0, 326.0),
+            (Zone::Sw, egui::vec2(500.0, -500.0), 268.0, 200.0),
+            (Zone::Se, egui::vec2(-500.0, -500.0), 100.0, 200.0),
+        ] {
+            let drag = ResizeDrag { zone, origin, start_cursor: egui::pos2(500.0, 500.0) };
+            let result = resized_rect(drag, drag.start_cursor + delta);
+            assert_eq!(result, Rect { x: expected_x, y: expected_y, w: MIN_REGION_WIDTH_PX, h: MIN_REGION_HEIGHT_PX });
+        }
+    }
 }

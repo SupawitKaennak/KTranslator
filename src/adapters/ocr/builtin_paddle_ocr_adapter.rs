@@ -249,3 +249,37 @@ impl OcrEngine for BuiltinPaddleOcr {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod model_validation_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check models and generated test images"]
+    fn installed_language_models_read_their_scripts() {
+        let root = "target/ocr-model-check";
+        let models = format!("{root}/models");
+        for (suite, image_name, expected) in [
+            (PpocrModelSuite::ThaiMobile, "thai", "สวัสดีครับ"),
+            (PpocrModelSuite::KoreanMobile, "korean", "안녕하세요"),
+            (PpocrModelSuite::CyrillicMobile, "cyrillic", "Приветмир"),
+            (PpocrModelSuite::LatinMobile, "latin", "Bonjourmonde"),
+            (PpocrModelSuite::CnEnMobile, "japanese", "こんにちは"),
+            (PpocrModelSuite::JapaneseMobile, "japanese", "こんにちは"),
+        ] {
+            let image = image::open(format!("{root}/{image_name}.png")).unwrap().to_rgba8();
+            let frame = FrameRgba {
+                width: image.width(),
+                height: image.height(),
+                data: Arc::new(image.into_raw()),
+            };
+            let engine = BuiltinPaddleOcr::new(
+                models.clone(), suite, crate::infrastructure::settings::GpuBackend::Cpu, 0, 2,
+            );
+            let result = engine.recognize_lines(frame, None).unwrap();
+            let actual: String = result.iter().flat_map(|line| line.text.chars())
+                .filter(|c| !c.is_whitespace()).collect();
+            assert!(actual.contains(expected), "{suite:?}: expected {expected:?}, got {actual:?}");
+        }
+    }
+}

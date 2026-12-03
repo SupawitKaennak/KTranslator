@@ -1,6 +1,6 @@
 use crate::core::region_slot_state::AppModel;
 use crate::core::region_slot_state::SlotRuntimeState;
-use crate::core::types::physical_px_to_logical_points;
+use crate::core::types::{physical_px_to_logical_points, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX};
 use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 use eframe::egui;
@@ -203,7 +203,7 @@ pub fn render_overlay_viewport(
             .with_always_on_top()
             .with_mouse_passthrough(true)
             .with_active(false)
-            .with_min_inner_size([150.0, 100.0])
+            .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
             .with_inner_size(egui::vec2(
                 snap_logical(r.w, ppp),
                 snap_logical(r.h, ppp),

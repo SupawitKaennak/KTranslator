@@ -31,6 +31,50 @@ pub struct SettingsWindowResponse {
     pub close_clicked: bool,
 }
 
+const SETTINGS_FIRST_FRAME_ID: &str = "settings_window_first_frame_presented";
+
+pub(crate) fn prepare_settings_window(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<bool>(egui::Id::new(SETTINGS_FIRST_FRAME_ID)));
+}
+
+fn show_settings_after_first_frame(ctx: &egui::Context) {
+    let first_frame = ctx.data_mut(|data| {
+        let id = egui::Id::new(SETTINGS_FIRST_FRAME_ID);
+        if data.get_temp::<bool>(id).unwrap_or(false) {
+            false
+        } else {
+            data.insert_temp(id, true);
+            true
+        }
+    });
+    if first_frame {
+        // eframe processes viewport commands after presenting the current frame.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    }
+}
+
+#[cfg(test)]
+mod window_visibility_tests {
+    use super::*;
+
+    fn render_frame(ctx: &egui::Context) -> Vec<egui::ViewportCommand> {
+        ctx.run(egui::RawInput::default(), show_settings_after_first_frame)
+            .viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .clone()
+    }
+
+    #[test]
+    fn settings_are_shown_once_per_open_even_after_reopening() {
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            prepare_settings_window(&ctx);
+            assert!(render_frame(&ctx).contains(&egui::ViewportCommand::Visible(true)));
+            assert!(!render_frame(&ctx).contains(&egui::ViewportCommand::Visible(true)));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SlotDebugInfo {
     pub status: String,
@@ -69,7 +113,7 @@ pub fn show_settings_window(
     settings_arc: Arc<Mutex<Settings>>,
     ctrl: &crate::core::usecases::settings_controller::SettingsController,
     model_arc: Arc<Mutex<crate::core::region_slot_state::AppModel>>,
-    download_trigger_tx: std::sync::mpsc::Sender<crate::infrastructure::settings::OcrEngineType>,
+    download_trigger_tx: std::sync::mpsc::Sender<crate::user_interface::application_services::ModelDownloadRequest>,
     viewport_data: SettingsViewportData<'_>,
     settings_sync_pending: Arc<std::sync::atomic::AtomicBool>,
 ) -> SettingsWindowResponse {
@@ -113,6 +157,7 @@ pub fn show_settings_window(
             .with_title(format!("KTranslator - {}", i18n.settings))
             .with_inner_size([720.0, 500.0])
             .with_resizable(true)
+            .with_visible(false)
             .with_always_on_top(),
         move |ctx, _| {
             let download_progress = model_inner.lock().download_progress.clone();
@@ -231,6 +276,7 @@ pub fn show_settings_window(
                 // and Download Progress update in real-time even when mouse is idle
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             });
+            show_settings_after_first_frame(ctx);
         },
     );
 

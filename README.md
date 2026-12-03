@@ -15,7 +15,7 @@
 - **การเลือกพื้นที่เพื่อจับภาพหน้าจอ**: ผู้ใช้สามารถกำหนดขอบเขตพื้นที่หน้าจอเพื่อจับภาพข้อความ โดยสามารถย้ายตำแหน่ง ปรับขนาดกล่องเลือกได้แบบเรียลไทม์ และมีโหมดแสดงคำแปลทับตำแหน่งข้อความเดิม (Overlay Mode)
 - **เอนจิน OCR**: เลือก Windows OCR, Built-in PaddleOCR หรือ MangaOCR แยกสำหรับโหมด Game, Manga/Comic และ Document ได้
   - **Windows OCR** ใช้ระบบรู้จำข้อความของ Windows และชุดภาษา OCR ที่ติดตั้งในเครื่อง
-  - **Built-in PaddleOCR** ใช้โมเดล PP-OCRv6 ผ่าน ONNX Runtime โดยเลือกชุดโมเดลสำหรับจีน/อังกฤษ ญี่ปุ่น เกาหลี ไทย ละติน หรือซีริลลิกได้
+  - **Built-in PaddleOCR** ใช้โมเดลตรวจข้อความ PP-OCRv6 ร่วมกับโมเดลอ่านหลายภาษา PP-OCRv6 หรือโมเดลอ่านเฉพาะภาษา PP-OCRv5 ผ่าน ONNX Runtime
   - **MangaOCR** ใช้โมเดล ONNX สำหรับข้อความภาษาญี่ปุ่น รวมถึงข้อความแนวตั้ง
 - **การตรวจจับข้อความและการจัดหน้า**: ใน Settings > OCR System > Advanced Text Detection เลือกได้ระหว่าง **None (Full Frame)** ซึ่งส่งภาพทั้งพื้นที่ให้ OCR และ **YOLO Speech Bubble** ซึ่งตรวจจับบริเวณข้อความก่อนส่งภาพที่ตัดแล้วให้ OCR หาก YOLO ไม่พบกรอบ โปรแกรมจะใช้ภาพเต็มพื้นที่ ในโหมด Manga/Comic โปรแกรมจะจัดกลุ่มและเรียงข้อความตามตำแหน่งและกรอบที่ตรวจพบก่อนส่งแปล ทั้งนี้การจัดกลุ่มขึ้นอยู่กับผล OCR และการตรวจจับ จึงอาจคลาดเคลื่อนในบางภาพ
 - **การตรวจจับภาษาต้นฉบับ**: เมื่อเลือก Auto Detect โปรแกรมพยายามระบุภาษาจากข้อความ OCR และข้อมูลจากเอนจิน สำหรับ Windows OCR จะพิจารณาชุดภาษา OCR ที่ติดตั้งอยู่ หากระบุภาษาไม่ได้จะส่งต่อให้บริการแปลตรวจจับเอง
@@ -44,6 +44,7 @@
 1. **เลือก OCR และติดตั้งโมเดล**:
    - ไปที่ Settings > OCR System เลือกโหมด Game, Manga/Comic หรือ Document แล้วเลือกเอนจิน OCR สำหรับโหมดนั้น
    - Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน MangaOCR และ Built-in PaddleOCR ต้องดาวน์โหลดโมเดลจากปุ่มในหน้าตั้งค่า โดย PaddleOCR ต้องเลือกชุดภาษาที่ต้องการก่อน
+   - โมเดล PaddleOCR แบบหลายภาษา PP-OCRv6 Small รองรับจีน ญี่ปุ่น อังกฤษ และ 46 ภาษาในกลุ่มอักษรละติน ส่วนภาษาไทย เกาหลี และอักษรซิริลลิกต้องเลือกโมเดลเฉพาะภาษา PP-OCRv5
    - หากใช้ YOLO Speech Bubble ให้เลือกใน Advanced Text Detection แล้วกด Download เมื่อยังไม่มีโมเดล
    - โปรแกรมดาวน์โหลดไฟล์โมเดลโดยตรงไปยัง `models/` ข้างไฟล์โปรแกรม เช่น `models/manga-ocr/`, `models/ppocr/<ชุดโมเดล>/` และ `models/bubble-yolo/` โดยไม่ต้องแตก ZIP เอง
 2. **การรันด้วย GPU**:
@@ -88,7 +89,7 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 - **Region-Based Capture**: Users can draw bounding boxes on the screen to specify the capture area. These boxes can be resized and moved in real time. The software includes an Overlay Mode to render translated text directly over the original screen contents.
 - **OCR engines**: Select Windows OCR, Built-in PaddleOCR, or MangaOCR separately for Game, Manga/Comic, and Document modes.
   - **Windows OCR** uses the Windows recognition API and the OCR language packs installed on the device.
-  - **Built-in PaddleOCR** runs PP-OCRv6 models through ONNX Runtime, with model suites for Chinese/English, Japanese, Korean, Thai, Latin, and Cyrillic.
+  - **Built-in PaddleOCR** runs PP-OCRv6 detection with either PP-OCRv6 multilingual recognition or language-specific PP-OCRv5 recognition through ONNX Runtime.
   - **MangaOCR** uses ONNX models for Japanese text, including vertical writing.
 - **Text detection and layout**: Settings > OCR System > Advanced Text Detection offers **None (Full Frame)**, which sends the entire selected area to OCR, and **YOLO Speech Bubble**, which detects text regions before running OCR on the crops. If YOLO finds no regions, OCR runs on the full area. Manga/Comic mode groups and orders text by its position and detected region before translation. Grouping depends on OCR and detection results and may be inaccurate for some images.
 - **Source-language detection**: When Auto Detect is selected, the application tries to identify the language from the OCR text and engine hints. Windows OCR considers the installed OCR language packs. If the language remains uncertain, detection is left to the translation provider.
@@ -117,6 +118,7 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 1. **Choose OCR and install models**:
    - Go to Settings > OCR System, select Game, Manga/Comic, or Document mode, and choose an OCR engine for that mode.
    - Windows OCR uses the OCR language packs installed in Windows. MangaOCR and Built-in PaddleOCR require models downloaded from the settings page; select the PaddleOCR language suite first.
+   - The multilingual PP-OCRv6 Small model supports Chinese, Japanese, English, and 46 Latin-script languages. For Thai, Korean, and Cyrillic text, select the corresponding PP-OCRv5 recognition model.
    - To use YOLO Speech Bubble, select it under Advanced Text Detection and use Download if the model is missing.
    - The application downloads model files directly into `models/` next to the executable, for example `models/manga-ocr/`, `models/ppocr/<model-suite>/`, and `models/bubble-yolo/`. No manual ZIP extraction is required.
 2. **GPU Execution**:
@@ -156,7 +158,7 @@ The executable is written to `target/release/ktranslator.exe`. You can also use 
 - **Language:** Rust (edition 2021)
 - **UI Framework:** egui
 - **ML Runtime:** ONNX Runtime (ort) with CUDA, TensorRT, and DirectML support
-- **OCR:** Windows OCR, Manga-OCR, and PP-OCRv6
+- **OCR:** Windows OCR, Manga-OCR, and PP-OCRv6 / PP-OCRv5
 - **NLP:** wordninja, Thai word segmentation logic
 
 ### โครงการและข้อมูลอ้างอิงที่ใช้งาน (References)

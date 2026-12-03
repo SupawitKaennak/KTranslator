@@ -183,6 +183,7 @@ pub fn load_settings() -> Result<Settings> {
         let bytes = fs::read(&path).with_context(|| format!("read settings at {}", path.display()))?;
         serde_json::from_slice(&bytes).context("parse settings.json")?
     };
+    s.ppocr_model = s.ppocr_model.canonical();
     
     load_or_migrate_secrets(&mut s);
     Ok(s)

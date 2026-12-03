@@ -46,10 +46,19 @@ pub enum PpocrModelSuite {
 }
 
 impl PpocrModelSuite {
+    pub fn canonical(self) -> Self {
+        match self {
+            Self::JapaneseMobile => Self::CnEnMobile,
+            other => other,
+        }
+    }
+
     pub fn folder_name(&self) -> &'static str {
         match self {
             PpocrModelSuite::CnEnMobile => "cn_en_mobile",
-            PpocrModelSuite::JapaneseMobile => "mobile_japanese",
+            // Older settings used a separate Japanese choice. PP-OCRv6 Small
+            // already covers Japanese, so reuse the same installed model.
+            PpocrModelSuite::JapaneseMobile => "cn_en_mobile",
             PpocrModelSuite::KoreanMobile => "mobile_korean",
             PpocrModelSuite::ThaiMobile => "mobile_thai",
             PpocrModelSuite::LatinMobile => "mobile_latin",
@@ -61,29 +70,25 @@ impl PpocrModelSuite {
     /// The detection model URL is shared across all suites and lives in PPOCR_MOBILE_MODELS[0].
     pub fn get_urls(&self) -> (&'static str, &'static str) {
         match self {
-            PpocrModelSuite::CnEnMobile => (
+            PpocrModelSuite::CnEnMobile | PpocrModelSuite::JapaneseMobile => (
                 "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/pp-ocrv6_small_rec.onnx",
                 "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_dict.txt",
             ),
-            PpocrModelSuite::JapaneseMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/japan_pp-ocrv6_small_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_japan_dict.txt",
-            ),
             PpocrModelSuite::KoreanMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/korean_pp-ocrv6_small_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_korean_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/korean_pp-ocrv5_mobile_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_korean_dict.txt",
             ),
             PpocrModelSuite::ThaiMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/th_pp-ocrv6_small_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_th_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/th_pp-ocrv5_mobile_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_th_dict.txt",
             ),
             PpocrModelSuite::LatinMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/latin_pp-ocrv6_small_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_latin_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/latin_pp-ocrv5_mobile_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_latin_dict.txt",
             ),
             PpocrModelSuite::CyrillicMobile => (
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/cyrillic_pp-ocrv6_small_rec.onnx",
-                "https://github.com/GreatV/oar-ocr/releases/download/v0.7.0/ppocrv6_cyrillic_dict.txt",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/cyrillic_pp-ocrv5_mobile_rec.onnx",
+                "https://github.com/GreatV/oar-ocr/releases/download/v0.3.0/ppocrv5_cyrillic_dict.txt",
             ),
         }
     }
@@ -167,5 +172,32 @@ mod detector_mode_tests {
         assert!(!craft.dark_mode);
         let hybrid: TextDetectorMode = serde_json::from_str(r#""YoloFullPageHybrid""#).unwrap();
         assert_eq!(hybrid, TextDetectorMode::YoloBubble);
+    }
+}
+
+#[cfg(test)]
+mod ppocr_model_tests {
+    use super::PpocrModelSuite;
+
+    #[test]
+    fn legacy_japanese_setting_reuses_multilingual_model() {
+        let legacy: PpocrModelSuite = serde_json::from_str("\"JapaneseMobile\"").unwrap();
+        assert_eq!(legacy.canonical(), PpocrModelSuite::CnEnMobile);
+        assert_eq!(legacy.folder_name(), PpocrModelSuite::CnEnMobile.folder_name());
+        assert_eq!(legacy.get_urls(), PpocrModelSuite::CnEnMobile.get_urls());
+    }
+
+    #[test]
+    fn language_models_use_matching_v5_dictionaries() {
+        for (suite, model_name, dict_name) in [
+            (PpocrModelSuite::ThaiMobile, "th_pp-ocrv5_mobile_rec.onnx", "ppocrv5_th_dict.txt"),
+            (PpocrModelSuite::KoreanMobile, "korean_pp-ocrv5_mobile_rec.onnx", "ppocrv5_korean_dict.txt"),
+            (PpocrModelSuite::LatinMobile, "latin_pp-ocrv5_mobile_rec.onnx", "ppocrv5_latin_dict.txt"),
+            (PpocrModelSuite::CyrillicMobile, "cyrillic_pp-ocrv5_mobile_rec.onnx", "ppocrv5_cyrillic_dict.txt"),
+        ] {
+            let (model, dictionary) = suite.get_urls();
+            assert!(model.contains("/v0.3.0/") && model.ends_with(model_name));
+            assert!(dictionary.contains("/v0.3.0/") && dictionary.ends_with(dict_name));
+        }
     }
 }

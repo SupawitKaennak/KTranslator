@@ -12,6 +12,9 @@ pub struct RegionSlot {
     pub enabled: bool,
     pub show_frame: bool,
     pub rect: Option<Rect>,
+    /// Partially entered manual coordinates before a valid capture area exists.
+    #[serde(skip)]
+    pub(crate) manual_rect_draft: Option<Rect>,
     pub source_lang: Option<LanguageTag>, // None = auto
     pub target_lang: LanguageTag,
     #[serde(skip)]
@@ -56,6 +59,7 @@ impl Default for RegionSlot {
             enabled: false,
             show_frame: false,
             rect: None,
+            manual_rect_draft: None,
             source_lang: None,
             target_lang: LanguageTag("en".to_string()),
             stable_hash: 0,

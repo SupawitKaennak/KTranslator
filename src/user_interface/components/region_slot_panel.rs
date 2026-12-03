@@ -1,7 +1,7 @@
 use crate::core::region_slot_state::SlotRuntimeState;
 use crate::core::{
     region_slot_state::AppModel,
-    types::{LanguageTag, Rect},
+    types::{LanguageTag, Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX},
 };
 use crate::infrastructure::settings::UiLanguage;
 use crate::user_interface::i18n::get_i18n;
@@ -24,6 +24,7 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
     let mut changed = false;
     egui::ComboBox::from_id_salt(id)
         .width(210.0)
+        .height(220.0)
         .selected_text(selected)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
@@ -43,7 +44,10 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
 
             let query = filter.trim().to_lowercase();
             egui::ScrollArea::vertical()
-                .max_height(280.0)
+                // Keep the popup height stable even when filtering to one result.
+                // Otherwise egui remembers the short popup and reopens it clipped.
+                .max_height(180.0)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if include_auto
                         && (query.is_empty() || "auto detect".contains(&query))
@@ -78,6 +82,45 @@ fn language_picker(ui: &mut egui::Ui, id: &str, current: &mut String, include_au
             .data_mut(|data| data.remove::<String>(egui::Id::new(id).with("filter")));
     }
     changed
+}
+
+fn manual_position_editor(
+    ui: &mut egui::Ui,
+    slot: &mut crate::core::region_slot_state::RegionSlot,
+    hint: &str,
+) {
+    let mut rect = slot.rect.or(slot.manual_rect_draft).unwrap_or(Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    });
+    let has_region = slot.rect.is_some();
+    let min_width = if has_region { MIN_REGION_WIDTH_PX } else { 0.0 };
+    let min_height = if has_region { MIN_REGION_HEIGHT_PX } else { 0.0 };
+
+    ui.horizontal(|ui| {
+        ui.label("X:");
+        ui.add(egui::DragValue::new(&mut rect.x).speed(1.0));
+        ui.add_space(8.0);
+        ui.label("Y:");
+        ui.add(egui::DragValue::new(&mut rect.y).speed(1.0));
+        ui.add_space(8.0);
+        ui.label("W:");
+        ui.add(egui::DragValue::new(&mut rect.w).speed(1.0).range(min_width..=9999.0));
+        ui.add_space(8.0);
+        ui.label("H:");
+        ui.add(egui::DragValue::new(&mut rect.h).speed(1.0).range(min_height..=9999.0));
+    });
+
+    if rect.w >= MIN_REGION_WIDTH_PX && rect.h >= MIN_REGION_HEIGHT_PX {
+        slot.rect = Some(rect.snap_to_pixels());
+        slot.manual_rect_draft = None;
+    } else {
+        // A zero or incomplete draft is never passed to the capture pipeline.
+        slot.manual_rect_draft = Some(rect);
+        ui.label(egui::RichText::new(hint).small().weak());
+    }
 }
 
 pub fn render_slot_item(
@@ -238,40 +281,7 @@ pub fn render_slot_item(
             .default_open(false)
             .show(ui, |ui| {
                 let slot = &mut model.slots[slot_idx];
-
-                if slot.rect.is_none() {
-                    slot.rect = Some(Rect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: 400.0,
-                        h: 200.0,
-                    });
-                }
-                if let Some(r) = slot.rect.as_mut() {
-                    ui.horizontal(|ui| {
-                        ui.label("X:");
-                        ui.add(egui::DragValue::new(&mut r.x).speed(1.0));
-                        ui.add_space(8.0);
-                        ui.label("Y:");
-                        ui.add(egui::DragValue::new(&mut r.y).speed(1.0));
-                        ui.add_space(8.0);
-                        ui.label("W:");
-                        ui.add(
-                            egui::DragValue::new(&mut r.w)
-                                .speed(1.0)
-                                .range(150.0..=9999.0),
-                        );
-                        ui.add_space(8.0);
-                        ui.label("H:");
-                        ui.add(
-                            egui::DragValue::new(&mut r.h)
-                                .speed(1.0)
-                                .range(100.0..=9999.0),
-                        );
-                    });
-                    let s = (*r).snap_to_pixels();
-                    *r = s;
-                }
+                manual_position_editor(ui, slot, i18n.manual_pos_hint);
             });
 
         // --- RESULTS AREA ---
@@ -302,6 +312,40 @@ pub fn render_slot_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn render_manual_editor(ctx: &egui::Context, slot: &mut crate::core::region_slot_state::RegionSlot) {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                manual_position_editor(ui, slot, "Select an area");
+            });
+        });
+    }
+
+    #[test]
+    fn manual_editor_waits_for_valid_dimensions_before_creating_region() {
+        let ctx = egui::Context::default();
+        let mut slot = crate::core::region_slot_state::RegionSlot::default();
+        render_manual_editor(&ctx, &mut slot);
+        assert_eq!(slot.rect, None);
+        assert_eq!(slot.manual_rect_draft, Some(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }));
+
+        slot.manual_rect_draft = Some(Rect { x: 50.0, y: 60.0, w: 32.0, h: 0.0 });
+        render_manual_editor(&ctx, &mut slot);
+        assert_eq!(slot.rect, None);
+        assert_eq!(slot.manual_rect_draft.unwrap().w, 32.0);
+
+        slot.manual_rect_draft.as_mut().unwrap().h = 24.0;
+        render_manual_editor(&ctx, &mut slot);
+        assert_eq!(slot.rect, Some(Rect { x: 50.0, y: 60.0, w: 32.0, h: 24.0 }));
+        assert_eq!(slot.manual_rect_draft, None);
+
+        // Selecting an area replaces an unfinished draft, rather than reviving it.
+        slot.manual_rect_draft = Some(Rect { x: 1.0, y: 2.0, w: 50.0, h: 0.0 });
+        slot.rect = Some(Rect { x: 100.0, y: 200.0, w: 80.0, h: 40.0 });
+        render_manual_editor(&ctx, &mut slot);
+        assert_eq!(slot.rect, Some(Rect { x: 100.0, y: 200.0, w: 80.0, h: 40.0 }));
+        assert_eq!(slot.manual_rect_draft, None);
+    }
 
     fn run_picker_frame(
         ctx: &egui::Context,
@@ -335,6 +379,65 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         }
+    }
+
+    #[test]
+    fn language_menus_fit_small_window_with_visible_search() {
+        let mut heights = Vec::new();
+        for (id, include_auto) in [("src_0", true), ("tgt_0", false)] {
+            let ctx = egui::Context::default();
+            let mut current = "en".to_owned();
+            let picker_id = std::cell::Cell::new(egui::Id::NULL);
+            let mut frame = |events| {
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 300.0))),
+                    events,
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.add_space(130.0);
+                        picker_id.set(ui.make_persistent_id(egui::Id::new(id)));
+                        language_picker(ui, id, &mut current, include_auto);
+                    });
+                });
+            };
+            frame(vec![]);
+            ctx.memory_mut(|m| m.open_popup(picker_id.get().with("popup")));
+            frame(vec![]);
+            frame(vec![]);
+            frame(vec![]);
+            let popup = ctx.memory(|m| m.area_rect(picker_id.get().with("popup"))).unwrap();
+            let search = ctx.read_response(egui::Id::new(id).with("filter").with("input")).unwrap().rect;
+            assert!(popup.contains_rect(search), "{id}: popup={popup:?}, search={search:?}");
+            assert!(ctx.screen_rect().contains_rect(search), "{id}: search outside screen: {search:?}");
+            let list_pos = egui::pos2(search.center().x, search.max.y + 25.0);
+            for _ in 0..4 {
+                frame(vec![egui::Event::PointerMoved(list_pos), egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -600.0),
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            let search_after_scroll = ctx.read_response(egui::Id::new(id).with("filter").with("input")).unwrap().rect;
+            assert!((search_after_scroll.min.y - search.min.y).abs() <= 1.0,
+                "{id}: search moved when scrolling: {search:?} -> {search_after_scroll:?}");
+            let filter_id = egui::Id::new(id).with("filter");
+            ctx.data_mut(|d| d.insert_temp(filter_id, "thai".to_owned()));
+            frame(vec![]);
+            frame(vec![]);
+            ctx.memory_mut(|m| m.close_popup());
+            ctx.data_mut(|d| d.remove::<String>(filter_id));
+            frame(vec![]);
+            ctx.memory_mut(|m| m.open_popup(picker_id.get().with("popup")));
+            frame(vec![]);
+            frame(vec![]);
+            frame(vec![]);
+            let reopened = ctx.memory(|m| m.area_rect(picker_id.get().with("popup"))).unwrap();
+            assert!((reopened.height() - popup.height()).abs() <= 1.0,
+                "{id}: popup shrank on reopen: {popup:?} -> {reopened:?}");
+            heights.push(popup.height());
+        }
+        assert!((heights[0] - heights[1]).abs() <= 1.0, "menu heights differ: {heights:?}");
     }
 
     #[test]

@@ -300,18 +300,14 @@ impl App {
         }
 
         // 1b. Handle Download Triggers
-        while let Ok(engine_type) = self.downloads.trigger_rx.try_recv() {
+        while let Ok(request) = self.downloads.trigger_rx.try_recv() {
             self.model.lock().download_progress.is_downloading = true; // Force UI awake
             let actual_tx = self.downloads.progress_tx.clone();
             let ctx_clone = ctx.clone();
-            // Capture the current in-memory ppocr_model so the correct suite is downloaded
-            // even if the user hasn't saved settings yet.
-            let ppocr_suite = self.settings.ppocr_model;
-
             // DROPPING THE CURRENT ENGINE TO RELEASE FILE LOCKS!
             // If the user clicks Reinstall, the current engine might be locking the .onnx files.
             // By replacing it with WindowsOcr, the old engine's Arc drops and ONNX Runtime releases the file handles.
-            if matches!(engine_type, crate::infrastructure::settings::OcrEngineType::MangaOCR | crate::infrastructure::settings::OcrEngineType::BuiltinPaddle) {
+            if matches!(request, crate::user_interface::application_services::ModelDownloadRequest::MangaOcr | crate::user_interface::application_services::ModelDownloadRequest::Paddle(_)) {
                 self.services.ocr_engine = std::sync::Arc::new(crate::adapters::ocr::windows_native_ocr_adapter::WindowsOcr::new());
                 self.force_reprocess_all_slots();
             }
@@ -334,17 +330,16 @@ impl App {
                         }
                     });
 
-                    let result = match engine_type {
-                        crate::infrastructure::settings::OcrEngineType::MangaOCR => {
+                    let result = match request {
+                        crate::user_interface::application_services::ModelDownloadRequest::MangaOcr => {
                             crate::infrastructure::asset_download_manager::download_models(proxy_tx.clone(), true).await
                         }
-                        crate::infrastructure::settings::OcrEngineType::BuiltinPaddle => {
+                        crate::user_interface::application_services::ModelDownloadRequest::Paddle(ppocr_suite) => {
                             crate::infrastructure::asset_download_manager::download_ppocr_models(proxy_tx.clone(), true, ppocr_suite).await
                         }
-                        crate::infrastructure::settings::OcrEngineType::BubbleYOLO => {
+                        crate::user_interface::application_services::ModelDownloadRequest::BubbleYolo => {
                             crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true).await
                         }
-                        _ => Ok(())
                     };
                     if let Err(err) = result {
                         let _ = proxy_tx.send(crate::core::types::DownloadProgress {
@@ -739,6 +734,7 @@ impl eframe::App for App {
                             ctx.data_mut(|d| {
                                 d.remove_temp::<bool>(egui::Id::new("settings_close_requested"))
                             });
+                            crate::user_interface::components::settings_ui::prepare_settings_window(ctx);
                             self.show_settings = true;
                             self.settings_fetch_models_pending = true;
                             let _ = self.settings_ctrl.begin_edit(&self.settings);

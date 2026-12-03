@@ -3,7 +3,7 @@ use crate::core::types::{
     BlockTranslationCache, DownloadProgress, TextTranslationCache, TranslationCache,
 };
 use crate::infrastructure::platform::PlatformServices;
-use crate::infrastructure::settings::OcrEngineType;
+use crate::infrastructure::settings::PpocrModelSuite;
 use parking_lot::Mutex;
 use std::sync::{mpsc, Arc};
 
@@ -21,8 +21,15 @@ pub struct AppCaches {
 }
 
 pub struct DownloadManager {
-    pub trigger_tx: mpsc::Sender<OcrEngineType>,
-    pub trigger_rx: mpsc::Receiver<OcrEngineType>,
+    pub trigger_tx: mpsc::Sender<ModelDownloadRequest>,
+    pub trigger_rx: mpsc::Receiver<ModelDownloadRequest>,
     pub progress_rx: tokio::sync::mpsc::UnboundedReceiver<DownloadProgress>,
     pub progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ModelDownloadRequest {
+    MangaOcr,
+    Paddle(PpocrModelSuite),
+    BubbleYolo,
 }
