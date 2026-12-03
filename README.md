@@ -2,8 +2,7 @@
 [ภาษาไทย (Thai)](#thai) | [English](#english)
 <hr>
 <p align="center">
-  <img width="1890" height="1417" alt="Ktranslator" src="https://github.com/user-attachments/assets/f15fe459-ba08-4e6a-bf52-4a3b93fc6792" />
-
+  <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
 </p>
 <hr>
 <img width="2245" height="1169" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
