@@ -15,19 +15,97 @@ pub fn translate_segments(
     context_hint: Option<&str>,
 ) -> anyhow::Result<Vec<String>> {
     if segments.is_empty() { return Ok(Vec::new()); }
+    let started = std::time::Instant::now();
+    let mut calls = 0usize;
+    let mut batch_retry = false;
     if enable_batching && segments.len() > 1 {
         let separator = translator.batch_segment_separator().unwrap_or("\n");
-        let raw = translator.translate_with_guidance(&segments.join(separator), source, target, context_hint, guidance)?;
-        if let Some(aligned) = crate::core::llm_prompt_builder::parse_aligned_translation(&raw, segments.len()) {
+        calls += 1;
+        let raw = match translator.translate_batch_with_guidance(&segments.join(separator), source, target, context_hint, guidance) {
+            Ok(raw) => raw,
+            Err(error) => {
+                tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = false, "Translation timing");
+                return Err(error);
+            }
+        };
+        if let Some(aligned) = raw.as_deref().and_then(|raw| crate::core::llm_prompt_builder::parse_aligned_translation(raw, segments.len())) {
+            tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = true, "Translation timing");
             return Ok(aligned);
         }
+        batch_retry = true;
         tracing::warn!(segments = segments.len(), "Translation batch could not be aligned; retrying each block separately");
     }
-    segments.iter().map(|segment| {
-        let raw = translator.translate_with_guidance(segment, source, target, context_hint, guidance)?;
-        if raw.trim().is_empty() { anyhow::bail!("Translation provider returned an empty block"); }
-        Ok(raw)
-    }).collect()
+    let parallelism = translator.batch_retry_parallelism().clamp(1, 3).min(segments.len());
+    let result = if batch_retry && parallelism > 1 {
+        let (result, retry_calls) = retry_blocks_in_parallel(
+            translator, segments, guidance, source, target, context_hint, parallelism,
+        );
+        calls += retry_calls;
+        result
+    } else {
+        segments.iter().map(|segment| {
+            calls += 1;
+            translate_one(translator, segment, guidance, source, target, context_hint)
+        }).collect::<anyhow::Result<Vec<_>>>()
+    };
+    tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = result.is_ok(), "Translation timing");
+    result
+}
+
+fn translate_one(
+    translator: &dyn Translator, segment: &str, guidance: &str,
+    source: Option<&LanguageTag>, target: &LanguageTag, context_hint: Option<&str>,
+) -> anyhow::Result<String> {
+    let raw = translator.translate_with_guidance(segment, source, target, context_hint, guidance)?;
+    if raw.trim().is_empty() { anyhow::bail!("Translation provider returned an empty block"); }
+    Ok(raw)
+}
+
+/// Only used for providers that explicitly opt in to a small parallel retry.
+/// Results retain their original indices; on error, unscheduled work is stopped.
+fn retry_blocks_in_parallel(
+    translator: &dyn Translator, segments: &[&str], guidance: &str,
+    source: Option<&LanguageTag>, target: &LanguageTag, context_hint: Option<&str>,
+    parallelism: usize,
+) -> (anyhow::Result<Vec<String>>, usize) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let calls = AtomicUsize::new(0);
+    let stopped = AtomicBool::new(false);
+    let results: Vec<parking_lot::Mutex<Option<anyhow::Result<String>>>> =
+        (0..segments.len()).map(|_| parking_lot::Mutex::new(None)).collect();
+    let workers_ok = std::thread::scope(|scope| {
+        let mut workers = Vec::with_capacity(parallelism);
+        for _ in 0..parallelism {
+            workers.push(scope.spawn(|| {
+                while !stopped.load(Ordering::Acquire) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= segments.len() || stopped.load(Ordering::Acquire) { break; }
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    let result = translate_one(translator, segments[index], guidance, source, target, context_hint);
+                    if result.is_err() { stopped.store(true, Ordering::Release); }
+                    *results[index].lock() = Some(result);
+                }
+            }));
+        }
+        workers.into_iter().fold(true, |ok, worker| worker.join().is_ok() && ok)
+    });
+    let calls = calls.load(Ordering::Relaxed);
+    if !workers_ok { return (Err(anyhow::anyhow!("Translation retry worker failed")), calls); }
+    let mut output = Vec::with_capacity(segments.len());
+    let mut first_error = None;
+    for slot in results {
+        match slot.into_inner() {
+            Some(Ok(text)) => output.push(text),
+            Some(Err(error)) => { if first_error.is_none() { first_error = Some(error); } }
+            None => {}
+        }
+    }
+    if let Some(error) = first_error { return (Err(error), calls); }
+    if output.len() != segments.len() {
+        return (Err(anyhow::anyhow!("Translation retry did not finish every block")), calls);
+    }
+    (Ok(output), calls)
 }
 
 /// Compact prior segments for contextual translation (minimal token use).
@@ -68,22 +146,24 @@ pub fn translate_text(
     let non_empty: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     if enable_batching || non_empty.len() <= 1 {
         let result = translator.translate_with_guidance(text, source, target, context_hint, guidance);
-        tracing::debug!(elapsed_ms = started.elapsed().as_millis(), calls = 1, success = result.is_ok(), "Translation completed");
+        tracing::info!(elapsed_ms = started.elapsed().as_millis(), provider_calls = 1, segments = non_empty.len(), source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = result.is_ok(), "Translation timing");
         return result;
     }
 
-    let calls = non_empty.len();
-    let mut out = Vec::with_capacity(non_empty.len());
-    for line in non_empty {
-        out.push(translator.translate_with_guidance(line.trim(), source, target, None, guidance)?);
-    }
-    tracing::debug!(elapsed_ms = started.elapsed().as_millis(), calls, "Translation completed");
-    Ok(out.join("\n"))
+    let segments = non_empty.len();
+    let mut calls = 0usize;
+    let result = non_empty.into_iter().map(|line| {
+        calls += 1;
+        translator.translate_with_guidance(line.trim(), source, target, None, guidance)
+    }).collect::<anyhow::Result<Vec<_>>>();
+    tracing::info!(elapsed_ms = started.elapsed().as_millis(), provider_calls = calls, segments, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = result.is_ok(), "Translation timing");
+    result.map(|out| out.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     struct MergingTranslator(Mutex<Vec<String>>);
@@ -129,5 +209,76 @@ mod tests {
         let result = translate_segments(&translator, &["first", "second", "third"], "- Hana -> ฮานะ", None, &LanguageTag("th".into()), true, None).unwrap();
         assert_eq!(result, ["one", "two", "three"]);
         assert!(translator.0.lock().unwrap().iter().all(|text| !text.contains("Hana") && !text.contains("GLOSSARY")));
+    }
+
+    struct ParallelRetryTranslator {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+        calls: Mutex<Vec<String>>,
+    }
+    impl Translator for ParallelRetryTranslator {
+        fn batch_retry_parallelism(&self) -> usize { 3 }
+        fn translate(&self, text: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+            self.calls.lock().unwrap().push(text.to_owned());
+            if text.contains('\n') { return Ok("merged response".into()); }
+            let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(active, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(match text { "first" => 90, "second" => 45, _ => 20 }));
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            match text {
+                "first" => Ok("หนึ่ง".into()),
+                "second" => Ok("สอง".into()),
+                "third" => Ok("สาม".into()),
+                "failure" => anyhow::bail!("simulated failure"),
+                _ => anyhow::bail!("unexpected text"),
+            }
+        }
+    }
+
+    #[test]
+    fn opted_in_batch_retry_is_bounded_and_preserves_block_order() {
+        let translator = ParallelRetryTranslator { active: AtomicUsize::new(0), max_active: AtomicUsize::new(0), calls: Mutex::new(vec![]) };
+        let result = translate_segments(&translator, &["first", "second", "third"], "", None, &LanguageTag("th".into()), true, None).unwrap();
+        assert_eq!(result, ["หนึ่ง", "สอง", "สาม"]);
+        assert!((2..=3).contains(&translator.max_active.load(Ordering::SeqCst)));
+        assert_eq!(translator.calls.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn opted_in_batch_retry_reports_failure_instead_of_misaligning_results() {
+        let translator = ParallelRetryTranslator { active: AtomicUsize::new(0), max_active: AtomicUsize::new(0), calls: Mutex::new(vec![]) };
+        let result = translate_segments(&translator, &["first", "failure", "third"], "", None, &LanguageTag("th".into()), true, None);
+        assert!(result.unwrap_err().to_string().contains("simulated failure"));
+        assert!(translator.max_active.load(Ordering::SeqCst) <= 3);
+    }
+
+    #[test]
+    fn confirmed_empty_batch_retries_blocks_instead_of_failing() {
+        struct EmptyBatch;
+        impl Translator for EmptyBatch {
+            fn batch_retry_parallelism(&self) -> usize { 3 }
+            fn translate_batch_with_guidance(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag,
+                _: Option<&str>, _: &str) -> anyhow::Result<Option<String>> { Ok(None) }
+            fn translate(&self, text: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                Ok(format!("translated {text}"))
+            }
+        }
+        let result = translate_segments(&EmptyBatch, &["a", "b", "c"], "", None, &LanguageTag("th".into()), true, None).unwrap();
+        assert_eq!(result, ["translated a", "translated b", "translated c"]);
+    }
+
+    #[test]
+    fn batch_network_errors_are_not_fanned_out_into_more_requests() {
+        struct FailedBatch(AtomicUsize);
+        impl Translator for FailedBatch {
+            fn batch_retry_parallelism(&self) -> usize { 3 }
+            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("rate limited")
+            }
+        }
+        let translator = FailedBatch(AtomicUsize::new(0));
+        assert!(translate_segments(&translator, &["a", "b", "c"], "", None, &LanguageTag("th".into()), true, None).is_err());
+        assert_eq!(translator.0.load(Ordering::SeqCst), 1);
     }
 }

@@ -210,13 +210,15 @@ impl OcrEngine for BuiltinPaddleOcr {
         })?;
 
         let prep_duration = start_time.elapsed();
-        let infer_start = std::time::Instant::now();
+        let queue_start = std::time::Instant::now();
 
         // Run OCR pipeline — predict() takes Vec<ImageBuffer<Rgb<u8>>>
         let guard = self.pipeline.lock();
+        let queue_duration = queue_start.elapsed();
         let pipeline = guard.as_ref().ok_or_else(|| {
             anyhow::anyhow!("BuiltinPaddleOcr pipeline not initialized".to_string())
         })?;
+        let infer_start = std::time::Instant::now();
         let results = pipeline.predict(vec![rgb_img]).map_err(|e| {
             anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e))
         })?;
@@ -233,12 +235,13 @@ impl OcrEngine for BuiltinPaddleOcr {
                     _ => continue,
                 };
 
-                // Extract bounding box using BoundingBox helper methods
+                // Preserve the detector's four corners for angled overlay layout.
                 let bbox = &region.bounding_box;
                 let min_x = bbox.x_min();
                 let min_y = bbox.y_min();
                 let max_x = bbox.x_max();
                 let max_y = bbox.y_max();
+                let quad = ordered_text_quad(&bbox.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
 
                 out.push(OcrTextLine {
                     text,
@@ -246,6 +249,7 @@ impl OcrEngine for BuiltinPaddleOcr {
                     y: min_y,
                     w: (max_x - min_x).max(1.0),
                     h: (max_y - min_y).max(1.0),
+                    quad,
                     bubble_idx: None,
                 });
             }
@@ -253,9 +257,10 @@ impl OcrEngine for BuiltinPaddleOcr {
 
         let total_duration = start_time.elapsed();
         tracing::info!(
-            "Built-in PaddleOCR processed frame: {} lines found. [Prep: {:.1}ms, Inference: {:.1}ms, Total: {:.1}ms]",
+            "Built-in PaddleOCR processed frame: {} lines found. [Prep: {:.1}ms, Queue: {:.1}ms, Inference: {:.1}ms, Total: {:.1}ms]",
             out.len(),
             prep_duration.as_secs_f64() * 1000.0,
+            queue_duration.as_secs_f64() * 1000.0,
             infer_duration.as_secs_f64() * 1000.0,
             total_duration.as_secs_f64() * 1000.0
         );
@@ -264,9 +269,86 @@ impl OcrEngine for BuiltinPaddleOcr {
     }
 }
 
+fn ordered_text_quad(points: &[[f32; 2]]) -> Option<[[f32; 2]; 4]> {
+    if points.len() != 4 || points.iter().flatten().any(|v| !v.is_finite()) { return None; }
+    let mut sorted = [points[0], points[1], points[2], points[3]];
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    if sorted[0][1] > sorted[1][1] { sorted.swap(0, 1); }
+    if sorted[2][1] > sorted[3][1] { sorted.swap(2, 3); }
+    Some([sorted[0], sorted[2], sorted[3], sorted[1]])
+}
+
 #[cfg(test)]
 mod model_validation_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check models and sample images"]
+    fn compare_paddle_latin_and_japanese_inference() {
+        let load = |name: &str| {
+            let image = image::open(format!("target/ocr-model-check/{name}.png")).unwrap().to_rgba8();
+            FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) }
+        };
+        // An optional generated English sample takes priority over the existing
+        // Latin-script fixture, which is in French.
+        let latin_name = if std::path::Path::new("target/ocr-model-check/english-bench.png").exists() { "english-bench" } else { "latin" };
+        let latin = load(latin_name);
+        let japanese = load("japanese");
+        assert_eq!((latin.width, latin.height), (japanese.width, japanese.height));
+        let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cpu, 0, 2);
+        for frame in [&latin, &japanese] { engine.recognize_lines(frame.clone(), None).unwrap(); }
+        let mut times = [Vec::new(), Vec::new()];
+        let mut counts = [(0, 0), (0, 0)];
+        for iteration in 0..12 {
+            for index in if iteration % 2 == 0 { [0, 1] } else { [1, 0] } {
+                let frame = if index == 0 { &latin } else { &japanese };
+                let start = std::time::Instant::now();
+                let lines = engine.recognize_lines(frame.clone(), None).unwrap();
+                times[index].push(start.elapsed().as_secs_f64() * 1000.0);
+                counts[index] = (lines.len(), lines.iter().map(|line| line.text.chars().count()).sum());
+            }
+        }
+        for (index, label) in [if latin_name == "english-bench" { "English" } else { "Latin-script (French)" }, "Japanese"].into_iter().enumerate() {
+            times[index].sort_by(f64::total_cmp);
+            eprintln!("{label}: {}x{}, {} lines, {} recognized chars, median={:.1}ms, range={:.1}–{:.1}ms (12 warm CPU runs)",
+                latin.width, latin.height, counts[index].0, counts[index].1,
+                (times[index][5] + times[index][6]) * 0.5, times[index][0], times[index][11]);
+        }
+    }
+
+    #[test]
+    fn orders_shuffled_detector_corners_and_rejects_invalid_points() {
+        let points = [[110.0, 40.0], [10.0, 10.0], [8.0, 30.0], [108.0, 60.0]];
+        assert_eq!(ordered_text_quad(&points), Some([[10.0, 10.0], [110.0, 40.0], [108.0, 60.0], [8.0, 30.0]]));
+        assert!(ordered_text_quad(&points[..3]).is_none());
+        assert!(ordered_text_quad(&[[f32::NAN, 0.0]; 4]).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check models"]
+    fn real_paddle_reports_corners_for_a_rotated_page() {
+        let source = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let (width, height) = source.dimensions();
+        let angle = 12.0_f32.to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
+        let rotated = image::RgbaImage::from_fn(width, height, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let sx = (cos * dx + sin * dy + cx).round() as i32;
+            let sy = (-sin * dx + cos * dy + cy).round() as i32;
+            if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
+                *source.get_pixel(sx as u32, sy as u32)
+            } else { image::Rgba([255, 255, 255, 255]) }
+        });
+        let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cpu, 0, 2);
+        let lines = engine.recognize_lines(FrameRgba { width, height, data: Arc::new(rotated.into_raw()) }, None).unwrap();
+        assert!(lines.iter().filter_map(|line| line.quad).any(|q| {
+            let angle = (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]);
+            angle.abs() > 0.08 && angle.abs() < 0.5
+        }), "PaddleOCR should preserve the detected text angle");
+    }
 
     #[test]
     #[ignore = "requires target/ocr-model-check models"]

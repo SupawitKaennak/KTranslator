@@ -100,6 +100,7 @@ impl App {
             slot.stable_since_ms = 0;
             slot.next_tick_at_ms = 0;
             slot.pending_text.clear();
+            slot.pending_translation = false;
         }
         for runtime in slots_runtime {
             runtime.last_hash = 0;
@@ -703,6 +704,8 @@ impl eframe::App for App {
                             // their results while keeping the slot occupied until they exit.
                             for slot in &mut model.slots {
                                 slot.language_version = slot.language_version.wrapping_add(1);
+                                slot.pending_text.clear();
+                                slot.pending_translation = false;
                             }
                         }
                     }

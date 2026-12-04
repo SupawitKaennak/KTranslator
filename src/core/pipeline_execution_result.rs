@@ -59,6 +59,8 @@ pub enum BgResult {
         yolo_bubbles: Vec<OcrTextLine>,
         detected_source_lang: Option<String>,
     },
+    /// Recognized source text is available while this task continues translating.
+    OcrPreview { slot_idx: usize, language_version: u32, ocr_text: String },
     /// Direct status update for the UI spinner/label
     StatusUpdate { slot_idx: usize, language_version: u32, status: String },
     /// An error occurred during OCR / Translation.
@@ -74,7 +76,7 @@ impl BgResult {
         match self {
             Self::Done { slot_idx, .. } | Self::Unchanged { slot_idx, .. }
             | Self::HashChanged { slot_idx, .. } | Self::WaitingDebounce { slot_idx, .. }
-            | Self::CacheHit { slot_idx, .. } | Self::StatusUpdate { slot_idx, .. }
+            | Self::CacheHit { slot_idx, .. } | Self::OcrPreview { slot_idx, .. } | Self::StatusUpdate { slot_idx, .. }
             | Self::Error { slot_idx, .. } => *slot_idx = index,
         }
     }

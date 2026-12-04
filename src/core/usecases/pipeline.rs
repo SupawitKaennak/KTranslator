@@ -169,7 +169,7 @@ impl TranslationPipeline {
         }
 
         // 2. Stability Hash Tracking
-        if is_changing && !force_proceed {
+        if is_changing && !force_proceed && debounce_timeout_ms != 0 {
             return Ok(BgResult::HashChanged {
                 slot_idx,
                 language_version,
@@ -244,6 +244,14 @@ impl TranslationPipeline {
             .collect::<Vec<_>>()
             .join("\n");
         let mut ocr_text_base = TextCleaner::clean(&raw_ocr_text, &txt_proc_cfg);
+
+        // Publish OCR immediately, independently of any cache lookup or network call.
+        let _ = status_tx.send(BgResult::OcrPreview {
+            slot_idx,
+            language_version,
+            ocr_text: ocr_text_base.clone(),
+        });
+        ctx.request_repaint();
 
         // Detect actual source language from recognized text when slot is in Auto Detect mode (`source_lang == None`).
         let mut detected_source_tag = if source_lang.is_none() {
@@ -914,8 +922,64 @@ mod tests {
             y,
             w,
             h,
+            quad: None,
             bubble_idx: None,
         }
+    }
+
+    #[test]
+    fn zero_delay_publishes_ocr_before_the_translation_finishes() {
+        struct BlockingTranslator {
+            started: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Translator for BlockingTranslator {
+            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                self.started.send(()).unwrap();
+                self.release.lock().recv_timeout(std::time::Duration::from_secs(5))?;
+                Ok("แปลแล้ว".into())
+            }
+        }
+        let frame = mk_frame(19);
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let translator = Arc::new(BlockingTranslator { started: started_tx, release: Mutex::new(release_rx) });
+        let build_context = |debounce_timeout_ms| PipelineContext {
+            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
+            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 1,
+            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))),
+            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line("Hello", 10.0, 10.0, 100.0, 20.0)]]))),
+            translator: Some(translator.clone()),
+            platform: Arc::new(MockPlatform), yolo_detector: None, text_detector_mode: TextDetectorMode::None,
+            prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
+            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
+            smart_merge: false, manga_layout: false, debounce_timeout_ms,
+            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
+            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
+            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
+            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
+            status_tx: WorkerSender::new(progress_tx.clone(), 1), ctx: egui::Context::default(),
+        };
+        assert!(matches!(TranslationPipeline::execute_slot(build_context(150)).unwrap(), BgResult::HashChanged { .. }));
+        assert!(progress_rx.try_recv().is_err(), "nonzero delay should wait before OCR");
+        let ctx = build_context(0);
+        let worker = std::thread::spawn(move || TranslationPipeline::execute_slot(ctx));
+        let mut saw_preview = false;
+        while !saw_preview {
+            let event = progress_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            if let BgResult::OcrPreview { ocr_text, .. } = event.result {
+                assert_eq!(ocr_text, "Hello");
+                saw_preview = true;
+            }
+        }
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(!worker.is_finished(), "OCR must be published before translation completes");
+        release_tx.send(()).unwrap();
+        assert!(matches!(worker.join().unwrap().unwrap(), BgResult::Done { .. }));
     }
 
     #[test]

@@ -18,7 +18,40 @@ pub struct OcrTextLine {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// OCR polygon in image pixels, ordered top-left, top-right, bottom-right, bottom-left.
+    pub quad: Option<[[f32; 2]; 4]>,
     pub bubble_idx: Option<usize>, // Track parent YOLO bubble to prevent background merging
+}
+
+impl OcrTextLine {
+    /// Map OCR coordinates from a resized/cropped image to the source frame.
+    pub fn remap(&mut self, scale_x: f32, scale_y: f32, offset_x: f32, offset_y: f32) {
+        self.x = self.x / scale_x + offset_x;
+        self.y = self.y / scale_y + offset_y;
+        self.w /= scale_x;
+        self.h /= scale_y;
+        if let Some(quad) = &mut self.quad {
+            for point in quad {
+                point[0] = point[0] / scale_x + offset_x;
+                point[1] = point[1] / scale_y + offset_y;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    #[test]
+    fn remap_keeps_quad_aligned_with_crop_and_upscale() {
+        let mut line = OcrTextLine { x: 20.0, y: 40.0, w: 80.0, h: 40.0,
+            quad: Some([[20.0, 40.0], [100.0, 40.0], [100.0, 80.0], [20.0, 80.0]]),
+            ..Default::default() };
+        line.remap(2.0, 4.0, 3.0, 5.0);
+        assert_eq!((line.x, line.y, line.w, line.h), (13.0, 15.0, 40.0, 10.0));
+        assert_eq!(line.quad.unwrap(), [[13.0, 15.0], [53.0, 15.0], [53.0, 25.0], [13.0, 25.0]]);
+    }
 }
 
 /// A block of OCR text grouped together (e.g. a paragraph or speech bubble).
@@ -72,6 +105,19 @@ pub trait Translator: Send + Sync {
     /// Optional separator suitable for passing distinct blocks through a
     /// provider that translates raw text without its own structured prompt.
     fn batch_segment_separator(&self) -> Option<&'static str> { None }
+
+    /// Maximum simultaneous requests when a failed batch must be retried by block.
+    /// Providers opt in explicitly; the default preserves sequential behavior.
+    fn batch_retry_parallelism(&self) -> usize { 1 }
+
+    /// Providers may return `None` when a batch produces a confirmed empty
+    /// response and should be retried as individual blocks.
+    fn translate_batch_with_guidance(
+        &self, text: &str, source: Option<&LanguageTag>, target: &LanguageTag,
+        context_hint: Option<&str>, guidance: &str,
+    ) -> anyhow::Result<Option<String>> {
+        self.translate_with_guidance(text, source, target, context_hint, guidance).map(Some)
+    }
 
     /// LLM providers can receive glossary instructions separately from source text.
     fn supports_glossary_guidance(&self) -> bool { false }

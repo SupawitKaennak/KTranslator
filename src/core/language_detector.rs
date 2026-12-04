@@ -568,6 +568,7 @@ mod tests {
             y: 0.0,
             w: 100.0,
             h: 20.0,
+            quad: None,
             bubble_idx: None,
         }
     }

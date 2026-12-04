@@ -37,6 +37,8 @@ fn overlay_signature(
         for line in lines {
             line.text.hash(&mut hash);
             for value in [line.x, line.y, line.w, line.h] { value.to_bits().hash(&mut hash); }
+            line.quad.is_some().hash(&mut hash);
+            if let Some(quad) = line.quad { for point in quad { for value in point { value.to_bits().hash(&mut hash); } } }
             line.bubble_idx.hash(&mut hash);
         }
     };
@@ -51,6 +53,7 @@ fn overlay_signature(
         value.to_bits().hash(&mut hash);
     }
     settings.overlay_auto_font_size.hash(&mut hash);
+    settings.overlay_follow_text_geometry.hash(&mut hash);
     settings.smart_merge_enabled().hash(&mut hash);
     settings.show_yolo_debug_borders.hash(&mut hash);
     (settings.overlay_text_align as u8).hash(&mut hash);
@@ -173,7 +176,7 @@ fn wrap_thai_for_width(text: &str, width: f32, mut char_width: impl FnMut(char) 
     result
 }
 
-fn fit_text(
+pub(super) fn fit_text(
     ctx: &egui::Context,
     text: &str,
     area: egui::Vec2,
@@ -473,6 +476,16 @@ pub fn render_overlay_viewport(
                                         }
                                     }
 
+                                    if overlay_settings.overlay_follow_text_geometry && matched_bubble_rect.is_none()
+                                        && crate::user_interface::oriented_overlay::render(
+                                            ctx, &painter, &block_lines, &full_text, &overlay_settings,
+                                            ppp, block_bg_color, block_text_color, full_rect, idx,
+                                        ) {
+                                        last_bottom_y = last_bottom_y.max(base_rect.bottom());
+                                        idx = j;
+                                        continue;
+                                    }
+
                                     // 2. Determine the final background rect
                                     let mut is_bubble_mode = false;
                                     let mut final_bg_rect = if let Some(b_rect) = matched_bubble_rect {
@@ -768,13 +781,17 @@ pub fn render_popup_viewport(
             .with_inner_size([400.0, 200.0])
             .with_always_on_top(),
         move |ctx, class| {
-            let (last_ocr_text, last_trans_lines) = {
+            let (last_ocr_text, last_trans_lines, preview_waiting, preview_untranslated) = {
                 let m = model_arc_inner.lock();
                 if slot_idx >= m.slots.len() {
                     return;
                 }
                 let slot = &m.slots[slot_idx];
-                (slot.last_ocr_text.clone(), slot.last_trans_lines.clone())
+                let preview = !slot.pending_text.trim().is_empty()
+                    && slot.pending_text.trim() != slot.last_ocr_text.trim();
+                let text = if preview { &slot.pending_text } else { &slot.last_ocr_text };
+                (text.clone(), slot.last_trans_lines.clone(), preview && slot.pending_translation,
+                    preview && !slot.pending_translation)
             };
 
             if ctx.input(|i| i.viewport().close_requested()) {
@@ -791,7 +808,11 @@ pub fn render_popup_viewport(
                 }
                 ui.separator();
                 ui.label("Translation:");
-                if last_trans_lines.is_empty() {
+                if preview_waiting {
+                    ui.monospace("(translating...)");
+                } else if preview_untranslated {
+                    ui.monospace("(translation unavailable)");
+                } else if last_trans_lines.is_empty() {
                     ui.monospace("(waiting...)");
                 } else {
                     for line in &last_trans_lines {

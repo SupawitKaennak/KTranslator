@@ -136,6 +136,8 @@ impl BackgroundCoordinator {
                     m_slot.last_ocr_lines.clear();
                     m_slot.last_translation.clear();
                     m_slot.last_ocr_text.clear();
+                    m_slot.pending_text.clear();
+                    m_slot.pending_translation = false;
                     m_slot.next_tick_at_ms = 0;
                     m_slot.stable_hash = 0;
                     m_slot.stable_since_ms = 0;

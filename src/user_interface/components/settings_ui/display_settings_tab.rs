@@ -76,6 +76,12 @@ pub fn render_tab_overlay(
             ui.checkbox(&mut settings.overlay_auto_font_size, "").on_hover_text(i18n.auto_font_size_hint);
             ui.end_row();
 
+            ui.label("Follow source text angle");
+            ui.add_enabled(!settings.img_proc.deskew, egui::Checkbox::new(&mut settings.overlay_follow_text_geometry, "")).on_hover_text(
+                "Experimental: follows angled text detected by Built-in PaddleOCR or Windows OCR. Windows uses one angle per image. Use Full Frame and disable Deskew."
+            );
+            ui.end_row();
+
             ui.label(format!("{}:", i18n.font_size));
             ui.add(egui::Slider::new(&mut settings.overlay_font_size, 8.0..=48.0).suffix("px"));
             ui.end_row();

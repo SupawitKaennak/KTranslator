@@ -418,6 +418,7 @@ impl OcrEngine for OnnxMangaRecognizer {
                 y: final_y,
                 w: final_w,
                 h: final_h,
+                quad: None,
                 bubble_idx: None,
             });
         }

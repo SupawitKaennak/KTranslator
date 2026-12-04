@@ -342,6 +342,7 @@ mod tests {
             y,
             w,
             h,
+            quad: None,
             bubble_idx: None,
         }
     }

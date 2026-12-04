@@ -70,6 +70,7 @@ pub struct Settings {
     pub overlay_text_color: [u8; 4],
     pub overlay_font_size: f32,
     pub overlay_auto_font_size: bool,
+    pub overlay_follow_text_geometry: bool,
     pub overlay_padding: f32,
     pub overlay_corner_radius: f32,
     pub overlay_text_align: TextAlign,
@@ -135,6 +136,7 @@ impl Default for Settings {
             overlay_text_color: [255, 255, 255, 255], // White
             overlay_font_size: 14.0,
             overlay_auto_font_size: true,
+            overlay_follow_text_geometry: false,
             overlay_padding: 4.0,
             overlay_corner_radius: 4.0,
             overlay_text_align: TextAlign::Center,

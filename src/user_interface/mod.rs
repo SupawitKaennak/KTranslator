@@ -7,6 +7,7 @@ pub mod components;
 mod font_loader_setup;
 pub mod i18n;
 mod live_frame;
+mod oriented_overlay;
 mod region_selection_overlay;
 mod transparent_overlay_renderer;
 
