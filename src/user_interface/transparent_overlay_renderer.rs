@@ -779,6 +779,7 @@ pub fn render_popup_viewport(
         egui::ViewportBuilder::default()
             .with_title(&title)
             .with_inner_size([400.0, 200.0])
+            .with_visible(false)
             .with_always_on_top(),
         move |ctx, class| {
             let (last_ocr_text, last_trans_lines, preview_waiting, preview_untranslated) = {
@@ -799,6 +800,7 @@ pub fn render_popup_viewport(
                 if slot_idx < m.slots.len() {
                     m.slots[slot_idx].popup_open = false;
                 }
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
 
             let show_content = |ui: &mut egui::Ui| {
@@ -827,6 +829,9 @@ pub fn render_popup_viewport(
                 egui::CentralPanel::default().show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, show_content);
                 });
+            }
+            if !matches!(class, egui::ViewportClass::Embedded) {
+                crate::user_interface::viewport_visibility::show_after_first_frame(ctx, egui::Id::new(("popup_first_frame", slot_idx)));
             }
         },
     );

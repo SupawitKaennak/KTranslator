@@ -262,6 +262,7 @@ impl App {
         let snapshot = { self.model.lock().clone() };
         for (i, slot) in snapshot.slots.iter().enumerate() {
             if !slot.popup_open {
+                crate::user_interface::viewport_visibility::reset(ctx, egui::Id::new(("popup_first_frame", i)));
                 continue;
             }
             transparent_overlay_renderer::render_popup_viewport(ctx, i, &self.model);
@@ -507,6 +508,7 @@ impl App {
 
     fn ui_error_popup(&mut self, ctx: &egui::Context) {
         if !self.err_handler.has_errors() {
+            crate::user_interface::viewport_visibility::reset(ctx, egui::Id::new("error_first_frame"));
             return;
         }
 
@@ -524,12 +526,14 @@ impl App {
             egui::ViewportBuilder::default()
                 .with_title("KTranslator - Error Report")
                 .with_inner_size([450.0, 220.0])
+                .with_visible(false)
                 .with_always_on_top()
                 .with_decorations(true)
                 .with_resizable(false),
             move |ctx, _| {
                 if ctx.input(|i| i.viewport().close_requested()) {
                     let _ = tx.send(());
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
 
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -557,9 +561,11 @@ impl App {
                             .clicked()
                         {
                             let _ = tx.send(());
+                            ctx.request_repaint_of(egui::ViewportId::ROOT);
                         }
                     });
                 });
+                crate::user_interface::viewport_visibility::show_after_first_frame(ctx, egui::Id::new("error_first_frame"));
             },
         );
     }
@@ -919,6 +925,7 @@ impl eframe::App for App {
                 }
             }
         }
+        crate::user_interface::viewport_visibility::show_after_first_frame(ctx, egui::Id::new("main_first_frame"));
     }
 
     fn on_exit(&mut self) {

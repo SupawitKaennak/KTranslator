@@ -47,6 +47,8 @@ fn main() -> eframe::Result<()> {
             // eframe uses this setting for every viewport's shared wgpu painter,
             // including the transparent frame and translation overlays.
             .with_transparent(true)
+            // Show the first fully drawn frame, not the default Win32 background.
+            .with_visible(false)
             .with_inner_size([550.0, 300.0]),
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
