@@ -6,7 +6,7 @@
   <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
 </p>
 <hr>
-### light and dark mode
+### light and dark mode<br>
 <img width="49.5%" alt="{50DD82E5-88C4-4AE2-A873-C01D32746ED7}" src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" />
 <img width="49.5%" alt="{40518114-CC17-4295-B4BC-0EDA9472AE67}" src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" />
 
