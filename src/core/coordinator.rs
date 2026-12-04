@@ -150,13 +150,19 @@ impl BackgroundCoordinator {
             // occupied until it really finishes, rather than accumulating retries.
             if slots_runtime[i].busy && slots_runtime[i].busy_since_ms > 0 {
                 let busy_duration = now.saturating_sub(slots_runtime[i].busy_since_ms);
-                if busy_duration > BUSY_TIMEOUT_MS && slots_runtime[i].status != "Still processing…" {
+                if busy_duration > BUSY_TIMEOUT_MS && !slots_runtime[i].status.starts_with("Still processing…") {
+                    let stage = slots_runtime[i].status.clone();
                     tracing::warn!(
                         slot = i,
                         busy_duration_ms = busy_duration,
+                        stage = %stage,
                         "Slot is still processing; waiting for the existing task"
                     );
-                    slots_runtime[i].status = "Still processing…".to_string();
+                    slots_runtime[i].status = if stage.is_empty() {
+                        "Still processing…".to_string()
+                    } else {
+                        format!("Still processing… ({stage})")
+                    };
                 }
             }
 
@@ -231,7 +237,7 @@ impl BackgroundCoordinator {
                 let ctx = task.context.ctx.clone();
                 task.run();
                 in_flight.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-                ctx.request_repaint();
+                crate::core::pipeline_execution_result::wake_root(&ctx);
             });
         }
     }
@@ -258,7 +264,7 @@ impl SlotTask {
             match result {
                 Ok(res) => {
                     let _ = tx_inner.send(res);
-                    ctx_worker.request_repaint();
+                    crate::core::pipeline_execution_result::wake_root(&ctx_worker);
                 }
                 Err(e) => {
                     let _ = tx_inner.send(BgResult::Error {
@@ -266,7 +272,7 @@ impl SlotTask {
                         language_version,
                         err: format!("{e:#}"),
                     });
-                    ctx_worker.request_repaint();
+                    crate::core::pipeline_execution_result::wake_root(&ctx_worker);
                 }
             }
         }));
@@ -280,7 +286,7 @@ impl SlotTask {
                 language_version,
                 err: format!("Background task failed: {message}"),
             });
-            ctx_for_panic.request_repaint();
+            crate::core::pipeline_execution_result::wake_root(&ctx_for_panic);
         }
     }
 }

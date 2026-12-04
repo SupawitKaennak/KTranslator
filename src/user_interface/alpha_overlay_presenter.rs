@@ -21,7 +21,7 @@ struct Target {
     failures: u8,
     retry_after: Option<Instant>,
     fallback: bool,
-    hide_from_capture: bool,
+    hide_from_capture: Option<bool>,
 }
 
 impl Target {
@@ -66,24 +66,30 @@ pub fn register(ctx: &egui::Context, viewport: egui::ViewportId, hwnd: isize, hi
             Ok(display) => Some(display),
             Err(error) => {
                 tracing::warn!(?error, "Per-pixel overlay unavailable; using legacy transparency");
-                crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide);
+                let _ = crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide);
                 None
             }
         };
         targets.insert(viewport, Target {
             hwnd, display_hwnd, generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             next_sequence: 0, desired: 0, applied: None, pending: None,
-            failures: 0, retry_after: None, fallback: display_hwnd.is_none(), hide_from_capture: hide,
+            failures: 0, retry_after: None, fallback: display_hwnd.is_none(), hide_from_capture: None,
         });
     }
     let target = targets.get_mut(&viewport).expect("overlay was registered");
-    if target.hide_from_capture != hide {
-        if target.fallback {
-            crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide);
+    if target.hide_from_capture != Some(hide) {
+        let updated = if target.fallback {
+            crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide)
         } else if let Some(display) = target.display_hwnd {
-            crate::infrastructure::win32::set_window_capture_exclusion(display, hide);
+            crate::infrastructure::win32::set_window_capture_exclusion(display, hide)
+        } else {
+            false
+        };
+        if updated {
+            target.hide_from_capture = Some(hide);
+        } else {
+            ctx.request_repaint_after_for(Duration::from_millis(500), viewport);
         }
-        target.hide_from_capture = hide;
     }
     if let Some(display) = target.display_hwnd {
         if let Err(error) = crate::infrastructure::win32::sync_alpha_overlay(hwnd, display) {
@@ -99,6 +105,25 @@ pub fn register(ctx: &egui::Context, viewport: egui::ViewportId, hwnd: isize, hi
 pub fn unregister(ctx: &egui::Context, viewport: egui::ViewportId) {
     if let Some(mut target) = registry(ctx).lock().remove(&viewport) {
         target.release_display();
+    }
+}
+
+/// Apply a settings change to the actual layered display windows immediately.
+pub fn update_capture_visibility(ctx: &egui::Context, hide: bool) {
+    let registry = registry(ctx);
+    let mut targets = registry.lock();
+    for (&viewport, target) in targets.iter_mut() {
+        let updated = if target.fallback {
+            crate::infrastructure::win32::apply_overlay_attributes(target.hwnd, hide)
+        } else if let Some(display) = target.display_hwnd {
+            crate::infrastructure::win32::set_window_capture_exclusion(display, hide)
+        } else {
+            false
+        };
+        target.hide_from_capture = updated.then_some(hide);
+        if !updated {
+            ctx.request_repaint_after_for(Duration::from_millis(500), viewport);
+        }
     }
 }
 
@@ -197,7 +222,7 @@ mod tests {
         let viewport = egui::ViewportId::ROOT;
         registry(&ctx).lock().insert(viewport, Target {
             hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 0, desired: 0, applied: None,
-            pending: None, failures: 0, retry_after: None, fallback: false, hide_from_capture: false,
+            pending: None, failures: 0, retry_after: None, fallback: false, hide_from_capture: Some(false),
         });
 
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
@@ -237,7 +262,7 @@ mod tests {
         registry(&ctx).lock().insert(viewport, Target {
             hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 2, desired: 10,
             applied: Some(9), pending: Some((2, Instant::now() - Duration::from_secs(3))),
-            failures: 8, retry_after: None, fallback: false, hide_from_capture: true,
+            failures: 8, retry_after: None, fallback: false, hide_from_capture: Some(true),
         });
 
         let _ = ctx.run(egui::RawInput::default(), |ctx| request_if_changed(ctx, viewport, 10));

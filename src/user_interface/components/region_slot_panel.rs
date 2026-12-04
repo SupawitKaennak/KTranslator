@@ -291,7 +291,7 @@ pub fn render_slot_item(
 
         ui.horizontal(|ui| {
             if runtime.processing {
-                ui.add(egui::Spinner::new().size(12.0));
+                super::progress_spinner(ui, 12.0);
             }
 
             let status_text = if runtime.status.is_empty() {

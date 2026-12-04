@@ -132,7 +132,7 @@ impl TranslationPipeline {
                 ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
             }
         }
-        ctx.request_repaint();
+        crate::core::pipeline_execution_result::wake_root(&ctx);
         let hash = smart_hash(&frame.data);
         let now = crate::core::utils::now_ms();
 
@@ -198,7 +198,7 @@ impl TranslationPipeline {
             language_version,
             status: "Scanning Text...".to_string(),
         });
-        ctx.request_repaint();
+        crate::core::pipeline_execution_result::wake_root(&ctx);
 
         let ocr_started = std::time::Instant::now();
         let (mut grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
@@ -251,7 +251,7 @@ impl TranslationPipeline {
             language_version,
             ocr_text: ocr_text_base.clone(),
         });
-        ctx.request_repaint();
+        crate::core::pipeline_execution_result::wake_root(&ctx);
 
         // Detect actual source language from recognized text when slot is in Auto Detect mode (`source_lang == None`).
         let mut detected_source_tag = if source_lang.is_none() {
@@ -646,7 +646,7 @@ impl TranslationPipeline {
                 language_version,
                 status: "AI Translating...".to_string(),
             });
-            ctx.request_repaint();
+            crate::core::pipeline_execution_result::wake_root(&ctx);
 
             let subset_text = missing_indices
                 .iter()
@@ -705,7 +705,7 @@ impl TranslationPipeline {
                 language_version,
                 status: "AI Translating...".to_string(),
             });
-            ctx.request_repaint();
+            crate::core::pipeline_execution_result::wake_root(&ctx);
 
             let active_glossary_entries =
                 crate::core::usecases::glossary_replacement_engine::GlossaryEngine::filter_active_entries(

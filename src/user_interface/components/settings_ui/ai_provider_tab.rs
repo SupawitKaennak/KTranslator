@@ -343,7 +343,7 @@ fn render_model_dropdown(
                 });
         }
         if *fetching.lock() {
-            ui.spinner();
+            super::super::progress_spinner(ui, 18.0);
         }
     });
 }

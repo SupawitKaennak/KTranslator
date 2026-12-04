@@ -236,7 +236,7 @@ pub use alpha_surface::{present as present_alpha_overlay, release as release_alp
 
 
 /// Applies transparency color-key and capture exclusion to a window.
-pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) {
+pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) -> bool {
     #[cfg(target_os = "windows")]
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -249,33 +249,68 @@ pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) {
         // Exclude from capture if requested to prevent OCR feedback loops.
         // NOTE: WDA_EXCLUDEFROMCAPTURE has a known Windows bug where it turns the transparent background completely black.
         // To work around this, we MUST use LWA_COLORKEY with Black (0) so Windows punches holes in the black background.
-        if hide_from_capture {
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY | LWA_ALPHA);
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let style_result = if hide_from_capture {
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY | LWA_ALPHA)
         } else {
             // When capture exclusion is off, we don't need the color key workaround.
             // We use LWA_ALPHA to disable the color key, allowing standard DWM per-pixel alpha composition to work flawlessly.
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)
+        };
+        if let Err(error) = style_result {
+            tracing::debug!(?error, "Could not apply frame transparency");
+            return false;
         }
+        return set_window_capture_exclusion(hwnd_raw, hide_from_capture);
     }
-    let _ = hwnd_raw;
-    let _ = hide_from_capture;
+    #[cfg(not(target_os = "windows"))]
+    { let _ = (hwnd_raw, hide_from_capture); true }
 }
 
 /// Excludes the window from screen capture without making it color-keyed transparent.
-pub fn set_window_capture_exclusion(hwnd_raw: isize, hide_from_capture: bool) {
+pub fn set_window_capture_exclusion(hwnd_raw: isize, hide_from_capture: bool) -> bool {
     #[cfg(target_os = "windows")]
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
-        if hide_from_capture {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        } else {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        let affinity = if hide_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        return match SetWindowDisplayAffinity(hwnd, affinity) {
+            Ok(()) => true,
+            Err(error) => { tracing::debug!(?error, hide_from_capture, "Could not update capture visibility; will retry"); false }
+        };
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = (hwnd_raw, hide_from_capture); true }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod capture_visibility_tests {
+    use super::*;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn frame_and_alpha_display_toggle_capture_affinity() {
+        unsafe {
+            let frame = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("KTranslator affinity test"),
+                WS_POPUP, 0, 0, 80, 50, None, None, None, None).unwrap();
+            let display = prepare_alpha_overlay(frame.0 as isize, true).unwrap();
+            for hide in [true, false, true, false] {
+                assert!(set_window_capture_exclusion(frame.0 as isize, hide));
+                assert!(set_window_capture_exclusion(display, hide));
+                let expected = if hide { WDA_EXCLUDEFROMCAPTURE.0 } else { WDA_NONE.0 };
+                for hwnd in [frame, HWND(display as *mut _)] {
+                    let mut actual = u32::MAX;
+                    GetWindowDisplayAffinity(hwnd, &mut actual).unwrap();
+                    assert_eq!(actual, expected);
+                }
+            }
+            destroy_alpha_overlay(display);
+            let _ = DestroyWindow(frame);
         }
     }
-    let _ = hwnd_raw;
-    let _ = hide_from_capture;
 }
 
 /// Sets the global window alpha transparency, preserving the color key if needed.

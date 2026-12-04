@@ -281,7 +281,7 @@ pub fn render_tab_ocr(
                 && download_progress.current_file.contains("Bubble")
             {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    super::super::progress_spinner(ui, 18.0);
                     ui.label(format!(
                         "Downloading model: {}",
                         download_progress.current_file

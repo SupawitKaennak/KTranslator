@@ -139,7 +139,9 @@ impl GoogleTranslator {
         &self, text: &str, source: Option<&LanguageTag>, target: &LanguageTag,
         empty_batch_is_retryable: bool,
     ) -> anyhow::Result<Option<String>> {
+        let queued_at = std::time::Instant::now();
         let _permit = self.limiter.acquire();
+        let queue_ms = queued_at.elapsed().as_millis();
         let sl = source.map(|s| s.as_str()).unwrap_or("auto");
         let tl = target.as_str();
 
@@ -160,6 +162,7 @@ impl GoogleTranslator {
                 ]);
 
             let request_started = std::time::Instant::now();
+            tracing::info!(attempt = attempt + 1, queue_ms, source = sl, target = tl, "Google Translate HTTP request started");
             match req.send() {
                 Ok(resp) => {
                     tracing::info!(attempt = attempt + 1, response_ms = request_started.elapsed().as_millis(), status = resp.status().as_u16(), "Google Translate HTTP response");

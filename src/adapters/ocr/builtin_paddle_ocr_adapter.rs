@@ -283,6 +283,33 @@ mod model_validation_tests {
     use super::*;
 
     #[test]
+    #[ignore = "benchmark requires target/ocr-model-check models and DirectML"]
+    fn benchmark_paddle_cpu_and_directml() {
+        use crate::infrastructure::settings::GpuBackend;
+        use ort::ep::ExecutionProvider;
+
+        assert!(ort::ep::DirectML::is_available().unwrap(), "DirectML provider is unavailable");
+        let image = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        for backend in [GpuBackend::Cpu, GpuBackend::DirectMl] {
+            let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile, backend, 0, 4);
+            let cold_start = std::time::Instant::now();
+            let cold_lines = engine.recognize_lines(frame.clone(), None).unwrap();
+            let cold_ms = cold_start.elapsed().as_secs_f64() * 1000.0;
+            let mut samples = Vec::new();
+            for _ in 0..6 {
+                let start = std::time::Instant::now();
+                let lines = engine.recognize_lines(frame.clone(), None).unwrap();
+                assert_eq!(lines.len(), cold_lines.len());
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            samples.sort_by(f64::total_cmp);
+            eprintln!("{backend:?}: {}x{}, {} lines, cold={cold_ms:.1}ms, warm median={:.1}ms, range={:.1}–{:.1}ms (6 runs)",
+                frame.width, frame.height, cold_lines.len(), (samples[2] + samples[3]) / 2.0, samples[0], samples[5]);
+        }
+    }
+
+    #[test]
     #[ignore = "requires target/ocr-model-check models and sample images"]
     fn compare_paddle_latin_and_japanese_inference() {
         let load = |name: &str| {

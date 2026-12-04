@@ -1,6 +1,13 @@
 use crate::core::ports::OcrTextLine;
 use std::sync::mpsc;
 
+/// Background workers run outside an egui pass, where the current viewport is
+/// unspecified. Wake the root explicitly so it drains worker results and then
+/// schedules the affected popup and overlay viewports.
+pub(crate) fn wake_root(ctx: &egui::Context) {
+    ctx.request_repaint_of(egui::ViewportId::ROOT);
+}
+
 #[derive(Debug)]
 pub struct WorkerMessage {
     pub task_id: u64,
@@ -79,5 +86,26 @@ impl BgResult {
             | Self::CacheHit { slot_idx, .. } | Self::OcrPreview { slot_idx, .. } | Self::StatusUpdate { slot_idx, .. }
             | Self::Error { slot_idx, .. } => *slot_idx = index,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn worker_wakes_root_even_after_a_child_viewport_was_rendered() {
+        let ctx = egui::Context::default();
+        let child = egui::ViewportId::from_hash_of("popup_test");
+        let mut input = egui::RawInput { viewport_id: child, ..Default::default() };
+        input.viewports.insert(child, Default::default());
+        let _ = ctx.run(input, |_| {});
+
+        let requested = Arc::new(Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.viewport_id));
+        std::thread::spawn(move || wake_root(&ctx)).join().unwrap();
+        assert_eq!(*requested.lock().unwrap(), vec![egui::ViewportId::ROOT]);
     }
 }
