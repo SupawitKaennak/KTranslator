@@ -28,7 +28,7 @@ fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
 fn overlay_signature(
     ocr: &[crate::core::ports::OcrTextLine], translations: &[String], bubbles: &[crate::core::ports::OcrTextLine],
     fallback_text: &str, show_overlay: bool, settings: &Settings, full_rect: egui::Rect, ppp: f32,
-    frame: Option<&crate::core::ports::FrameRgba>,
+    sampled_bg_colors: &[[u8; 4]],
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -55,9 +55,7 @@ fn overlay_signature(
     settings.show_yolo_debug_borders.hash(&mut hash);
     (settings.overlay_text_align as u8).hash(&mut hash);
     (settings.inpaint_mode as u8).hash(&mut hash);
-    if settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
-        frame.map(|frame| Arc::as_ptr(&frame.data) as usize).hash(&mut hash);
-    }
+    sampled_bg_colors.hash(&mut hash);
     hash.finish()
 }
 
@@ -278,6 +276,7 @@ pub fn render_overlay_viewport(
             .with_transparent(true)
             .with_visible(false)
             .with_always_on_top()
+            .with_taskbar(false)
             .with_mouse_passthrough(true)
             .with_active(false)
             .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
@@ -368,30 +367,23 @@ pub fn render_overlay_viewport(
                     let yolo_bubbles = slot.last_yolo_bubbles.clone();
                     drop(m);
 
-                    let source_frame = if overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
-                        last_frame_arc.lock().clone()
-                    } else { None };
+                    let fallback_bg_array = overlay_settings.overlay_bg_color;
+                    let sampled_bg_colors = if show_overlay && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
+                        if let Some(frame) = last_frame_arc.lock().as_ref() {
+                            crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
+                        } else {
+                            vec![]
+                        }
+                    } else { vec![] };
                     #[cfg(target_os = "windows")]
                     let content_signature = overlay_signature(
                         &ocr_lines, &trans_lines, &yolo_bubbles, &fallback_text, show_overlay,
-                        &overlay_settings, full_rect, ppp, source_frame.as_ref(),
+                        &overlay_settings, full_rect, ppp, &sampled_bg_colors,
                     );
 
                     if show_overlay {
                         let overlay_bg_color = overlay_color(overlay_settings.overlay_bg_color, legacy_color_key);
                         let overlay_text_color = overlay_color(overlay_settings.overlay_text_color, legacy_color_key);
-                        let fallback_bg_array = overlay_settings.overlay_bg_color;
-                        
-                        let sampled_bg_colors = if overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
-                            if let Some(frame) = source_frame.as_ref() {
-                                crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
-                            } else {
-                                vec![]
-                            }
-                        } else {
-                            vec![]
-                        };
-
                         let overlay_padding = overlay_settings.overlay_padding;
                         let overlay_corner_radius = overlay_settings.overlay_corner_radius;
 
@@ -830,6 +822,18 @@ mod auto_layout_tests {
         assert_eq!(overlay_color([255, 0, 255, 255], false), egui::Color32::from_rgb(255, 0, 255));
         assert_ne!(overlay_color([0, 0, 0, 255], true), egui::Color32::BLACK);
         assert_eq!(overlay_color([0, 0, 0, 0], true), egui::Color32::TRANSPARENT);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn overlay_signature_tracks_sampled_colors_instead_of_frame_identity() {
+        let settings = Settings::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let signature = |colors: &[[u8; 4]]| {
+            overlay_signature(&[], &[], &[], "text", true, &settings, rect, 1.0, colors)
+        };
+        assert_eq!(signature(&[[30, 40, 50, 255]]), signature(&[[30, 40, 50, 255]]));
+        assert_ne!(signature(&[[30, 40, 50, 255]]), signature(&[[30, 40, 51, 255]]));
     }
 
     #[test]

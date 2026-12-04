@@ -12,14 +12,32 @@ struct CaptureToken { generation: u64, sequence: u64, signature: u64 }
 
 struct Target {
     hwnd: isize,
+    display_hwnd: Option<isize>,
     generation: u64,
     next_sequence: u64,
     desired: u64,
     applied: Option<u64>,
     pending: Option<(u64, Instant)>,
     failures: u8,
+    retry_after: Option<Instant>,
     fallback: bool,
     hide_from_capture: bool,
+}
+
+impl Target {
+    fn defer_retry(&mut self) -> Duration {
+        self.failures = self.failures.saturating_add(1);
+        let delay = Duration::from_millis(100 * (1u64 << self.failures.saturating_sub(1).min(4)));
+        self.retry_after = Some(Instant::now() + delay);
+        delay
+    }
+
+    fn release_display(&mut self) {
+        if let Some(hwnd) = self.display_hwnd.take() {
+            crate::infrastructure::win32::destroy_alpha_overlay(hwnd);
+        }
+    }
+
 }
 
 type Registry = Arc<Mutex<HashMap<egui::ViewportId, Target>>>;
@@ -41,38 +59,46 @@ pub fn register(ctx: &egui::Context, viewport: egui::ViewportId, hwnd: isize, hi
     let registry = registry(ctx);
     let mut targets = registry.lock();
     if targets.get(&viewport).is_none_or(|target| target.hwnd != hwnd) {
-        if let Some(old) = targets.remove(&viewport) {
-            crate::infrastructure::win32::release_alpha_overlay(old.hwnd);
+        if let Some(mut old) = targets.remove(&viewport) {
+            old.release_display();
         }
-        let fallback = match crate::infrastructure::win32::prepare_alpha_overlay(hwnd, hide) {
-            Ok(()) => false,
+        let display_hwnd = match crate::infrastructure::win32::prepare_alpha_overlay(hwnd, hide) {
+            Ok(display) => Some(display),
             Err(error) => {
                 tracing::warn!(?error, "Per-pixel overlay unavailable; using legacy transparency");
                 crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide);
-                true
+                None
             }
         };
         targets.insert(viewport, Target {
-            hwnd, generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            hwnd, display_hwnd, generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             next_sequence: 0, desired: 0, applied: None, pending: None,
-            failures: 0, fallback, hide_from_capture: hide,
+            failures: 0, retry_after: None, fallback: display_hwnd.is_none(), hide_from_capture: hide,
         });
     }
     let target = targets.get_mut(&viewport).expect("overlay was registered");
     if target.hide_from_capture != hide {
         if target.fallback {
             crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide);
-        } else {
-            crate::infrastructure::win32::set_window_capture_exclusion(hwnd, hide);
+        } else if let Some(display) = target.display_hwnd {
+            crate::infrastructure::win32::set_window_capture_exclusion(display, hide);
         }
         target.hide_from_capture = hide;
+    }
+    if let Some(display) = target.display_hwnd {
+        if let Err(error) = crate::infrastructure::win32::sync_alpha_overlay(hwnd, display) {
+            // A transient window or compositor error must not permanently switch
+            // the overlay back to a black color key.
+            tracing::debug!(?error, "Could not position alpha overlay; retrying");
+            ctx.request_repaint_after_for(Duration::from_millis(200), viewport);
+        }
     }
     target.fallback
 }
 
 pub fn unregister(ctx: &egui::Context, viewport: egui::ViewportId) {
-    if let Some(target) = registry(ctx).lock().remove(&viewport) {
-        crate::infrastructure::win32::release_alpha_overlay(target.hwnd);
+    if let Some(mut target) = registry(ctx).lock().remove(&viewport) {
+        target.release_display();
     }
 }
 
@@ -81,7 +107,7 @@ pub fn retain(ctx: &egui::Context, active: &HashSet<egui::ViewportId>) {
     let mut targets = registry.lock();
     targets.retain(|id, target| {
         if active.contains(id) { true } else {
-            crate::infrastructure::win32::release_alpha_overlay(target.hwnd);
+            target.release_display();
             false
         }
     });
@@ -96,15 +122,18 @@ pub fn request_if_changed(ctx: &egui::Context, viewport: egui::ViewportId, signa
     target.desired = signature;
     if target.pending.as_ref().is_some_and(|(_, since)| since.elapsed() > Duration::from_secs(2)) {
         target.pending = None;
-        target.failures += 1;
+        let delay = target.defer_retry();
+        if target.failures == 1 || target.failures % 10 == 0 {
+            tracing::warn!(failures = target.failures, "Alpha overlay capture delayed; retaining last frame and retrying");
+        }
+        ctx.request_repaint_after_for(delay, viewport);
     }
-    if target.failures >= 2 {
-        target.fallback = true;
-        crate::infrastructure::win32::release_alpha_overlay(target.hwnd);
-        crate::infrastructure::win32::apply_overlay_attributes(target.hwnd, target.hide_from_capture);
-        tracing::warn!("Alpha overlay capture timed out; using legacy transparency");
-        ctx.request_repaint_of(viewport);
-        return;
+    if let Some(retry_at) = target.retry_after {
+        if let Some(delay) = retry_at.checked_duration_since(Instant::now()) {
+            ctx.request_repaint_after_for(delay, viewport);
+            return;
+        }
+        target.retry_after = None;
     }
     if target.applied != Some(signature) && target.pending.is_none() {
         target.next_sequence = target.next_sequence.wrapping_add(1);
@@ -114,7 +143,7 @@ pub fn request_if_changed(ctx: &egui::Context, viewport: egui::ViewportId, signa
         ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Screenshot(egui::UserData::new(token)));
     }
     if target.pending.is_some() {
-        ctx.request_repaint_after(Duration::from_millis(200));
+        ctx.request_repaint_after_for(Duration::from_millis(200), viewport);
     }
 }
 
@@ -138,13 +167,21 @@ pub fn handle_events(ctx: &egui::Context) {
             ctx.request_repaint_of(viewport);
             continue;
         }
-        match crate::infrastructure::win32::present_alpha_overlay(target.hwnd, &image) {
-            Ok(true) => { target.applied = Some(token.signature); target.failures = 0; }
+        let Some(display) = target.display_hwnd else { continue; };
+        match crate::infrastructure::win32::present_alpha_overlay(display, &image) {
+            Ok(true) => {
+                if target.applied.is_none() { crate::infrastructure::win32::show_alpha_overlay(display); }
+                target.applied = Some(token.signature);
+                target.failures = 0;
+                target.retry_after = None;
+            }
             Ok(false) => { ctx.request_repaint_of(viewport); }
             Err(error) => {
-                target.failures += 1;
-                tracing::warn!(?error, "Could not present alpha overlay frame");
-                ctx.request_repaint_of(viewport);
+                let delay = target.defer_retry();
+                if target.failures == 1 || target.failures % 10 == 0 {
+                    tracing::warn!(?error, failures = target.failures, "Could not present alpha overlay frame; retrying");
+                }
+                ctx.request_repaint_after_for(delay, viewport);
             }
         }
     }
@@ -159,8 +196,8 @@ mod tests {
         let ctx = egui::Context::default();
         let viewport = egui::ViewportId::ROOT;
         registry(&ctx).lock().insert(viewport, Target {
-            hwnd: 0, generation: 42, next_sequence: 0, desired: 0, applied: None,
-            pending: None, failures: 0, fallback: false, hide_from_capture: false,
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 0, desired: 0, applied: None,
+            pending: None, failures: 0, retry_after: None, fallback: false, hide_from_capture: false,
         });
 
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
@@ -191,5 +228,35 @@ mod tests {
         let targets = registry.lock();
         assert!(targets[&viewport].pending.is_none());
         assert!(targets[&viewport].applied.is_none());
+    }
+
+    #[test]
+    fn repeated_capture_timeouts_keep_alpha_and_retry_with_backoff() {
+        let ctx = egui::Context::default();
+        let viewport = egui::ViewportId::ROOT;
+        registry(&ctx).lock().insert(viewport, Target {
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 2, desired: 10,
+            applied: Some(9), pending: Some((2, Instant::now() - Duration::from_secs(3))),
+            failures: 8, retry_after: None, fallback: false, hide_from_capture: true,
+        });
+
+        let _ = ctx.run(egui::RawInput::default(), |ctx| request_if_changed(ctx, viewport, 10));
+        {
+            let registry = registry(&ctx);
+            let targets = registry.lock();
+            let target = &targets[&viewport];
+            assert!(!target.fallback);
+            assert_eq!(target.applied, Some(9));
+            assert!(target.pending.is_none());
+            assert!(target.retry_after.is_some());
+            assert_eq!(target.failures, 9);
+        }
+
+        registry(&ctx).lock().get_mut(&viewport).unwrap().retry_after = Some(Instant::now() - Duration::from_millis(1));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| request_if_changed(ctx, viewport, 10));
+        let registry = registry(&ctx);
+        let targets = registry.lock();
+        assert!(!targets[&viewport].fallback);
+        assert_eq!(targets[&viewport].pending.map(|p| p.0), Some(3));
     }
 }

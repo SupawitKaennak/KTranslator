@@ -38,28 +38,68 @@ pub fn find_window(window_title: &str) -> Option<isize> {
     None
 }
 
-/// Prepare a WGPU viewport for per-pixel alpha. Clearing and restoring the
-/// layered style removes any previous SetLayeredWindowAttributes state, which
-/// would otherwise make UpdateLayeredWindow fail.
+/// Keep WGPU's swapchain invisible and present its captured pixels in a
+/// separate layered window. Presenting both to one HWND can flash opaque frames.
 #[cfg(target_os = "windows")]
-pub fn prepare_alpha_overlay(hwnd_raw: isize, hide_from_capture: bool) -> anyhow::Result<()> {
-    use windows::Win32::Foundation::{GetLastError, SetLastError, ERROR_SUCCESS};
-    let hwnd = HWND(hwnd_raw as *mut _);
+pub fn prepare_alpha_overlay(hwnd_raw: isize, hide_from_capture: bool) -> anyhow::Result<isize> {
+    use windows::core::w;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowRect, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+    let renderer = HWND(hwnd_raw as *mut _);
     unsafe {
-        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-        for next in [style & !(WS_EX_LAYERED.0 as i32), style | WS_EX_LAYERED.0 as i32] {
-            SetLastError(ERROR_SUCCESS);
-            let previous = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
-            if previous == 0 && GetLastError() != ERROR_SUCCESS {
-                return Err(anyhow::anyhow!("Failed to configure alpha overlay: {:?}", GetLastError()));
-            }
+        let mut rect = RECT::default();
+        GetWindowRect(renderer, &mut rect)?;
+        let display = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            w!("STATIC"), w!("KTranslator Alpha Overlay"), WS_POPUP,
+            rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+            None, None, None, None,
+        )?;
+        let style = GetWindowLongW(renderer, GWL_EXSTYLE);
+        let _ = SetWindowLongW(renderer, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as i32);
+        if let Err(error) = SetLayeredWindowAttributes(renderer, COLORREF(0), 0, LWA_ALPHA) {
+            let _ = DestroyWindow(display);
+            return Err(error.into());
         }
         let affinity = if hide_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-        if let Err(error) = SetWindowDisplayAffinity(hwnd, affinity) {
+        if let Err(error) = SetWindowDisplayAffinity(display, affinity) {
             tracing::warn!(?error, "Could not set overlay capture exclusion");
+        }
+        Ok(display.0 as isize)
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn sync_alpha_overlay(renderer_raw: isize, display_raw: isize) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    unsafe {
+        let mut source = RECT::default();
+        let mut target = RECT::default();
+        GetWindowRect(HWND(renderer_raw as *mut _), &mut source)?;
+        GetWindowRect(HWND(display_raw as *mut _), &mut target)?;
+        if source != target {
+            SetWindowPos(HWND(display_raw as *mut _), None, source.left, source.top,
+                source.right - source.left, source.bottom - source.top, SWP_NOACTIVATE | SWP_NOZORDER)?;
         }
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn show_alpha_overlay(hwnd_raw: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    unsafe { let _ = ShowWindow(HWND(hwnd_raw as *mut _), SW_SHOWNOACTIVATE); }
+}
+
+#[cfg(target_os = "windows")]
+pub fn destroy_alpha_overlay(hwnd_raw: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    release_alpha_overlay(hwnd_raw);
+    unsafe { let _ = DestroyWindow(HWND(hwnd_raw as *mut _)); }
 }
 
 #[cfg(target_os = "windows")]
@@ -131,6 +171,13 @@ mod alpha_surface {
 
     pub fn release(hwnd: isize) { SURFACES.with(|surfaces| { surfaces.borrow_mut().remove(&hwnd); }); }
 
+    fn copy_premultiplied_bgra(pixels: &[egui::Color32], dst: &mut [u8]) {
+        for (pixel, out) in pixels.iter().zip(dst.chunks_exact_mut(4)) {
+            let [r, g, b, a] = pixel.to_array();
+            out.copy_from_slice(&[b, g, r, a]);
+        }
+    }
+
     /// Returns false for a stale image captured before a resize or window close.
     pub fn present(hwnd_raw: isize, image: &egui::ColorImage) -> anyhow::Result<bool> {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -152,10 +199,7 @@ mod alpha_surface {
             let surface = surfaces.get_mut(&hwnd_raw).expect("surface was inserted");
             unsafe {
                 let dst = std::slice::from_raw_parts_mut(surface.bits, byte_count);
-                for (pixel, out) in image.pixels.iter().zip(dst.chunks_exact_mut(4)) {
-                    let [r, g, b, a] = pixel.to_array();
-                    out.copy_from_slice(&[b, g, r, a]);
-                }
+                copy_premultiplied_bgra(&image.pixels, dst);
                 let blend = BLENDFUNCTION {
                     BlendOp: AC_SRC_OVER as u8, BlendFlags: 0,
                     SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8,
@@ -166,6 +210,22 @@ mod alpha_surface {
             }
             Ok(true)
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn black_pixels_keep_their_alpha_in_the_windows_surface() {
+            let pixels = [egui::Color32::BLACK,
+                egui::Color32::from_black_alpha(128),
+                egui::Color32::TRANSPARENT,
+                egui::Color32::from_rgb(255, 128, 64)];
+            let mut bytes = [0; 16];
+            copy_premultiplied_bgra(&pixels, &mut bytes);
+            assert_eq!(bytes, [0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0, 64, 128, 255, 255]);
+        }
     }
 }
 
