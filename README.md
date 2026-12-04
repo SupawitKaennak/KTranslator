@@ -27,6 +27,13 @@
 <img width="49.5%" alt="{D500958C-B98B-4583-B1DE-3017A5F92F18}" src="https://github.com/user-attachments/assets/8963eea6-70cf-4a78-813a-c98ed4a6200a" />
 <img width="49.5%" alt="{66638E49-92EA-4CA6-A96E-F3D23FC67965}" src="https://github.com/user-attachments/assets/d5bc8f31-5574-4a9d-80da-eaba94540c18" />
 
+---
+
+### Result.
+<img width="1434" height="1133" alt="{4A8257A1-E0E3-47E2-8E8B-85D1CDD238F9}" src="https://github.com/user-attachments/assets/d7e3a3aa-20ed-4ece-8f37-c57f1c94295a" />
+<img width="1403" height="1091" alt="{85091599-8311-4E04-8F6E-8856210EAEC2}" src="https://github.com/user-attachments/assets/0dc92acd-550c-4fef-a4fc-02f7ca9e6f0f" />
+
+
 
 <a name="thai"></a>
 ## ภาษาไทย (Thai)
