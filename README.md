@@ -7,12 +7,15 @@
 
 ---
 
-### Light and ark mode<br>
+### Light and ark mode.<br>
 
 <img width="49.5%" alt="{50DD82E5-88C4-4AE2-A873-C01D32746ED7}" src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" />
 <img width="49.5%" alt="{40518114-CC17-4295-B4BC-0EDA9472AE67}" src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" />
 
 ---
+
+### ALL UI.
+
 <img width="49.5%" alt="{04C0F398-557C-4EA1-9B76-6C58B7C5D91F}" src="https://github.com/user-attachments/assets/6f67d345-32ab-42c2-9c1b-25afd24b7173" />
 <img width="49.5%" alt="{AEA44F49-F7B2-4065-9D8E-32E28D7597BE}" src="https://github.com/user-attachments/assets/acccc704-069c-4f1c-9b13-cf0463883c67" />
 <img width="49.5%" alt="{5F6F21DA-B8AC-4AEB-BB24-B9D29430664E}" src="https://github.com/user-attachments/assets/5cd73a27-950f-4dcd-a0a7-6f7989807cf7" />
@@ -23,9 +26,6 @@
 <img width="49.5%" alt="{1F3F1B98-EBEE-4FA2-A5AD-63D75CD76515}" src="https://github.com/user-attachments/assets/49cb6571-17da-4e34-b25b-93996deb3a4a" />
 <img width="49.5%" alt="{D500958C-B98B-4583-B1DE-3017A5F92F18}" src="https://github.com/user-attachments/assets/8963eea6-70cf-4a78-813a-c98ed4a6200a" />
 <img width="49.5%" alt="{66638E49-92EA-4CA6-A96E-F3D23FC67965}" src="https://github.com/user-attachments/assets/d5bc8f31-5574-4a9d-80da-eaba94540c18" />
-
-
-
 
 
 <a name="thai"></a>
