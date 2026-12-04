@@ -62,6 +62,8 @@ pub struct Settings {
     pub azure_api_version: String,
     pub dark_mode: bool,
     pub smart_merge: bool,
+    /// Manga previously always merged, independently of `smart_merge`.
+    pub manga_smart_merge: bool,
     pub enable_llm_ocr_correction: bool,
     // Overlay Customization
     pub overlay_bg_color: [u8; 4],
@@ -127,6 +129,7 @@ impl Default for Settings {
             azure_api_version: "2024-02-01".to_string(),
             dark_mode: true,
             smart_merge: false,
+            manga_smart_merge: true,
             enable_llm_ocr_correction: false,
             overlay_bg_color: [0, 0, 0, 180], // Semi-transparent black
             overlay_text_color: [255, 255, 255, 255], // White
@@ -154,6 +157,20 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn smart_merge_enabled(&self) -> bool {
+        match self.ocr_mode {
+            OcrMode::Manga => self.manga_smart_merge,
+            OcrMode::Game | OcrMode::Document => self.smart_merge,
+        }
+    }
+
+    pub fn smart_merge_setting_mut(&mut self) -> &mut bool {
+        match self.ocr_mode {
+            OcrMode::Manga => &mut self.manga_smart_merge,
+            OcrMode::Game | OcrMode::Document => &mut self.smart_merge,
+        }
+    }
+
     /// Reset all settings to factory defaults while keeping stored API keys.
     pub fn reset_preserving_secrets(&self) -> Self {
         Settings {
@@ -262,6 +279,31 @@ fn save_secrets(settings: &Settings) {
 #[cfg(test)]
 mod reset_tests {
     use super::*;
+
+    #[test]
+    fn legacy_manga_merge_defaults_to_previous_behavior() {
+        for old_value in [false, true] {
+            let json = format!(r#"{{"ocr_mode":"Manga","smart_merge":{old_value}}}"#);
+            let mut settings: Settings = serde_json::from_str(&json).unwrap();
+            assert!(settings.smart_merge_enabled());
+            settings.ocr_mode = OcrMode::Game;
+            assert_eq!(settings.smart_merge_enabled(), old_value);
+            settings.ocr_mode = OcrMode::Document;
+            assert_eq!(settings.smart_merge_enabled(), old_value);
+        }
+    }
+
+    #[test]
+    fn manga_and_other_modes_keep_separate_persisted_merge_choices() {
+        let mut settings = Settings { ocr_mode: OcrMode::Manga, smart_merge: true, ..Default::default() };
+        *settings.smart_merge_setting_mut() = false;
+        let mut loaded: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(!loaded.smart_merge_enabled());
+        loaded.ocr_mode = OcrMode::Game;
+        assert!(loaded.smart_merge_enabled());
+        loaded.ocr_mode = OcrMode::Document;
+        assert!(loaded.smart_merge_enabled());
+    }
 
     #[test]
     fn reset_restores_defaults_and_keeps_all_api_keys() {

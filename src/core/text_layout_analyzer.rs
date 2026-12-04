@@ -181,11 +181,12 @@ pub fn build_blocks(
 
 pub fn build_manga_blocks(
     lines: Vec<OcrTextLine>,
+    smart_merge: bool,
     jp_merge_vertical: bool,
     layout: &crate::infrastructure::settings::TextLayoutSettings,
 ) -> Vec<OcrTextBlock> {
     let has_japanese = lines.iter().any(|line| line.text.chars().any(|c| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff)));
-    build_blocks_inner(lines, true, jp_merge_vertical || has_japanese, layout, true)
+    build_blocks_inner(lines, smart_merge, jp_merge_vertical || has_japanese, layout, true)
 }
 
 fn build_blocks_inner(
@@ -432,7 +433,7 @@ mod tests {
         b.bubble_idx = Some(0);
         c.bubble_idx = Some(1);
         let layout = crate::infrastructure::settings::TextLayoutSettings::default();
-        let blocks = build_manga_blocks(vec![c, b, a], false, &layout);
+        let blocks = build_manga_blocks(vec![c, b, a], true, false, &layout);
         assert_eq!(blocks.len(), 2);
         let joined = blocks.iter().find(|block| block.lines.len() == 2).unwrap();
         assert_eq!(joined.source_text, "こんにちは世界");
@@ -446,9 +447,29 @@ mod tests {
             create_line("です", 76.0, 12.0, 20.0, 78.0),
             create_line("別です", 300.0, 10.0, 20.0, 90.0),
         ];
-        let blocks = build_manga_blocks(lines, false, &crate::infrastructure::settings::TextLayoutSettings::default());
+        let blocks = build_manga_blocks(lines, true, false, &crate::infrastructure::settings::TextLayoutSettings::default());
         assert_eq!(blocks.len(), 2);
         assert!(blocks.iter().any(|b| b.source_text == "これです"));
         assert!(blocks.iter().any(|b| b.source_text == "別です"));
+    }
+
+    #[test]
+    fn manga_merge_toggle_controls_full_frame_and_yolo_bubbles() {
+        let lines = vec![
+            create_line("first", 10.0, 10.0, 100.0, 15.0),
+            create_line("second", 10.0, 26.0, 100.0, 15.0),
+        ];
+        let mut layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        for gap in [0.0, 5.0] {
+            layout.merge_y_gap = gap;
+            let blocks = build_manga_blocks(lines.clone(), false, false, &layout);
+            assert_eq!(blocks.len(), 2, "disabled merge must ignore distance settings");
+        }
+        layout.merge_y_gap = 0.6;
+        assert_eq!(build_manga_blocks(lines.clone(), true, false, &layout).len(), 1);
+        let in_bubble: Vec<_> = lines.into_iter().map(|mut line| { line.bubble_idx = Some(0); line }).collect();
+        layout.merge_y_gap = 0.0;
+        assert_eq!(build_manga_blocks(in_bubble.clone(), false, false, &layout).len(), 2);
+        assert_eq!(build_manga_blocks(in_bubble, true, false, &layout).len(), 1);
     }
 }

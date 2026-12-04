@@ -1,6 +1,30 @@
 use crate::core::ports::OcrTextLine;
+use std::sync::mpsc;
+
+#[derive(Debug)]
+pub struct WorkerMessage {
+    pub task_id: u64,
+    pub result: BgResult,
+}
+
+#[derive(Clone)]
+pub struct WorkerSender {
+    tx: mpsc::Sender<WorkerMessage>,
+    task_id: u64,
+}
+
+impl WorkerSender {
+    pub fn new(tx: mpsc::Sender<WorkerMessage>, task_id: u64) -> Self {
+        Self { tx, task_id }
+    }
+
+    pub fn send(&self, result: BgResult) -> Result<(), mpsc::SendError<WorkerMessage>> {
+        self.tx.send(WorkerMessage { task_id: self.task_id, result })
+    }
+}
 
 /// Results from background worker threads sent back to the main UI loop.
+#[derive(Debug)]
 pub enum BgResult {
     /// Combined OCR + Translation completed successfully.
     Done {
@@ -43,4 +67,15 @@ pub enum BgResult {
         language_version: u32,
         err: String,
     },
+}
+
+impl BgResult {
+    pub fn set_slot_idx(&mut self, index: usize) {
+        match self {
+            Self::Done { slot_idx, .. } | Self::Unchanged { slot_idx, .. }
+            | Self::HashChanged { slot_idx, .. } | Self::WaitingDebounce { slot_idx, .. }
+            | Self::CacheHit { slot_idx, .. } | Self::StatusUpdate { slot_idx, .. }
+            | Self::Error { slot_idx, .. } => *slot_idx = index,
+        }
+    }
 }

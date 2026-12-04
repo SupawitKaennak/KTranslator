@@ -77,6 +77,19 @@ impl Translator for GroqTranslator {
         target: &LanguageTag,
         context_hint: Option<&str>,
     ) -> anyhow::Result<String> {
+        self.translate_with_guidance(text, source, target, context_hint, "")
+    }
+
+    fn supports_glossary_guidance(&self) -> bool { true }
+
+    fn translate_with_guidance(
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+        glossary_guidance: &str,
+    ) -> anyhow::Result<String> {
         if self.api_key.trim().is_empty() {
             return Err(anyhow::anyhow!(
                 "Groq API key is empty (obtain it from console.groq.com)".to_string(),
@@ -89,6 +102,7 @@ impl Translator for GroqTranslator {
             target,
             Some(&self.behavior),
             context_hint,
+            glossary_guidance,
         );
         let temp = llm_shared_utilities::get_temperature(Some(&self.behavior), 0.2);
         let max_tokens = llm_shared_utilities::estimate_max_tokens(text);

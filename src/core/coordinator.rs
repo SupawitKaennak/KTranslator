@@ -1,5 +1,5 @@
 use crate::core::{
-    pipeline_execution_result::BgResult,
+    pipeline_execution_result::{BgResult, WorkerMessage, WorkerSender},
     ports::{FrameSource, OcrEngine, Translator},
     region_slot_state::AppModel,
     region_slot_state::SlotRuntimeState,
@@ -9,12 +9,15 @@ use crate::core::{
 use parking_lot::Mutex;
 use std::sync::{mpsc, Arc};
 
-/// If a slot stays busy longer than this, force-reset it to allow a new attempt.
+/// Report a long-running operation without starting a second one for the same slot.
 const BUSY_TIMEOUT_MS: u64 = 20_000;
 
 pub struct BackgroundCoordinator {
-    pub bg_tx: mpsc::Sender<BgResult>,
-    pub bg_rx: mpsc::Receiver<BgResult>,
+    pub bg_tx: mpsc::Sender<WorkerMessage>,
+    pub bg_rx: mpsc::Receiver<WorkerMessage>,
+    next_task: std::sync::atomic::AtomicU64,
+    next_slot: std::sync::atomic::AtomicUsize,
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
     pool: Mutex<threadpool::ThreadPool>,
     yolo_bubble: Arc<
         Mutex<Option<Arc<crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector>>>,
@@ -29,6 +32,9 @@ impl BackgroundCoordinator {
         Self {
             bg_tx,
             bg_rx,
+            next_task: std::sync::atomic::AtomicU64::new(1),
+            next_slot: std::sync::atomic::AtomicUsize::new(0),
+            in_flight: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pool,
             yolo_bubble,
         }
@@ -36,6 +42,12 @@ impl BackgroundCoordinator {
 
     pub fn invalidate_detectors(&self) {
         *self.yolo_bubble.lock() = None;
+    }
+
+    pub fn has_capacity(&self, settings: &crate::infrastructure::settings::Settings) -> bool {
+        let in_flight = self.in_flight.load(std::sync::atomic::Ordering::Acquire);
+        let max = settings.perf.worker_threads.max(1).saturating_mul(2);
+        in_flight < max && (settings.perf.parallel_ocr || in_flight == 0)
     }
 
     #[allow(clippy::too_many_arguments, clippy::ptr_arg)]
@@ -82,14 +94,22 @@ impl BackgroundCoordinator {
         };
 
         let parallel_ocr = settings.perf.parallel_ocr;
-        let any_busy = !parallel_ocr && slots_runtime.iter().any(|r| r.busy);
+        let count = snapshot.slots.len();
+        if count == 0 {
+            return;
+        }
+        // Rotate the first slot so a busy set of regions cannot starve later ones.
+        let first = self.next_slot.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % count;
+        let max_in_flight = settings.perf.worker_threads.max(1).saturating_mul(2);
 
-        for (i, slot) in snapshot.slots.iter().enumerate() {
+        for offset in 0..count {
+            let i = (first + offset) % count;
+            let slot = &snapshot.slots[i];
             if !slot.enabled || slot.rect.is_none() {
                 continue;
             }
 
-            if slots_runtime.len() <= i {
+            while slots_runtime.len() <= i {
                 slots_runtime.push(SlotRuntimeState::new());
             }
 
@@ -124,35 +144,31 @@ impl BackgroundCoordinator {
                 continue;
             }
 
-            // --- Busy Timeout Recovery ---
-            // If a slot has been stuck as busy for over BUSY_TIMEOUT_MS (e.g. OCR/API hung),
-            // force-reset it so the pipeline can attempt a fresh task.
+            // A blocking native OCR call cannot be cancelled safely. Keep its slot
+            // occupied until it really finishes, rather than accumulating retries.
             if slots_runtime[i].busy && slots_runtime[i].busy_since_ms > 0 {
                 let busy_duration = now.saturating_sub(slots_runtime[i].busy_since_ms);
-                if busy_duration > BUSY_TIMEOUT_MS {
+                if busy_duration > BUSY_TIMEOUT_MS && slots_runtime[i].status != "Still processing…" {
                     tracing::warn!(
                         slot = i,
                         busy_duration_ms = busy_duration,
-                        "Slot stuck busy — force resetting after timeout"
+                        "Slot is still processing; waiting for the existing task"
                     );
-                    slots_runtime[i].busy = false;
-                    slots_runtime[i].busy_since_ms = 0;
-                    slots_runtime[i].processing = false;
-                    slots_runtime[i].status = "Timeout — retrying".to_string();
-                    let mut m = model_arc.lock();
-                    if let Some(s) = m.slots.get_mut(i) {
-                        s.next_tick_at_ms = now; // retry immediately
-                    }
+                    slots_runtime[i].status = "Still processing…".to_string();
                 }
             }
 
-            if slots_runtime[i].busy || now < slot.next_tick_at_ms || any_busy {
+            let in_flight = self.in_flight.load(std::sync::atomic::Ordering::Acquire);
+            if slots_runtime[i].busy || now < slot.next_tick_at_ms
+                || in_flight >= max_in_flight || (!parallel_ocr && in_flight != 0) {
                 continue;
             }
 
             slots_runtime[i].busy = true;
             slots_runtime[i].busy_since_ms = now;  // record when busy started
             slots_runtime[i].active_version = Some(slot.language_version);
+            let task_id = self.next_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            slots_runtime[i].active_task = Some(task_id);
             slots_runtime[i].processing = false;
             {
                 let mut m = model_arc.lock();
@@ -183,7 +199,7 @@ impl BackgroundCoordinator {
                     text_cache_arc: text_translation_cache.clone(),
                     block_cache_arc: block_translation_cache.clone(),
                     max_cache_entries: settings.perf.max_cache_entries,
-                    smart_merge: settings.smart_merge,
+                    smart_merge: settings.smart_merge_enabled(),
                     manga_layout: settings.ocr_mode == crate::infrastructure::settings::OcrMode::Manga,
                     debounce_timeout_ms: settings.realtime.debounce_timeout_ms,
                     img_proc_cfg: settings.img_proc.clone(),
@@ -202,13 +218,18 @@ impl BackgroundCoordinator {
                     contextual_translation: settings.trans_behavior.contextual_translation,
                     context_window_size: settings.realtime.context_window_size,
                     last_frame_arc: slots_runtime[i].last_frame.clone(),
-                    status_tx: self.bg_tx.clone(),
+                    status_tx: WorkerSender::new(self.bg_tx.clone(), task_id),
                     ctx: ctx.clone(),
                 },
             };
 
+            let in_flight = self.in_flight.clone();
+            in_flight.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             self.pool.lock().execute(move || {
+                let ctx = task.context.ctx.clone();
                 task.run();
+                in_flight.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                ctx.request_repaint();
             });
         }
     }
@@ -259,5 +280,78 @@ impl SlotTask {
             });
             ctx_for_panic.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ports::{FrameRgba, OcrTextLine};
+    use crate::core::types::{LanguageTag, Rect};
+    use crate::infrastructure::settings::{Settings, ThaiSegmentationMode, TextDetectorMode};
+    use parking_lot::Condvar;
+
+    struct BlockedCapture(Arc<(Mutex<bool>, Condvar)>);
+    impl FrameSource for BlockedCapture {
+        fn capture_rect(&self, _: Rect, _: u32) -> anyhow::Result<FrameRgba> {
+            let (lock, ready) = &*self.0;
+            let mut released = lock.lock();
+            while !*released { ready.wait(&mut released); }
+            Ok(FrameRgba { width: 1, height: 1, data: Arc::new(vec![255; 4]) })
+        }
+    }
+    struct EmptyOcr;
+    impl OcrEngine for EmptyOcr {
+        fn recognize_lines(&self, _: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<Vec<OcrTextLine>> { Ok(vec![]) }
+    }
+    struct TestPlatform;
+    impl crate::infrastructure::platform::PlatformServices for TestPlatform {
+        fn find_window_by_title(&self, _: &str) -> Option<isize> { None }
+        fn boost_process_priority(&self) {}
+        fn segment_thai(&self, text: &str, _: ThaiSegmentationMode) -> String { text.to_owned() }
+        fn set_window_capture_exclusion(&self, _: isize, _: bool) {}
+    }
+
+    fn scheduled_count(parallel: bool, workers: usize) -> usize {
+        let coordinator = BackgroundCoordinator::new();
+        let mut model = AppModel::new_default();
+        model.running = true;
+        for _ in 1..5 { model.add_slot(); }
+        for slot in &mut model.slots {
+            slot.enabled = true;
+            slot.rect = Some(Rect { x: 0.0, y: 0.0, w: 32.0, h: 24.0 });
+        }
+        let model = Arc::new(Mutex::new(model));
+        let mut settings = Settings::default();
+        settings.perf.parallel_ocr = parallel;
+        settings.perf.worker_threads = workers;
+        settings.text_detector = TextDetectorMode::None;
+        let mut runtime: Vec<_> = (0..5).map(|_| {
+            let mut state = SlotRuntimeState::new();
+            state.last_langs = (None, "en".into());
+            state.last_ppocr_model = Some(settings.ppocr_model);
+            state
+        }).collect();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let capture: Arc<dyn FrameSource> = Arc::new(BlockedCapture(gate.clone()));
+        let ocr: Arc<dyn OcrEngine> = Arc::new(EmptyOcr);
+        let platform: Arc<dyn crate::infrastructure::platform::PlatformServices> = Arc::new(TestPlatform);
+        coordinator.tick(&model, &mut runtime, &capture, &ocr, &None,
+            &Arc::new(Mutex::new(Default::default())), &Arc::new(Mutex::new(Default::default())),
+            &Arc::new(Mutex::new(Default::default())), &settings, &platform, egui::Context::default());
+        let count = runtime.iter().filter(|state| state.busy).count();
+        *gate.0.lock() = true;
+        gate.1.notify_all();
+        count
+    }
+
+    #[test]
+    fn serial_mode_starts_only_one_region_per_tick() {
+        assert_eq!(scheduled_count(false, 4), 1);
+    }
+
+    #[test]
+    fn parallel_mode_bounds_running_and_queued_work() {
+        assert_eq!(scheduled_count(true, 1), 2);
     }
 }

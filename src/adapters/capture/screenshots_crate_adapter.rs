@@ -72,15 +72,15 @@ impl FrameSource for ScreenshotsCapture {
                     *cached_screens = fresh;
                 }
             }
-            cached_screens
+            cached_screens.clone()
         } else {
             let fresh = Screen::all().map_err(|e| {
                 anyhow::anyhow!(format!("enumerate screens: {:?}", e))
             })?;
             let (_, cached) = screen_guard.insert((now, fresh));
-            cached
+            cached.clone()
         };
-
-        self.capture_impl(rect, display_id, screens)
+        drop(screen_guard);
+        self.capture_impl(rect, display_id, &screens)
     }
 }

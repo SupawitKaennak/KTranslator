@@ -47,6 +47,17 @@ pub trait OcrEngine: Send + Sync {
     ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
         Ok((self.recognize_lines(frame, lang_hint)?, None))
     }
+
+    /// `input_scale` is the upscale already applied by the image pipeline.
+    /// Returned coordinates remain relative to the supplied frame.
+    fn recognize_lines_with_scale(
+        &self,
+        frame: FrameRgba,
+        lang_hint: Option<&LanguageTag>,
+        _input_scale: f32,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        self.recognize_lines_with_lang(frame, lang_hint)
+    }
 }
 
 pub trait Translator: Send + Sync {
@@ -57,6 +68,24 @@ pub trait Translator: Send + Sync {
         target: &LanguageTag,
         context_hint: Option<&str>,
     ) -> anyhow::Result<String>;
+
+    /// Optional separator suitable for passing distinct blocks through a
+    /// provider that translates raw text without its own structured prompt.
+    fn batch_segment_separator(&self) -> Option<&'static str> { None }
+
+    /// LLM providers can receive glossary instructions separately from source text.
+    fn supports_glossary_guidance(&self) -> bool { false }
+
+    fn translate_with_guidance(
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+        _guidance: &str,
+    ) -> anyhow::Result<String> {
+        self.translate(text, source, target, context_hint)
+    }
 
     /// Optional: Post-process OCR text to fix character recognition errors based on language context.
     /// Default implementation simply returns the input text unmodified.

@@ -70,12 +70,26 @@ impl Translator for OllamaTranslator {
         target: &LanguageTag,
         context_hint: Option<&str>,
     ) -> anyhow::Result<String> {
+        self.translate_with_guidance(text, source, target, context_hint, "")
+    }
+
+    fn supports_glossary_guidance(&self) -> bool { true }
+
+    fn translate_with_guidance(
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+        glossary_guidance: &str,
+    ) -> anyhow::Result<String> {
         let prompt = llm_shared_utilities::build_prompt(
             text,
             source,
             target,
             self.behavior.as_ref(),
             context_hint,
+            glossary_guidance,
         );
         let temp = llm_shared_utilities::get_temperature(self.behavior.as_ref(), 0.1);
 

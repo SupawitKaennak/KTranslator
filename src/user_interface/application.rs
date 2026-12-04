@@ -151,7 +151,8 @@ impl App {
         let img_proc_changed = updated.img_proc != self.settings.img_proc;
         let text_detector_changed = updated.text_detector != self.settings.text_detector;
         let ocr_mode_changed = updated.ocr_mode != self.settings.ocr_mode;
-        let smart_merge_changed = updated.smart_merge != self.settings.smart_merge;
+        let smart_merge_changed = updated.smart_merge != self.settings.smart_merge
+            || updated.manga_smart_merge != self.settings.manga_smart_merge;
         let overlay_display_changed = updated.overlay_bg_color != self.settings.overlay_bg_color
             || updated.overlay_text_color != self.settings.overlay_text_color
             || updated.overlay_font_size != self.settings.overlay_font_size
@@ -540,9 +541,7 @@ impl App {
             let mut cache = self.caches.translation.lock();
             if cache.len() > max_entries {
                 let to_remove = cache.len() - max_entries;
-                for _ in 0..to_remove {
-                    cache.shift_remove_index(0);
-                }
+                cache.drain(..to_remove);
                 tracing::info!(
                     "Trimmed translation cache: removed {} oldest entries",
                     to_remove
@@ -555,9 +554,7 @@ impl App {
             let mut cache = self.caches.text_translation.lock();
             if cache.len() > max_entries {
                 let to_remove = cache.len() - max_entries;
-                for _ in 0..to_remove {
-                    cache.shift_remove_index(0);
-                }
+                cache.drain(..to_remove);
                 tracing::info!("Trimmed text cache: removed {} oldest entries", to_remove);
             }
         }
@@ -567,9 +564,7 @@ impl App {
             let mut cache = self.caches.block_translation.lock();
             if cache.len() > max_entries {
                 let to_remove = cache.len() - max_entries;
-                for _ in 0..to_remove {
-                    cache.shift_remove_index(0);
-                }
+                cache.drain(..to_remove);
                 tracing::info!("Trimmed block cache: removed {} oldest entries", to_remove);
             }
         }
@@ -686,6 +681,12 @@ impl eframe::App for App {
                             }
                             // Also clear errors when manually starting
                             self.err_handler.clear_all();
+                        } else {
+                            // In-flight native OCR/network calls may still finish. Invalidate
+                            // their results while keeping the slot occupied until they exit.
+                            for slot in &mut model.slots {
+                                slot.language_version = slot.language_version.wrapping_add(1);
+                            }
                         }
                     }
 
@@ -838,7 +839,7 @@ impl eframe::App for App {
         }
 
         let mut min_wait_ms = u64::MAX;
-        if self.model.lock().running {
+        if self.model.lock().running && self.coordinator.has_capacity(&self.settings) {
             let now = crate::core::utils::now_ms();
             let m = self.model.lock();
             for (i, slot) in m.slots.iter().enumerate() {
@@ -858,15 +859,15 @@ impl eframe::App for App {
         let is_downloading = self.model.lock().download_progress.is_downloading;
         let any_slot_busy = self.slots_runtime.iter().any(|r| r.busy);
         if any_slot_busy || is_downloading {
-            // FIX #5: Lowered from 80ms → 20ms. The background thread already calls request_repaint()
-            // on completion, so this is just a safety fallback for worst-case scheduling jitter.
-            ctx.request_repaint_after(std::time::Duration::from_millis(20));
+            // Workers and downloads request repaint on progress/completion; this
+            // timer is only a safety fallback if a wakeup is missed.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         
         // Sync active child viewports only when their visual state might have changed.
         // This avoids spamming wgpu with 144+ repaint requests per second unnecessarily,
         // which was causing severe lock contention, stuttering, and eventual GPU deadlocks.
-        if should_sync_children || self.show_settings {
+        if should_sync_children {
             let m = self.model.lock();
             for (i, slot) in m.slots.iter().enumerate() {
                 if slot.enabled {

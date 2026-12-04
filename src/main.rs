@@ -7,7 +7,7 @@ mod user_interface;
 
 fn main() -> eframe::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("ktranslator=debug,debug"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,ktranslator=info"));
 
     tracing_subscriber::fmt().with_env_filter(filter).init();
 

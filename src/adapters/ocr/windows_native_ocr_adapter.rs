@@ -174,7 +174,7 @@ impl WindowsOcr {
         Ok(snapshot)
     }
 
-    fn preprocess(frame: FrameRgba) -> (FrameRgba, f32) {
+    fn preprocess(frame: FrameRgba, input_scale: f32, max_dimension: u32) -> (FrameRgba, f32) {
         let Some(img) = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(
             frame.width,
             frame.height,
@@ -193,16 +193,22 @@ impl WindowsOcr {
         let gray_img_base = image::DynamicImage::ImageRgba8(img).into_luma8();
 
         let (processed_img, final_scale) = if frame.height < 1000 {
-            let scale = 3.0;
+            let scale = (3.0 / input_scale.max(1.0))
+                .min(max_dimension as f32 / frame.width.max(frame.height).max(1) as f32)
+                .max(1.0);
             let new_w = (frame.width as f32 * scale) as u32;
             let new_h = (frame.height as f32 * scale) as u32;
-            let resized = image::imageops::resize(
-                &gray_img_base,
-                new_w,
-                new_h,
-                image::imageops::FilterType::Triangle,
-            );
-            (resized, scale)
+            if scale > 1.0 {
+                let resized = image::imageops::resize(
+                    &gray_img_base,
+                    new_w,
+                    new_h,
+                    image::imageops::FilterType::Triangle,
+                );
+                (resized, scale)
+            } else {
+                (gray_img_base, 1.0)
+            }
         } else {
             (gray_img_base, 1.0)
         };
@@ -364,7 +370,23 @@ impl OcrEngineTrait for WindowsOcr {
         frame: FrameRgba,
         lang_hint: Option<&LanguageTag>,
     ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
-        let (processed, scale) = Self::preprocess(frame);
+        self.recognize_lines_with_scale(frame, lang_hint, 1.0)
+    }
+
+    fn recognize_lines_with_scale(
+        &self,
+        frame: FrameRgba,
+        lang_hint: Option<&LanguageTag>,
+        input_scale: f32,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        let max_dimension = OcrEngine::MaxImageDimension()
+            .map_err(|e| anyhow::anyhow!("Could not query Windows OCR image size limit: {e}"))?;
+        if frame.width > max_dimension || frame.height > max_dimension {
+            return Err(anyhow::anyhow!(
+                "Windows OCR supports images up to {max_dimension} pixels per side. Reduce the selected region or upscale."
+            ));
+        }
+        let (processed, scale) = Self::preprocess(frame, input_scale, max_dimension);
         let bitmap = Self::frame_to_bitmap(processed)?;
 
         if let Some(tag) = lang_hint {
@@ -436,6 +458,47 @@ impl OcrEngineTrait for WindowsOcr {
             Ok((best_lines, best_base_tag.map(LanguageTag)))
         } else {
             Ok((best_lines, None))
+        }
+    }
+}
+
+#[cfg(test)]
+mod preprocessing_tests {
+    use super::*;
+
+    #[test]
+    fn respects_existing_upscale_without_changing_output_coordinates() {
+        for (input_scale, width, height, expected_scale) in [
+            (1.0, 400, 200, 3.0),
+            (2.0, 800, 400, 1.5),
+            (4.0, 1600, 800, 1.0),
+        ] {
+            let frame = FrameRgba { width, height, data: Arc::new(vec![255; (width * height * 4) as usize]) };
+            let (processed, scale) = WindowsOcr::preprocess(frame, input_scale, 4096);
+            assert_eq!(scale, expected_scale);
+            assert_eq!(processed.width, (width as f32 * expected_scale) as u32);
+            assert_eq!(processed.height, (height as f32 * expected_scale) as u32);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check/latin.png and Windows English OCR"]
+    fn scaled_windows_ocr_keeps_text_and_source_bounds() {
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
+        let image = image::open("target/ocr-model-check/latin.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let engine: Arc<dyn OcrEngineTrait> = Arc::new(WindowsOcr::new());
+        for scale in [1.0, 2.0, 4.0] {
+            let settings = ImageProcessingSettings { resize_scale: scale, ..Default::default() };
+            let (groups, _, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+                &frame, &engine, Some(&LanguageTag("en".into())), None,
+                TextDetectorMode::None, &settings, false,
+            ).unwrap();
+            let lines: Vec<_> = groups.iter().flatten().collect();
+            assert!(!lines.is_empty(), "No text recognized at scale {scale}");
+            assert!(lines.iter().all(|line| line.x >= 0.0 && line.y >= 0.0
+                && line.x + line.w <= frame.width as f32 + 2.0
+                && line.y + line.h <= frame.height as f32 + 2.0));
         }
     }
 }

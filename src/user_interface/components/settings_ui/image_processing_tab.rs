@@ -1,5 +1,115 @@
 use crate::infrastructure::settings::Settings;
 use eframe::egui;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::core::ports::FrameRgba;
+use crate::infrastructure::settings::ImageProcessingSettings;
+
+#[derive(Default)]
+struct PreviewState {
+    last_frame: Option<FrameRgba>,
+    last_settings: Option<ImageProcessingSettings>,
+    settings_changed: Option<Instant>,
+    pending: bool,
+    running: bool,
+    completed: Option<(ImageProcessingSettings, egui::ColorImage)>,
+    texture: Option<egui::TextureHandle>,
+}
+
+fn placeholder_frame() -> FrameRgba {
+    static SAMPLE: std::sync::OnceLock<FrameRgba> = std::sync::OnceLock::new();
+    SAMPLE.get_or_init(|| {
+        let (w, h) = (400, 80);
+        let mut data = vec![240u8; (w * h * 4) as usize];
+        for y in 20..60 {
+            for x in 40..360 {
+                if (x / 15) % 2 == 0 && (y / 5) % 2 == 0 {
+                    let i = ((y * w + x) * 4) as usize;
+                    data[i..i + 4].copy_from_slice(&[40, 40, 40, 255]);
+                }
+            }
+        }
+        FrameRgba { width: w, height: h, data: Arc::new(data) }
+    }).clone()
+}
+
+fn preview_image(frame: FrameRgba, settings: &ImageProcessingSettings) -> Option<egui::ColorImage> {
+    let (data, w, h) = crate::core::usecases::image_processing_usecase::process_image_for_ocr(
+        &frame.data, frame.width, frame.height, settings,
+    );
+    let image = image::RgbaImage::from_raw(w, h, data)?;
+    // Limit the texture upload; processing still uses the selected OCR settings.
+    let image = if w > 800 || h > 800 {
+        let ratio = (800.0 / w as f32).min(800.0 / h as f32);
+        image::imageops::thumbnail(&image, ((w as f32 * ratio) as u32).max(1), ((h as f32 * ratio) as u32).max(1))
+    } else {
+        image
+    };
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize], image.as_raw(),
+    ))
+}
+
+fn show_preview(ui: &mut egui::Ui, ctx: &egui::Context, frame: FrameRgba, settings: &ImageProcessingSettings) {
+    if let Err(message) = crate::core::usecases::image_processing_usecase::validate_output_size(frame.width, frame.height, settings) {
+        ui.colored_label(egui::Color32::LIGHT_RED, message);
+        return;
+    }
+    let id = egui::Id::new("image_processing_preview_state");
+    let state = ctx.data_mut(|data| {
+        data.get_temp::<Arc<Mutex<PreviewState>>>(id).unwrap_or_else(|| {
+            let state = Arc::new(Mutex::new(PreviewState::default()));
+            data.insert_temp(id, state.clone());
+            state
+        })
+    });
+    let mut preview = state.lock().unwrap_or_else(|e| e.into_inner());
+    let settings_changed = preview.last_settings.as_ref() != Some(settings);
+    let frame_changed = preview.last_frame.as_ref().is_none_or(|old| {
+        old.width != frame.width || old.height != frame.height || !Arc::ptr_eq(&old.data, &frame.data)
+    });
+    if settings_changed || frame_changed {
+        preview.last_frame = Some(frame);
+        preview.last_settings = Some(settings.clone());
+        preview.pending = true;
+        if settings_changed {
+            preview.settings_changed = Some(Instant::now());
+        }
+    }
+    if let Some((completed_settings, image)) = preview.completed.take() {
+        if completed_settings == *settings {
+            preview.texture = Some(ctx.load_texture("img_proc_preview", image, egui::TextureOptions::LINEAR));
+        }
+    }
+    let wait = preview.settings_changed.map(|at| Duration::from_millis(120).saturating_sub(at.elapsed())).unwrap_or_default();
+    if preview.pending && !preview.running && wait.is_zero() {
+        preview.pending = false;
+        preview.running = true;
+        let frame = preview.last_frame.as_ref().unwrap().clone();
+        let job_settings = settings.clone();
+        let worker_state = state.clone();
+        let worker_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let image = std::panic::catch_unwind(|| preview_image(frame, &job_settings)).ok().flatten();
+            let mut state = worker_state.lock().unwrap_or_else(|e| e.into_inner());
+            state.running = false;
+            if let Some(image) = image {
+                state.completed = Some((job_settings, image));
+            }
+            drop(state);
+            worker_ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+        });
+    } else if preview.pending && !preview.running {
+        ctx.request_repaint_after(wait);
+    }
+    if let Some(handle) = &preview.texture {
+        ui.add(egui::Image::new(handle).max_width(ui.available_width().min(handle.size()[0] as f32)));
+    }
+    if preview.running || preview.pending {
+        ui.label(egui::RichText::new("Updating preview…").weak());
+    }
+}
 
 pub fn render_tab_image_processing(
     ui: &mut egui::Ui,
@@ -18,62 +128,26 @@ pub fn render_tab_image_processing(
     ui.label("Real-time preview of filters applied before OCR engine extraction:");
     ui.add_space(4.0);
 
-    // Let's handle vector allocation cleanly to satisfy strict compiler references:
-    let dummy_buffer;
-    let raw_pixels: &[u8];
-    let w;
-    let h;
-
-    if let Some(frame) = captured_frame {
-        raw_pixels = &frame.data;
-        w = frame.width;
-        h = frame.height;
+    let frame = if let Some(frame) = captured_frame {
         if frame.width > 0 {
             ui.label(
-                egui::RichText::new(format!("Using live captured frame ({}x{})", w, h))
+                egui::RichText::new(format!("Using live captured frame ({}x{})", frame.width, frame.height))
                     .color(egui::Color32::LIGHT_GREEN),
             );
         }
+        frame.clone()
     } else {
-        let fw = 400;
-        let fh = 80;
-        let mut sample = vec![240u8; (fw * fh * 4) as usize];
-        for y in 20..60 {
-            for x in 40..360 {
-                if (x / 15) % 2 == 0 && (y / 5) % 2 == 0 {
-                    let idx = ((y * fw + x) * 4) as usize;
-                    sample[idx] = 40;
-                    sample[idx + 1] = 40;
-                    sample[idx + 2] = 40;
-                    sample[idx + 3] = 255;
-                }
-            }
-        }
-        dummy_buffer = sample;
-        raw_pixels = &dummy_buffer;
-        w = fw;
-        h = fh;
         ui.label(
             egui::RichText::new(
                 "Using placeholder sample text (capture screen to view live frame)",
             )
             .color(egui::Color32::LIGHT_YELLOW),
         );
-    }
+        placeholder_frame()
+    };
     ui.add_space(4.0);
 
-    // Apply high-performance processing pipeline
-    let (processed_data, pw, ph) =
-        crate::core::usecases::image_processing_usecase::process_image_for_ocr(
-            raw_pixels, w, h, img_proc,
-        );
-
-    // Render Preview Texture on GUI
-    let color_img =
-        egui::ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &processed_data);
-    let handle = ctx.load_texture("img_proc_preview", color_img, egui::TextureOptions::NEAREST);
-
-    ui.add(egui::Image::new(&handle).max_width(ui.available_width().min(pw as f32)));
+    show_preview(ui, ctx, frame, img_proc);
     ui.add_space(12.0);
     ui.separator();
     ui.add_space(8.0);
@@ -165,4 +239,15 @@ pub fn render_tab_image_processing(
             ui.checkbox(&mut img_proc.deskew, "Auto Alignment Correction");
             ui.end_row();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_limits_texture_size_and_preserves_aspect_ratio() {
+        let image = preview_image(placeholder_frame(), &ImageProcessingSettings { resize_scale: 4.0, ..Default::default() }).unwrap();
+        assert_eq!(image.size, [800, 160]);
+    }
 }
