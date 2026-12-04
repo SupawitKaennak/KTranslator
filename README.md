@@ -1,15 +1,42 @@
 # KTranslator
 [ภาษาไทย (Thai)](#thai) | [English](#english)
 
-<hr>
 <p align="center">
   <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
 </p>
-<hr>
 
-<img width="2245" height="1169" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
-<img width="2245" height="1169" alt="{CB32388A-95A4-4669-BD83-F3F1FD8C83FF}" src="https://github.com/user-attachments/assets/800453ff-888a-4630-8f55-4d9b6b8de1ce" /><br>
-<img width="2245" height="1169" alt="{6E9BAEBF-E11A-4561-8FF7-583830210EDA}" src="https://github.com/user-attachments/assets/cee5db85-4186-4c21-8608-c5c676a4ff01" /><br>
+---
+
+### Light and dark mode.<br>
+
+<img width="49.5%" alt="{50DD82E5-88C4-4AE2-A873-C01D32746ED7}" src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" />
+<img width="49.5%" alt="{40518114-CC17-4295-B4BC-0EDA9472AE67}" src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" />
+
+---
+
+### Full Custom.
+
+<img width="49.5%" alt="{04C0F398-557C-4EA1-9B76-6C58B7C5D91F}" src="https://github.com/user-attachments/assets/6f67d345-32ab-42c2-9c1b-25afd24b7173" />
+<img width="49.5%" alt="{AEA44F49-F7B2-4065-9D8E-32E28D7597BE}" src="https://github.com/user-attachments/assets/acccc704-069c-4f1c-9b13-cf0463883c67" />
+<img width="49.5%" alt="{5F6F21DA-B8AC-4AEB-BB24-B9D29430664E}" src="https://github.com/user-attachments/assets/5cd73a27-950f-4dcd-a0a7-6f7989807cf7" />
+<img width="49.5%" alt="{901F3599-786F-4BBB-B0E0-B69C0B0652DC}" src="https://github.com/user-attachments/assets/f9628e45-f031-449b-ac97-5fdc7337e9b0" />
+<img width="49.5%" alt="{8AA0AA33-E4F3-4D7B-8951-5BBFAB3E0842}" src="https://github.com/user-attachments/assets/3e8a6eea-833c-479b-b9ae-ee0ba65628d4" />
+<img width="49.5%" alt="{C014C7AC-EA9F-4E16-BE99-91A376E420EF}" src="https://github.com/user-attachments/assets/f0411586-0846-4839-857d-c8ada109edd6" />
+<img width="49.5%" alt="{8D71A7AB-DFC4-4474-AE78-8EEB3AE8DDA0}" src="https://github.com/user-attachments/assets/49d0bf91-049a-4d27-b9ff-9af47d95df4b" />
+<img width="49.5%" alt="{1F3F1B98-EBEE-4FA2-A5AD-63D75CD76515}" src="https://github.com/user-attachments/assets/49cb6571-17da-4e34-b25b-93996deb3a4a" />
+<img width="49.5%" alt="{D500958C-B98B-4583-B1DE-3017A5F92F18}" src="https://github.com/user-attachments/assets/8963eea6-70cf-4a78-813a-c98ed4a6200a" />
+<img width="49.5%" alt="{66638E49-92EA-4CA6-A96E-F3D23FC67965}" src="https://github.com/user-attachments/assets/d5bc8f31-5574-4a9d-80da-eaba94540c18" />
+
+---
+
+### Result.
+
+<img width="1434" height="1133" alt="{4A8257A1-E0E3-47E2-8E8B-85D1CDD238F9}" src="https://github.com/user-attachments/assets/d7e3a3aa-20ed-4ece-8f37-c57f1c94295a" />
+<img width="1403" height="1091" alt="{85091599-8311-4E04-8F6E-8856210EAEC2}" src="https://github.com/user-attachments/assets/0dc92acd-550c-4fef-a4fc-02f7ca9e6f0f" />
+<img width="1753" height="1027" alt="{F36B25EC-F345-4E78-90BF-19ED41236C54}" src="https://github.com/user-attachments/assets/090f86fe-37e2-4c67-9a74-f9b5b8d1c287" />
+
+
+---
 
 <a name="thai"></a>
 ## ภาษาไทย (Thai)
