@@ -126,6 +126,7 @@ pub struct SlotRuntimeState {
     /// Timestamp (ms) when `busy` was last set to true — used for timeout recovery
     pub busy_since_ms: u64,
     pub active_version: Option<u32>,
+    pub active_task: Option<u64>,
     /// True if the slot is currently waiting for an AI response
     pub processing: bool,
     /// Human-readable status shown in the UI
@@ -173,6 +174,7 @@ impl SlotRuntimeState {
             busy: false,
             busy_since_ms: 0,
             active_version: None,
+            active_task: None,
             processing: false,
             status: "Idle".to_string(),
             last_detected_source_lang: None,

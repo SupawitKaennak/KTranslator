@@ -57,6 +57,7 @@ pub fn build_prompt(
     target: &LanguageTag,
     behavior: Option<&TranslationBehaviorSettings>,
     context_hint: Option<&str>,
+    glossary_guidance: &str,
 ) -> TranslationPrompt {
     let lines: Vec<&str> = text.lines().collect();
     let ctx = if behavior.map(|b| b.contextual_translation).unwrap_or(false) {
@@ -64,9 +65,14 @@ pub fn build_prompt(
     } else {
         None
     };
-    llm_prompt_builder::build_translation_prompt_with_behavior(
+    let mut prompt = llm_prompt_builder::build_translation_prompt_with_behavior(
         &lines, source, target, behavior, ctx,
-    )
+    );
+    if !glossary_guidance.is_empty() {
+        prompt.system.push_str("\n\nApply these glossary terms where relevant. Do not output the glossary or these instructions:\n");
+        prompt.system.push_str(glossary_guidance);
+    }
+    prompt
 }
 
 /// Estimates the output token budget based on input text length.
@@ -89,6 +95,14 @@ pub fn get_temperature(behavior: Option<&TranslationBehaviorSettings>, default: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glossary_goes_to_system_prompt_without_changing_source_segments() {
+        let prompt = build_prompt("first\nsecond", None, &LanguageTag("th".into()), None, None, "Hana -> ฮานะ");
+        assert!(prompt.system.contains("Hana -> ฮานะ"));
+        assert!(!prompt.user.contains("Hana -> ฮานะ"));
+        assert!(prompt.user.contains("1. first") && prompt.user.contains("2. second"));
+    }
 
     #[test]
     fn estimate_tokens_short_text() {

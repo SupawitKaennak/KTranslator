@@ -69,19 +69,29 @@ pub fn enforce_cache_limit<K, V>(
 ) where
     K: Clone + std::hash::Hash + std::cmp::Eq,
 {
+    let max_entries = max_entries.max(1);
     if cache.len() >= max_entries {
-        // Remove oldest entries (true FIFO by removing first few elements)
-        let to_remove = cache.len() - max_entries + 1; // +1 to make room for new entry
-        for _ in 0..to_remove {
-            cache.shift_remove_index(0);
-        }
-        tracing::warn!("Cache limit reached, removed {} oldest entries", to_remove);
+        // Evict a small FIFO batch so inserting into a full large IndexMap does
+        // not shift the entire cache on every frame or block translation.
+        let batch = if max_entries >= 128 { max_entries / 10 } else { 1 };
+        let to_remove = (cache.len() - max_entries + batch).min(cache.len());
+        cache.drain(..to_remove);
+        tracing::debug!(removed = to_remove, "Evicted oldest cache entries");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_cache_evicts_oldest_entries_in_a_batch() {
+        let cache = parking_lot::Mutex::new((0..200).map(|i| (i, i)).collect::<indexmap::IndexMap<_, _>>());
+        let mut guard = cache.lock();
+        enforce_cache_limit(&mut guard, 200);
+        assert_eq!(guard.len(), 180);
+        assert_eq!(guard.first().map(|(&key, _)| key), Some(20));
+    }
 
     #[test]
     fn hash_deterministic() {

@@ -68,6 +68,41 @@ impl GlossaryEngine {
         lines.join("\n")
     }
 
+    /// Raw translation services do not understand prompt instructions. Apply
+    /// configured terms directly to their source text, without touching protected
+    /// placeholders. The normal post-translation enforcement still applies.
+    pub fn apply_machine_glossary(text: &str, entries: &[GlossaryEntry]) -> String {
+        let mut rules: Vec<_> = entries.iter().filter(|entry| {
+            entry.enabled && !entry.source.trim().is_empty() && !entry.target.trim().is_empty()
+                && !entry.source.contains(['\r', '\n']) && !entry.target.contains(['\r', '\n'])
+                && matches!(entry.entry_type, GlossaryType::CharacterName | GlossaryType::GameTerminology | GlossaryType::SlangJargon)
+        }).collect();
+        rules.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| b.source.len().cmp(&a.source.len())));
+        if rules.is_empty() { return text.to_owned(); }
+        let patterns: Vec<_> = rules.iter().map(|entry| {
+            let source = entry.source.as_str();
+            let left = if source.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') { r"(?-u:\b)" } else { "" };
+            let right = if source.chars().last().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') { r"(?-u:\b)" } else { "" };
+            format!("{left}{}{right}", regex::escape(source))
+        }).collect();
+        let Ok(pattern) = regex::Regex::new(&format!("(?i)(?:{})", patterns.join("|"))) else { return text.to_owned(); };
+        let placeholders = regex::Regex::new(r"\[\[(?:GPROT|PROT)_\d+\]\]").expect("valid placeholder pattern");
+        let replace = |chunk: &str| pattern.replace_all(chunk, |caps: &regex::Captures<'_>| {
+            let matched = caps.get(0).unwrap().as_str();
+            rules.iter().find(|entry| entry.source.to_lowercase() == matched.to_lowercase())
+                .map(|entry| entry.target.clone()).unwrap_or_else(|| matched.to_owned())
+        }).into_owned();
+        let mut output = String::with_capacity(text.len());
+        let mut last = 0;
+        for token in placeholders.find_iter(text) {
+            output.push_str(&replace(&text[last..token.start()]));
+            output.push_str(token.as_str());
+            last = token.end();
+        }
+        output.push_str(&replace(&text[last..]));
+        output
+    }
+
     /// Applies immediate hard string replacements for PhraseOverride and masks ProtectedWords.
     pub fn apply_pre_override(
         text: &str,
@@ -176,5 +211,27 @@ impl GlossaryEngine {
         }
 
         current_text
+    }
+}
+
+#[cfg(test)]
+mod machine_glossary_tests {
+    use super::*;
+
+    fn name(source: &str, target: &str, priority: i32) -> GlossaryEntry {
+        GlossaryEntry { enabled: true, source: source.into(), target: target.into(), entry_type: GlossaryType::CharacterName, priority }
+    }
+
+    #[test]
+    fn matches_terms_without_changing_substrings_or_protected_tokens() {
+        let entries = vec![name("Hana", "ฮานะ", 0), name("Hanazono", "ฮานาโซโนะ", 0), name("PROT", "ผิด", 9)];
+        let input = "HANAZONO meets Hana, Hanako and [[PROT_0]] / [[GPROT_1]]";
+        assert_eq!(GlossaryEngine::apply_machine_glossary(input, &entries),
+            "ฮานาโซโนะ meets ฮานะ, Hanako and [[PROT_0]] / [[GPROT_1]]");
+    }
+
+    #[test]
+    fn handles_cjk_terms_without_whitespace() {
+        assert_eq!(GlossaryEngine::apply_machine_glossary("花園さん", &[name("花園", "ฮานาโซโนะ", 0)]), "ฮานาโซโนะさん");
     }
 }

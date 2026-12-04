@@ -145,8 +145,22 @@ impl BuiltinPaddleOcr {
             .with_intra_threads(self.worker_threads.max(1))
             .with_execution_providers(execution_providers);
 
+        // PP-OCRv6's recommended thresholds are less aggressive than the
+        // generic OCR defaults. A bounded 1600px detector input also preserves
+        // more small page text than the generic 960px limit.
+        let detector_config = oar_ocr::domain::tasks::TextDetectionConfig {
+            score_threshold: 0.2,
+            box_threshold: 0.45,
+            unclip_ratio: 1.4,
+            max_candidates: 3000,
+            limit_side_len: Some(1600),
+            limit_type: Some(oar_ocr::processors::LimitType::Max),
+            max_side_len: Some(4000),
+            ..Default::default()
+        };
         let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(det_str.as_str(), rec_str.as_str(), dict_str.as_str())
             .ort_session(ort_config)
+            .text_detection_config(detector_config)
             .build()
             .map_err(|e| {
                 anyhow::anyhow!(format!(
@@ -253,6 +267,39 @@ impl OcrEngine for BuiltinPaddleOcr {
 #[cfg(test)]
 mod model_validation_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires target/ocr-model-check models"]
+    fn manga_page_detects_text_across_regions_at_each_upscale() {
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
+        let img = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: img.width(), height: img.height(), data: Arc::new(img.into_raw()) };
+        let backend = if std::env::var("KTRANSLATOR_TEST_DIRECTML").as_deref() == Ok("1") {
+            crate::infrastructure::settings::GpuBackend::DirectMl
+        } else {
+            crate::infrastructure::settings::GpuBackend::Cpu
+        };
+        let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
+            backend, 0, 2,
+        ));
+        for scale in [1.0, 4.0] {
+            let config = ImageProcessingSettings { grayscale: true, resize_scale: scale, ..Default::default() };
+            let (groups, _, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+                &frame, &engine, None, None, TextDetectorMode::None, &config, false,
+            ).unwrap();
+            let lines: Vec<_> = groups.iter().flatten().collect();
+            eprintln!("scale={scale} detections={}", lines.len());
+            for line in &lines { eprintln!("  {:.0},{:.0} {:.0}x{:.0}: {}", line.x, line.y, line.w, line.h, line.text); }
+            assert!(lines.iter().any(|line| line.text.to_uppercase().contains("CONFIDENT")));
+            assert!(lines.iter().any(|line| line.text.to_uppercase().contains("CHANNEL")));
+            let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
+                lines.into_iter().cloned().collect(), true, false, &Default::default(),
+            );
+            eprintln!("blocks: {:?}", blocks.iter().map(|block| block.source_text.as_str()).collect::<Vec<_>>());
+            assert_eq!(blocks.len(), 4, "each speech bubble should form one translation block");
+        }
+    }
 
     #[test]
     #[ignore = "requires target/ocr-model-check models and generated test images"]

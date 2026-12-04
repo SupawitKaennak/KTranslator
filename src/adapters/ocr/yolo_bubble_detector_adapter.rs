@@ -246,6 +246,28 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires synthetic page and installed YOLO/Paddle models"]
+    fn synthetic_page_preserves_text_in_each_detected_region() {
+        use crate::core::ports::{FrameRgba, OcrEngine};
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode, PpocrModelSuite};
+        let session = super::super::onnx_inference_engine::OnnxEngine::create_session("target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2).unwrap();
+        let detector = Arc::new(YoloBubbleDetector { session: Arc::new(Mutex::new(Some(session))), gpu_backend: GpuBackend::Cpu, vram_limit_mb: 0, worker_threads: 2 });
+        let image = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let engine: Arc<dyn OcrEngine> = Arc::new(super::super::builtin_paddle_ocr_adapter::BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile, GpuBackend::Cpu, 0, 2,
+        ));
+        let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+            &frame, &engine, None, Some(&detector), TextDetectorMode::YoloBubble,
+            &ImageProcessingSettings::default(), false,
+        ).unwrap();
+        eprintln!("bubbles={} groups={}", boxes.len(), groups.len());
+        for group in &groups { eprintln!("{:?}", group.iter().map(|line| line.text.as_str()).collect::<Vec<_>>()); }
+        assert!(groups.iter().flatten().any(|line| line.text.to_uppercase().contains("CONFIDENT")));
+        assert!(groups.iter().flatten().any(|line| line.text.to_uppercase().contains("CHANNEL")));
+    }
+
+    #[test]
     #[ignore = "requires target/yolo-validation.onnx and target/yolo-validation.png"]
     fn real_model_runs_on_non_square_frame() {
         let session = super::super::onnx_inference_engine::OnnxEngine::create_session(

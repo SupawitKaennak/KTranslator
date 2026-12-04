@@ -272,9 +272,11 @@ pub fn show_settings_window(
                     );
                 }
 
-                // Ensure dynamic tabs like Image Processing (live preview), Debugging,
-                // and Download Progress update in real-time even when mouse is idle
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                // Downloads and preview workers request their own repaint. Debugging
+                // contains live counters and needs an occasional refresh while open.
+                if active_tab == SettingsTab::Debugging {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
             });
             show_settings_after_first_frame(ctx);
         },

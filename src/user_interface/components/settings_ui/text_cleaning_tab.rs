@@ -1,5 +1,23 @@
-use crate::infrastructure::settings::Settings;
+use crate::infrastructure::settings::{OcrMode, Settings, TextDetectorMode};
 use eframe::egui;
+
+fn render_layout_sliders(ui: &mut egui::Ui, layout: &mut crate::infrastructure::settings::TextLayoutSettings, enabled: bool) -> [egui::Response; 3] {
+    ui.add_enabled_ui(enabled, |ui| {
+        let x = ui.horizontal(|ui| {
+            ui.label("Horizontal Merge Tolerance (X-Gap):");
+            ui.add(egui::Slider::new(&mut layout.merge_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
+        }).inner;
+        let y = ui.horizontal(|ui| {
+            ui.label("Vertical Merge Tolerance (Y-Gap):");
+            ui.add(egui::Slider::new(&mut layout.merge_y_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
+        }).inner;
+        let inline = ui.horizontal(|ui| {
+            ui.label("Inline Merge Tolerance (Same-Line X-Gap):");
+            ui.add(egui::Slider::new(&mut layout.inline_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
+        }).inner;
+        [x, y, inline]
+    }).inner
+}
 
 pub fn render_tab_text_processing(
     ui: &mut egui::Ui,
@@ -11,7 +29,7 @@ pub fn render_tab_text_processing(
 
     super::section_header(ui, i18n.txt_pre_trans);
     ui.add_space(4.0);
-    ui.checkbox(&mut settings.smart_merge, i18n.smart_merge);
+    ui.checkbox(settings.smart_merge_setting_mut(), i18n.smart_merge).on_hover_text(i18n.smart_merge_hint);
     ui.checkbox(&mut settings.txt_proc.enable_wordninja, i18n.txt_wordninja);
     ui.checkbox(&mut settings.txt_proc.enable_ocr_merge, i18n.txt_ocr_merge);
     ui.checkbox(&mut settings.txt_proc.enable_spell_correction, i18n.txt_spell_correction);
@@ -24,6 +42,8 @@ pub fn render_tab_text_processing(
     ui.label(egui::RichText::new(i18n.txt_proc_adv_desc).italics());
     ui.add_space(6.0);
 
+    let merge_enabled = settings.smart_merge_enabled();
+    let manga_yolo = settings.ocr_mode == OcrMode::Manga && settings.text_detector == TextDetectorMode::YoloBubble;
     let tp = &mut settings.txt_proc;
 
     egui::Grid::new("txt_proc_grid")
@@ -75,18 +95,12 @@ pub fn render_tab_text_processing(
     ui.label(egui::RichText::new("Advanced tuning for bounding box merging. Lower values merge less (stricter), higher values merge more aggressively.").italics());
     ui.add_space(6.0);
 
-    ui.horizontal(|ui| {
-        ui.label("Horizontal Merge Tolerance (X-Gap):");
-        ui.add(egui::Slider::new(&mut tp.layout.merge_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"));
-    });
-    ui.horizontal(|ui| {
-        ui.label("Vertical Merge Tolerance (Y-Gap):");
-        ui.add(egui::Slider::new(&mut tp.layout.merge_y_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"));
-    });
-    ui.horizontal(|ui| {
-        ui.label("Inline Merge Tolerance (Same-Line X-Gap):");
-        ui.add(egui::Slider::new(&mut tp.layout.inline_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"));
-    });
+    if !merge_enabled {
+        ui.label(egui::RichText::new(i18n.merge_disabled_hint).weak());
+    } else if manga_yolo {
+        ui.label(egui::RichText::new(i18n.merge_yolo_hint).weak());
+    }
+    let _ = render_layout_sliders(ui, &mut tp.layout, merge_enabled);
 
     ui.add_space(16.0);
     ui.separator();
@@ -155,4 +169,48 @@ pub fn render_tab_text_processing(
         ui.checkbox(&mut tp.ar_rtl_correction, i18n.ar_rtl_fix);
         ui.end_row();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::settings::TextLayoutSettings;
+
+    #[test]
+    fn disabled_sliders_ignore_pointer_and_keep_values_when_reenabled() {
+        let ctx = egui::Context::default();
+        let mut layout = TextLayoutSettings { merge_y_gap: 0.2, ..Default::default() };
+        let mut slider_rect = egui::Rect::NOTHING;
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 300.0)));
+        let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let controls = render_layout_sliders(ui, &mut layout, false);
+                assert!(controls.iter().all(|response| !response.enabled()));
+                slider_rect = controls[1].rect;
+            });
+        });
+        let pos = slider_rect.center();
+        for pressed in [true, false] {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let controls = render_layout_sliders(ui, &mut layout, false);
+                    assert!(!controls[1].enabled());
+                });
+            });
+        }
+        assert!((layout.merge_y_gap - 0.2).abs() < 0.001);
+        let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let controls = render_layout_sliders(ui, &mut layout, true);
+                assert!(controls.iter().all(|response| response.enabled()));
+            });
+        });
+        assert!((layout.merge_y_gap - 0.2).abs() < 0.001);
+    }
 }

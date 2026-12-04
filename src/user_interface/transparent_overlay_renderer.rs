@@ -55,6 +55,28 @@ fn fit_rect(center: egui::Pos2, size: egui::Vec2, bounds: egui::Rect) -> egui::R
     egui::Rect::from_center_size(center, size)
 }
 
+/// Partition one detected bubble between independent OCR lines. The midpoint
+/// between line centers prevents each translation from repainting the full bubble.
+fn separate_bubble_line_area(base: egui::Rect, bounds: egui::Rect, others: &[egui::Rect]) -> egui::Rect {
+    let mut area = bounds;
+    for other in others {
+        let dx = other.center().x - base.center().x;
+        let dy = other.center().y - base.center().y;
+        let x_distance = dx.abs() / ((base.width() + other.width()) * 0.5).max(1.0);
+        let y_distance = dy.abs() / ((base.height() + other.height()) * 0.5).max(1.0);
+        if x_distance > y_distance && dx.abs() > 0.5 {
+            let middle = (base.center().x + other.center().x) * 0.5;
+            if dx > 0.0 { area.max.x = area.max.x.min(middle); }
+            else { area.min.x = area.min.x.max(middle); }
+        } else if dy.abs() > 0.5 {
+            let middle = (base.center().y + other.center().y) * 0.5;
+            if dy > 0.0 { area.max.y = area.max.y.min(middle); }
+            else { area.min.y = area.min.y.max(middle); }
+        }
+    }
+    if area.is_positive() { area } else { base.intersect(bounds) }
+}
+
 // egui does not treat zero-width spaces or word joiners as line-break rules.
 // Break at our Thai cluster boundaries before passing text to its layout engine.
 fn wrap_thai_for_width(text: &str, width: f32, mut char_width: impl FnMut(char) -> f32) -> String {
@@ -385,8 +407,13 @@ pub fn render_overlay_viewport(
                                     // 1. Try to find a matching YOLO bubble
                                     let mut matched_bubble_rect: Option<egui::Rect> = None;
 
+                                    let separate_bubble_index = if !overlay_settings.smart_merge_enabled() && block_lines.len() == 1 {
+                                        block_lines[0].bubble_idx.filter(|&index| index < yolo_bubbles.len())
+                                    } else { None };
+
                                     // Primary: Use exact bubble index if available
-                                    if let Some(first_line) = block_lines.first() {
+                                    if overlay_settings.smart_merge_enabled() {
+                                      if let Some(first_line) = block_lines.first() {
                                         if let Some(b_idx) = first_line.bubble_idx {
                                             if let Some(bubble) = yolo_bubbles.get(b_idx) {
                                                 matched_bubble_rect = Some(egui::Rect::from_min_size(
@@ -395,10 +422,11 @@ pub fn render_overlay_viewport(
                                                 ));
                                             }
                                         }
+                                      }
                                     }
 
                                     // Fallback: Use spatial intersection for raw OCR lines
-                                    if matched_bubble_rect.is_none() {
+                                    if overlay_settings.smart_merge_enabled() && matched_bubble_rect.is_none() {
                                         let center = base_rect.center();
                                         for bubble in &yolo_bubbles {
                                             let b_rect = egui::Rect::from_min_size(
@@ -431,15 +459,38 @@ pub fn render_overlay_viewport(
                                         }
                                     };
 
-                                    if overlay_settings.overlay_auto_font_size {
+                                    if overlay_settings.overlay_auto_font_size || separate_bubble_index.is_some() {
                                         let other_rects: Vec<egui::Rect> = ocr_lines.iter().enumerate()
                                             .filter(|(index, _)| *index < idx || *index >= j)
                                             .map(|(_, line)| egui::Rect::from_min_size(
                                                 egui::pos2(line.x / ppp, line.y / ppp),
                                                 egui::vec2(line.w / ppp, line.h / ppp),
                                             )).collect();
-                                        let available = available_text_area(base_rect, full_rect, &other_rects);
-                                        let max_font = auto_font_limit(&block_lines, ppp, overlay_settings.overlay_font_size);
+                                        let available = if let Some(bubble_idx) = separate_bubble_index {
+                                            let bubble = &yolo_bubbles[bubble_idx];
+                                            let bounds = egui::Rect::from_min_size(
+                                                egui::pos2(bubble.x / ppp, bubble.y / ppp),
+                                                egui::vec2(bubble.w / ppp, bubble.h / ppp),
+                                            ).union(base_rect).intersect(full_rect);
+                                            let siblings: Vec<_> = ocr_lines.iter().enumerate()
+                                                .filter(|(index, line)| *index != idx && line.bubble_idx == Some(bubble_idx))
+                                                .map(|(_, line)| egui::Rect::from_min_size(
+                                                    egui::pos2(line.x / ppp, line.y / ppp),
+                                                    egui::vec2(line.w / ppp, line.h / ppp),
+                                                )).collect();
+                                            separate_bubble_line_area(base_rect, bounds, &siblings)
+                                        } else {
+                                            available_text_area(base_rect, full_rect, &other_rects)
+                                        };
+                                        if !available.is_positive() {
+                                            idx = j;
+                                            continue;
+                                        }
+                                        let max_font = if overlay_settings.overlay_auto_font_size {
+                                            auto_font_limit(&block_lines, ppp, overlay_settings.overlay_font_size)
+                                        } else {
+                                            overlay_settings.overlay_font_size.max(6.0)
+                                        };
                                         let desired_w = final_bg_rect.width().max(max_font * 5.0).min(available.width());
                                         let estimate = fit_text(ctx, &full_text, egui::vec2((desired_w - overlay_padding * 2.0).max(1.0), 100_000.0), max_font, block_text_color, egui::Align::Min);
                                         let height_limit = (base_rect.height() * 1.5).max(max_font * 6.0 + overlay_padding * 2.0);
@@ -743,6 +794,21 @@ pub fn render_popup_viewport(
 #[cfg(test)]
 mod auto_layout_tests {
     use super::*;
+
+    #[test]
+    fn separate_yolo_lines_get_disjoint_vertical_and_horizontal_areas() {
+        let bubble = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 200.0));
+        let upper = egui::Rect::from_min_max(egui::pos2(40.0, 30.0), egui::pos2(140.0, 60.0));
+        let lower = egui::Rect::from_min_max(egui::pos2(40.0, 55.0), egui::pos2(140.0, 85.0));
+        let upper_area = separate_bubble_line_area(upper, bubble, &[lower]);
+        let lower_area = separate_bubble_line_area(lower, bubble, &[upper]);
+        assert!(upper_area.bottom() <= lower_area.top());
+        let left = egui::Rect::from_min_max(egui::pos2(40.0, 30.0), egui::pos2(65.0, 150.0));
+        let right = egui::Rect::from_min_max(egui::pos2(60.0, 30.0), egui::pos2(85.0, 150.0));
+        let left_area = separate_bubble_line_area(left, bubble, &[right]);
+        let right_area = separate_bubble_line_area(right, bubble, &[left]);
+        assert!(left_area.right() <= right_area.left());
+    }
 
     #[test]
     fn neighboring_text_limits_the_available_area() {

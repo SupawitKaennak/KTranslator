@@ -81,6 +81,8 @@ fn extract_translation(v: &Value) -> Option<String> {
 }
 
 impl Translator for GoogleTranslator {
+    fn batch_segment_separator(&self) -> Option<&'static str> { Some(" ||| ") }
+
     fn translate(
         &self,
         text: &str,

@@ -73,6 +73,19 @@ impl Translator for OpenAiTranslator {
         target: &LanguageTag,
         context_hint: Option<&str>,
     ) -> anyhow::Result<String> {
+        self.translate_with_guidance(text, source, target, context_hint, "")
+    }
+
+    fn supports_glossary_guidance(&self) -> bool { true }
+
+    fn translate_with_guidance(
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+        glossary_guidance: &str,
+    ) -> anyhow::Result<String> {
         if self.base_url.is_empty() {
             return Err(anyhow::anyhow!(
                 "Custom OpenAI Base URL is empty".to_string(),
@@ -85,6 +98,7 @@ impl Translator for OpenAiTranslator {
             target,
             self.behavior.as_ref(),
             context_hint,
+            glossary_guidance,
         );
         let temp = llm_shared_utilities::get_temperature(self.behavior.as_ref(), 0.3);
         let max_tokens = llm_shared_utilities::estimate_max_tokens(text);

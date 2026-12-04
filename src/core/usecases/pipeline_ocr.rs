@@ -29,6 +29,11 @@ pub fn perform_ocr(
     img_proc_cfg: &ImageProcessingSettings,
     jp_merge_vertical: bool,
 ) -> anyhow::Result<OcrOutput> {
+    crate::core::usecases::image_processing_usecase::validate_source_size(frame.width, frame.height)
+        .map_err(anyhow::Error::msg)?;
+    let detection_started = std::time::Instant::now();
+    let mut processing_time = std::time::Duration::ZERO;
+    let mut recognition_time = std::time::Duration::ZERO;
     let mut detection_boxes = Vec::new();
     let mut grouped_ocr_lines = Vec::new();
     let mut detection_successful = false;
@@ -79,6 +84,7 @@ pub fn perform_ocr(
     }
 
     let yolo_bubbles = detection_boxes.clone();
+    let detection_time = detection_started.elapsed();
 
     // Standard detection behavior (Crop & OCR)
     if detection_successful {
@@ -92,10 +98,13 @@ pub fn perform_ocr(
                 .saturating_sub(crop_y);
 
             if crop_w >= 5 && crop_h >= 5 {
+                crate::core::usecases::image_processing_usecase::validate_output_size(crop_w, crop_h, img_proc_cfg)
+                    .map_err(anyhow::Error::msg)?;
                 let cropped_frame = crate::core::usecases::image_processing_usecase::crop_frame(
                     frame, crop_x, crop_y, crop_w, crop_h,
                 );
 
+                let processing_started = std::time::Instant::now();
                 let (proc_data, proc_w, proc_h) =
                     crate::core::usecases::image_processing_usecase::process_image_for_ocr(
                         &cropped_frame.data,
@@ -103,25 +112,28 @@ pub fn perform_ocr(
                         cropped_frame.height,
                         img_proc_cfg,
                     );
+                processing_time += processing_started.elapsed();
                 let mut processed_crop = cropped_frame.clone();
                 processed_crop.data = std::sync::Arc::new(proc_data);
                 processed_crop.width = proc_w;
                 processed_crop.height = proc_h;
 
-                match ocr_engine.recognize_lines_with_lang(processed_crop, source_lang) {
+                let recognition_started = std::time::Instant::now();
+                let recognition = ocr_engine.recognize_lines_with_scale(processed_crop, source_lang, img_proc_cfg.resize_scale);
+                recognition_time += recognition_started.elapsed();
+                match recognition {
                     Ok((mut lines, lang_opt)) => {
                         if !lines.is_empty() && detected_ocr_lang.is_none() {
                             detected_ocr_lang = lang_opt;
                         }
                         let mut current_group = Vec::new();
-                        let scale = img_proc_cfg.resize_scale;
+                        let scale_x = proc_w as f32 / crop_w as f32;
+                        let scale_y = proc_h as f32 / crop_h as f32;
                         for line in &mut lines {
-                            if (scale - 1.0).abs() > 0.01 {
-                                line.x /= scale;
-                                line.y /= scale;
-                                line.w /= scale;
-                                line.h /= scale;
-                            }
+                            line.x /= scale_x;
+                            line.y /= scale_y;
+                            line.w /= scale_x;
+                            line.h /= scale_y;
                             line.x += crop_x as f32;
                             line.y += crop_y as f32;
                             line.bubble_idx = Some(b_idx);
@@ -141,7 +153,10 @@ pub fn perform_ocr(
 
     // Fall back to the full frame when no speech bubbles are detected.
     if !detection_successful {
+        crate::core::usecases::image_processing_usecase::validate_output_size(frame.width, frame.height, img_proc_cfg)
+            .map_err(anyhow::Error::msg)?;
         // Perform Image pre-processing IN-PLACE on frame
+        let processing_started = std::time::Instant::now();
         let (proc_data, proc_w, proc_h) =
             crate::core::usecases::image_processing_usecase::process_image_for_ocr(
                 &frame.data,
@@ -149,24 +164,27 @@ pub fn perform_ocr(
                 frame.height,
                 img_proc_cfg,
             );
+        processing_time += processing_started.elapsed();
         let mut processed_frame = frame.clone();
         processed_frame.data = std::sync::Arc::new(proc_data);
         processed_frame.width = proc_w;
         processed_frame.height = proc_h;
 
-        match ocr_engine.recognize_lines_with_lang(processed_frame, source_lang) {
+        let recognition_started = std::time::Instant::now();
+        let recognition = ocr_engine.recognize_lines_with_scale(processed_frame, source_lang, img_proc_cfg.resize_scale);
+        recognition_time += recognition_started.elapsed();
+        match recognition {
             Ok((mut lines, lang_opt)) => {
                 if !lines.is_empty() && detected_ocr_lang.is_none() {
                     detected_ocr_lang = lang_opt;
                 }
-                if (img_proc_cfg.resize_scale - 1.0).abs() > 0.01 {
-                    let scale = img_proc_cfg.resize_scale;
-                    for line in &mut lines {
-                        line.x /= scale;
-                        line.y /= scale;
-                        line.w /= scale;
-                        line.h /= scale;
-                    }
+                let scale_x = proc_w as f32 / frame.width as f32;
+                let scale_y = proc_h as f32 / frame.height as f32;
+                for line in &mut lines {
+                    line.x /= scale_x;
+                    line.y /= scale_y;
+                    line.w /= scale_x;
+                    line.h /= scale_y;
                 }
 
                 if !lines.is_empty() {
@@ -179,6 +197,7 @@ pub fn perform_ocr(
         }
     }
 
+    tracing::debug!(detection_ms = detection_time.as_millis(), image_processing_ms = processing_time.as_millis(), recognition_ms = recognition_time.as_millis(), bubbles = yolo_bubbles.len(), "OCR stages completed");
     Ok((
         grouped_ocr_lines,
         yolo_bubbles,
@@ -221,5 +240,17 @@ mod tests {
         assert_eq!(groups[0][0].text, "text");
         assert!(boxes.is_empty());
         assert!(perform_ocr(&frame, &engine, None, None, TextDetectorMode::YoloBubble, &settings, false).is_err());
+    }
+
+    #[test]
+    fn odd_sized_scaled_frame_maps_ocr_bounds_back_to_source() {
+        let frame = FrameRgba { width: 21, height: 11, data: Arc::new(vec![255; 21 * 11 * 4]) };
+        let engine: Arc<dyn OcrEngine> = Arc::new(StubOcr);
+        for scale in [0.5, 1.0, 2.0, 4.0] {
+            let settings = ImageProcessingSettings { resize_scale: scale, ..Default::default() };
+            let (groups, _, _) = perform_ocr(&frame, &engine, None, None, TextDetectorMode::None, &settings, false).unwrap();
+            assert!((groups[0][0].w - 21.0).abs() < 0.01);
+            assert!((groups[0][0].h - 11.0).abs() < 0.01);
+        }
     }
 }

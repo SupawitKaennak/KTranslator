@@ -318,6 +318,36 @@ pub fn parse_translation_response(raw: &str, expected_count: usize) -> Vec<Strin
     result
 }
 
+/// Parse only responses that can be assigned to every requested segment.
+/// A partial or ambiguous response must be retried, not padded or shifted.
+pub fn parse_aligned_translation(raw: &str, expected_count: usize) -> Option<Vec<String>> {
+    if expected_count == 0 { return Some(Vec::new()); }
+    let raw = raw.trim();
+    if raw.is_empty() { return None; }
+    if expected_count == 1 { return Some(vec![raw.to_owned()]); }
+    if raw.contains(LINE_SEPARATOR) {
+        let parts: Vec<String> = raw.split(LINE_SEPARATOR).map(|s| s.trim().to_owned()).collect();
+        return (parts.len() == expected_count && parts.iter().all(|s| !s.is_empty())).then_some(parts);
+    }
+    static NUMBERED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[ \t]*(?:\*\*)?(?:\[(\d+)\]|(\d+)[.):-])(?:\*\*)?[ \t]+(.+?)\s*$").unwrap()
+    });
+    let lines: Vec<_> = raw.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    let matches: Vec<_> = lines.iter().filter_map(|line| NUMBERED.captures(line)).collect();
+    if !matches.is_empty() {
+        if matches.len() != lines.len() || matches.len() != expected_count { return None; }
+        let mut result = vec![String::new(); expected_count];
+        for caps in matches {
+            let index = caps.get(1).or_else(|| caps.get(2))?.as_str().parse::<usize>().ok()?;
+            if index == 0 || index > expected_count || !result[index - 1].is_empty() { return None; }
+            result[index - 1] = caps.get(3)?.as_str().trim().to_owned();
+            if result[index - 1].is_empty() { return None; }
+        }
+        return Some(result);
+    }
+    (lines.len() == expected_count).then(|| lines.into_iter().map(str::to_owned).collect())
+}
+
 #[cfg(test)]
 mod response_tests {
     use super::parse_translation_response;
@@ -325,5 +355,16 @@ mod response_tests {
     #[test]
     fn single_dialogue_keeps_every_translation_line() {
         assert_eq!(parse_translation_response("บรรทัดแรก\nบรรทัดต่อไป", 1), vec!["บรรทัดแรก\nบรรทัดต่อไป"]);
+    }
+
+    #[test]
+    fn aligned_parser_rejects_missing_duplicate_and_extra_segments() {
+        use super::parse_aligned_translation as parse;
+        assert_eq!(parse("first|||second", 2), Some(vec!["first".into(), "second".into()]));
+        assert_eq!(parse("2. second\n1. first", 2), Some(vec!["first".into(), "second".into()]));
+        assert!(parse("1. first\n3. third", 3).is_none());
+        assert!(parse("1. first\n1. duplicate", 2).is_none());
+        assert!(parse("one merged result", 2).is_none());
+        assert!(parse("one|||two|||three", 2).is_none());
     }
 }

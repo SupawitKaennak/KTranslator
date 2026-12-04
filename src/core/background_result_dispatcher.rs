@@ -1,5 +1,5 @@
 use crate::core::{
-    pipeline_execution_result::BgResult,
+    pipeline_execution_result::{BgResult, WorkerMessage},
     ports::OcrTextLine,
     region_slot_state::{AppModel, PendingStableResult, RegionSlot, SlotRuntimeState},
 };
@@ -27,15 +27,20 @@ pub struct ResultDispatcher;
 
 impl ResultDispatcher {
     pub fn process_results(
-        bg_rx: &mpsc::Receiver<BgResult>,
+        bg_rx: &mpsc::Receiver<WorkerMessage>,
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
         settings: &crate::infrastructure::settings::Settings,
     ) -> bool {
         let mut processed_any = false;
-        while let Ok(result) = bg_rx.try_recv() {
+        while let Ok(message) = bg_rx.try_recv() {
             processed_any = true;
+            let Some(index) = slots_runtime.iter().position(|runtime| runtime.active_task == Some(message.task_id)) else {
+                continue;
+            };
+            let mut result = message.result;
+            result.set_slot_idx(index);
             let (result_slot, version, is_status) = match &result {
                 BgResult::Done { slot_idx, language_version, .. }
                 | BgResult::Unchanged { slot_idx, language_version }
@@ -54,10 +59,15 @@ impl ResultDispatcher {
                             runtime.busy_since_ms = 0;
                             runtime.processing = false;
                             runtime.active_version = None;
+                            runtime.active_task = None;
                         }
                     }
                 }
                 continue;
+            }
+            if !is_status {
+                slots_runtime[index].active_task = None;
+                slots_runtime[index].active_version = None;
             }
             match result {
                 BgResult::Done {
@@ -653,6 +663,7 @@ mod tests {
         usecases::error_handler::ErrorHandler,
     };
     use crate::infrastructure::settings::Settings;
+    use crate::core::pipeline_execution_result::WorkerSender;
 
     #[test]
     fn stale_ocr_result_releases_only_its_own_worker() {
@@ -661,7 +672,9 @@ mod tests {
         let mut runtime = vec![SlotRuntimeState::new()];
         runtime[0].busy = true;
         runtime[0].active_version = Some(1);
+        runtime[0].active_task = Some(1);
         let (tx, rx) = mpsc::channel();
+        let tx = WorkerSender::new(tx, 1);
         let errors = ErrorHandler::new();
         tx.send(BgResult::Error { slot_idx: 0, language_version: 1, err: "old engine error".into() }).unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
@@ -670,6 +683,7 @@ mod tests {
 
         runtime[0].busy = true;
         runtime[0].active_version = Some(2);
+        runtime[0].active_task = Some(2);
         tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 1 }).unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(runtime[0].busy);
@@ -677,14 +691,38 @@ mod tests {
     }
 
     #[test]
+    fn task_identity_survives_region_removal_and_rejects_removed_work() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        runtime[0].active_task = Some(22);
+        runtime[0].active_version = Some(0);
+        let (tx, rx) = mpsc::channel();
+        let errors = ErrorHandler::new();
+        let old = WorkerSender::new(tx.clone(), 11);
+        let current = WorkerSender::new(tx, 22);
+        old.send(BgResult::Error { slot_idx: 0, language_version: 0, err: "removed".into() }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
+        assert!(runtime[0].busy);
+        assert_eq!(runtime[0].error_streak, 0);
+        // The surviving worker was launched for index 1 before index 0 was removed.
+        current.send(BgResult::Unchanged { slot_idx: 1, language_version: 0 }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
+        assert!(!runtime[0].busy);
+        assert_eq!(runtime[0].active_task, None);
+    }
+
+    #[test]
     fn stability_threshold_gt_one_promotes_pending_on_unchanged() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].active_task = Some(1);
         let err_handler = ErrorHandler::new();
         let mut settings = Settings::default();
         settings.realtime.stability_threshold_frames = 2;
 
         let (tx, rx) = mpsc::channel();
+        let tx = WorkerSender::new(tx, 1);
         let line = OcrTextLine {
             text: "Hello".to_string(),
             x: 10.0,
@@ -713,6 +751,7 @@ mod tests {
         assert!(runtime[0].pending_result.is_some());
 
         // Frame 2 hits Unchanged -> promotes pending result immediately.
+        runtime[0].active_task = Some(1);
         tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 0 }).unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &err_handler, &settings);
 
@@ -727,9 +766,11 @@ mod tests {
     fn cache_hit_syncs_persistent_lines_and_ocr_state() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].active_task = Some(1);
         let err_handler = ErrorHandler::new();
         let settings = Settings::default();
         let (tx, rx) = mpsc::channel();
+        let tx = WorkerSender::new(tx, 1);
 
         let new_line = OcrTextLine {
             text: "Cached".to_string(),

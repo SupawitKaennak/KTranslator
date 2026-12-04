@@ -3,6 +3,33 @@ use crate::infrastructure::settings::{ImageProcessingSettings, MorphologyOp};
 use std::cell::RefCell;
 use std::thread_local;
 
+/// Bound the allocation of each preprocessed OCR image (RGBA, plus filter buffers).
+pub const MAX_PROCESSED_PIXELS: u64 = 32_000_000;
+
+pub fn validate_source_size(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("Invalid image dimensions".into());
+    }
+    if (width as u64).saturating_mul(height as u64) > MAX_PROCESSED_PIXELS {
+        return Err(format!("Source image is {width}x{height}, exceeding the 32 million pixel limit. Select a smaller region."));
+    }
+    Ok(())
+}
+
+pub fn validate_output_size(width: u32, height: u32, config: &ImageProcessingSettings) -> Result<(), String> {
+    let scale = config.resize_scale;
+    validate_source_size(width, height)?;
+    if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
+        return Err("Invalid image resize scale".into());
+    }
+    let w = ((width as f64 * scale as f64).max(1.0)) as u64;
+    let h = ((height as f64 * scale as f64).max(1.0)) as u64;
+    if w.saturating_mul(h) > MAX_PROCESSED_PIXELS {
+        return Err(format!("Processed image would be {w}x{h}, exceeding the 32 million pixel limit. Select a smaller region or reduce upscale."));
+    }
+    Ok(())
+}
+
 pub fn crop_frame(frame: &FrameRgba, x: u32, y: u32, w: u32, h: u32) -> FrameRgba {
     let mut data = Vec::with_capacity((w * h * 4) as usize);
     for row in y..(y + h) {
@@ -155,13 +182,15 @@ pub fn process_image_for_ocr(
 
         let mut integral = vec![0u32; (w + 1) * (h + 1)];
         for y in 0..h {
-            let mut row_sum = 0;
+            let mut row_sum = 0u32;
             let row_idx = y * w;
             let int_row_idx = y * (w + 1);
             let next_int_row_idx = (y + 1) * (w + 1);
             for x in 0..w {
-                row_sum += buf_a[(row_idx + x) * 4] as u32;
-                integral[next_int_row_idx + x + 1] = row_sum + integral[int_row_idx + x + 1];
+                // Integral values can wrap for large images; local windows are
+                // much smaller than u32::MAX, so modular subtraction is exact.
+                row_sum = row_sum.wrapping_add(buf_a[(row_idx + x) * 4] as u32);
+                integral[next_int_row_idx + x + 1] = row_sum.wrapping_add(integral[int_row_idx + x + 1]);
             }
         }
 
@@ -179,9 +208,9 @@ pub fn process_image_for_ocr(
                 let i_w = w + 1;
 
                 let sum = integral[i_y_max * i_w + i_x_max]
-                    - integral[y_min * i_w + i_x_max]
-                    - integral[i_y_max * i_w + x_min]
-                    + integral[y_min * i_w + x_min];
+                    .wrapping_sub(integral[y_min * i_w + i_x_max])
+                    .wrapping_sub(integral[i_y_max * i_w + x_min])
+                    .wrapping_add(integral[y_min * i_w + x_min]);
 
                 let count = (x_max - x_min + 1) * (y_max - y_min + 1);
                 let avg = (sum / count as u32) as u8;
@@ -306,25 +335,26 @@ pub fn process_image_for_ocr(
         let orig_w = width as usize;
         let orig_h = height as usize;
         let inv_scale = 1.0 / config.resize_scale;
+        let x_weights: Vec<_> = (0..final_w).map(|x| {
+            let fx = (x as f32 * inv_scale).min((orig_w - 1) as f32);
+            let x0 = fx as usize;
+            let wx = fx - x0 as f32;
+            (x0, (x0 + 1).min(orig_w - 1), wx, 1.0 - wx)
+        }).collect();
         for y in 0..final_h {
             let fy = (y as f32 * inv_scale).min((orig_h - 1) as f32);
             let y0 = fy as usize;
             let y1 = (y0 + 1).min(orig_h - 1);
             let wy = fy - y0 as f32;
             let wy_inv = 1.0 - wy;
-            for x in 0..final_w {
-                let fx = (x as f32 * inv_scale).min((orig_w - 1) as f32);
-                let x0 = fx as usize;
-                let x1 = (x0 + 1).min(orig_w - 1);
-                let wx = fx - x0 as f32;
-                let wx_inv = 1.0 - wx;
+            for (x, &(x0, x1, wx, wx_inv)) in x_weights.iter().enumerate() {
 
                 let i00 = (y0 * orig_w + x0) * 4;
                 let i10 = (y0 * orig_w + x1) * 4;
                 let i01 = (y1 * orig_w + x0) * 4;
                 let i11 = (y1 * orig_w + x1) * 4;
 
-                let dst_idx = ((y * final_w + x) * 4) as usize;
+                let dst_idx = (y as usize * final_w as usize + x) * 4;
                 for c in 0..4 {
                     let v = buf_a[i00 + c] as f32 * wx_inv * wy_inv
                         + buf_a[i10 + c] as f32 * wx * wy_inv
@@ -437,6 +467,8 @@ pub fn process_image_for_ocr(
                 chunk[3] = 255;
             }
 
+            let cx = w as f32 / 2.0;
+            let cy = h as f32 / 2.0;
             for dy in 0..h {
                 for dx in 0..w {
                     let fx = cos_a * (dx as f32 - cx) + sin_a * (dy as f32 - cy) + cx;
@@ -473,10 +505,35 @@ pub fn process_image_for_ocr(
         }
     }
 
-    let result = (buf_a.clone(), final_w, final_h);
-    // Store buffers for next call
+    // Move the output to the caller; retaining two full-size buffers per worker
+    // while also cloning the result triples memory use at high upscale factors.
     REUSE_BUFFERS.with(|bufs| {
-        *bufs.borrow_mut() = (Some(buf_a), Some(buf_b));
+        const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
+        *bufs.borrow_mut() = (None, (buf_b.capacity() <= MAX_RETAINED_BYTES).then_some(buf_b));
     });
-    result
+    (buf_a, final_w, final_h)
+}
+
+#[cfg(test)]
+mod performance_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unbounded_or_invalid_output_sizes() {
+        let mut config = ImageProcessingSettings { resize_scale: 4.0, ..Default::default() };
+        assert!(validate_output_size(800, 450, &config).is_ok());
+        assert!(validate_output_size(1920, 1080, &config).is_err());
+        config.resize_scale = f32::NAN;
+        assert!(validate_output_size(400, 200, &config).is_err());
+        assert!(validate_output_size(0, 200, &ImageProcessingSettings::default()).is_err());
+    }
+
+    #[test]
+    fn adaptive_threshold_handles_windows_away_from_origin() {
+        let config = ImageProcessingSettings { adaptive_threshold: true, ..Default::default() };
+        let input = vec![255; 64 * 64 * 4];
+        let (output, width, height) = process_image_for_ocr(&input, 64, 64, &config);
+        assert_eq!((width, height), (64, 64));
+        assert!(output.chunks_exact(4).all(|pixel| pixel == [255, 255, 255, 255]));
+    }
 }
