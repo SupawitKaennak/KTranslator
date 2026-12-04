@@ -1,6 +1,8 @@
 pub mod application;
 pub mod application_initializer;
 pub mod application_services;
+#[cfg(target_os = "windows")]
+mod alpha_overlay_presenter;
 pub mod components;
 mod font_loader_setup;
 pub mod i18n;
