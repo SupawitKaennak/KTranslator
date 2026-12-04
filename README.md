@@ -119,7 +119,7 @@ cargo build --release
 <a name="english"></a>
 ## English
 
-KTranslator V2 is a Windows screen translation application written in Rust. It uses egui for its interface and Windows OCR or ONNX models to recognize text before sending it to the selected translation provider.
+KTranslator is a Windows screen translation application written in Rust. It uses egui for its interface and Windows OCR or ONNX models to recognize text before sending it to the selected translation provider.
 
 ### Capabilities
 - **Region-Based Capture**: Users can draw bounding boxes on the screen to specify the capture area. These boxes can be resized and moved in real time. The software includes an Overlay Mode to render translated text directly over the original screen contents.
@@ -202,7 +202,7 @@ The executable is written to `target/release/ktranslator.exe`. You can also use 
 - **NLP:** wordninja, Thai word segmentation logic
 
 ### โครงการและข้อมูลอ้างอิงที่ใช้งาน (References)
-โปรแกรม KTranslator V2 มีการเรียกใช้ชุดข้อมูล เครื่องมือ และโมเดลจากโครงการต่อไปนี้:
+โปรแกรม KTranslator มีการเรียกใช้ชุดข้อมูล เครื่องมือ และโมเดลจากโครงการต่อไปนี้:
 - **egui / eframe**: เฟรมเวิร์กสำหรับสร้างอินเตอร์เฟซผู้ใช้เขียนด้วยภาษา Rust พัฒนาโดย Emil Ernerfeldt
 - **ONNX Runtime (ort crate)**: รันไทม์ข้ามแพลตฟอร์มสำหรับรันโมเดลปัญญาประดิษฐ์ พัฒนาโดย Microsoft
 - **PaddleOCR**: ชุดโมเดลตรวจจับและจำแนกอักษร พัฒนาโดย PaddlePaddle (Baidu)
@@ -213,7 +213,7 @@ The executable is written to `target/release/ktranslator.exe`. You can also use 
 - **windows-capture**: ไลบรารีสำหรับ Windows Graphics Capture
 
 ### References and Acknowledgements
-KTranslator V2 utilizes tools, models, and libraries from the following projects:
+KTranslator utilizes tools, models, and libraries from the following projects:
 - **egui / eframe**: Graphical user interface framework for Rust, created by Emil Ernerfeldt.
 - **ONNX Runtime (ort crate)**: A cross-platform machine learning accelerator developed by Microsoft.
 - **PaddleOCR**: Deep learning optical character recognition toolkits developed by PaddlePaddle (Baidu).
