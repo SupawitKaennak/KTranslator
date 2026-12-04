@@ -1,9 +1,11 @@
+# KTranslator
+[ภาษาไทย (Thai)](#thai) | [English](#english)
+
+<hr>
 <p align="center">
   <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
 </p>
-
-# KTranslator
-[ภาษาไทย (Thai)](#thai) | [English](#english)
+<hr>
 
 <img width="2245" height="1169" alt="{14E20CD6-4796-44B9-A21E-F490F769EF4C}" src="https://github.com/user-attachments/assets/ace93af7-76d5-4111-a88a-0465e0e346cc" /><br>
 <img width="2245" height="1169" alt="{CB32388A-95A4-4669-BD83-F3F1FD8C83FF}" src="https://github.com/user-attachments/assets/800453ff-888a-4630-8f55-4d9b6b8de1ce" /><br>
