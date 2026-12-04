@@ -214,8 +214,12 @@ pub fn render_live_frame_viewport(
                 painter.rect_filled(full, 0.0, egui::Color32::TRANSPARENT);
             }
 
-            // Keep polling so we can detect mouse entering/leaving
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            // Poll less often while the cursor is outside; keep resize feedback
+            // responsive even if the pointer leaves the frame during a drag.
+            let resize_id = egui::Id::new(("live_resize_drag", slot_idx));
+            let resizing = ctx.data(|d| d.get_temp::<ResizeDrag>(resize_id).is_some());
+            let poll_ms = if is_hovered || resizing { 30 } else { 120 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(poll_ms));
 
             let accent = egui::Color32::from_rgb(0, 255, 128);
 
@@ -231,7 +235,6 @@ pub fn render_live_frame_viewport(
 
             // Calculate corner resizing ourselves: native window dragging can enforce
             // a larger tracking minimum than the capture region's 32x24 pixels.
-            let resize_id = egui::Id::new(("live_resize_drag", slot_idx));
             let pointer = ctx.input(|i| i.pointer.latest_pos());
             let pressed_at = ctx.input(|i| i.events.iter().find_map(|event| match event {
                 egui::Event::PointerButton {
@@ -413,9 +416,16 @@ pub fn render_live_frame_viewport(
                 let last_hide = ctx.data(|d| d.get_temp::<bool>(last_hide_id));
 
                 if raw != cached || last_hide != Some(current_hide) {
-                    crate::infrastructure::win32::apply_overlay_attributes(raw, current_hide);
                     hwnd_cache.store(raw, std::sync::atomic::Ordering::Relaxed);
-                    ctx.data_mut(|d| d.insert_temp(last_hide_id, current_hide));
+                    if crate::infrastructure::win32::apply_overlay_attributes(raw, current_hide) {
+                        ctx.data_mut(|d| {
+                            d.insert_temp(last_hide_id, current_hide);
+                            // Applying the window style resets alpha to 255.
+                            d.remove::<u8>(egui::Id::new(("last_alpha", slot_idx)));
+                        });
+                    } else {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                    }
                 }
 
                 let alpha = if is_hovered { 120 } else { 255 };

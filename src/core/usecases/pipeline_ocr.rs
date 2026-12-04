@@ -72,6 +72,7 @@ pub fn perform_ocr(
                                     y: b.y1,
                                     w: b.x2 - b.x1,
                                     h: b.y2 - b.y1,
+                                    quad: None,
                                     bubble_idx: None,
                                 });
                             }
@@ -130,12 +131,7 @@ pub fn perform_ocr(
                         let scale_x = proc_w as f32 / crop_w as f32;
                         let scale_y = proc_h as f32 / crop_h as f32;
                         for line in &mut lines {
-                            line.x /= scale_x;
-                            line.y /= scale_y;
-                            line.w /= scale_x;
-                            line.h /= scale_y;
-                            line.x += crop_x as f32;
-                            line.y += crop_y as f32;
+                            line.remap(scale_x, scale_y, crop_x as f32, crop_y as f32);
                             line.bubble_idx = Some(b_idx);
                             current_group.push(line.clone());
                         }
@@ -181,10 +177,7 @@ pub fn perform_ocr(
                 let scale_x = proc_w as f32 / frame.width as f32;
                 let scale_y = proc_h as f32 / frame.height as f32;
                 for line in &mut lines {
-                    line.x /= scale_x;
-                    line.y /= scale_y;
-                    line.w /= scale_x;
-                    line.h /= scale_y;
+                    line.remap(scale_x, scale_y, 0.0, 0.0);
                 }
 
                 if !lines.is_empty() {
@@ -197,7 +190,7 @@ pub fn perform_ocr(
         }
     }
 
-    tracing::debug!(detection_ms = detection_time.as_millis(), image_processing_ms = processing_time.as_millis(), recognition_ms = recognition_time.as_millis(), bubbles = yolo_bubbles.len(), "OCR stages completed");
+    tracing::info!(detection_ms = detection_time.as_millis(), image_processing_ms = processing_time.as_millis(), recognition_ms = recognition_time.as_millis(), bubbles = yolo_bubbles.len(), lines = grouped_ocr_lines.iter().map(Vec::len).sum::<usize>(), "OCR stage timing");
     Ok((
         grouped_ocr_lines,
         yolo_bubbles,

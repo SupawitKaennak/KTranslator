@@ -48,7 +48,8 @@ impl ResultDispatcher {
                 | BgResult::WaitingDebounce { slot_idx, language_version }
                 | BgResult::CacheHit { slot_idx, language_version, .. }
                 | BgResult::Error { slot_idx, language_version, .. } => (*slot_idx, *language_version, false),
-                BgResult::StatusUpdate { slot_idx, language_version, .. } => (*slot_idx, *language_version, true),
+                BgResult::StatusUpdate { slot_idx, language_version, .. }
+                | BgResult::OcrPreview { slot_idx, language_version, .. } => (*slot_idx, *language_version, true),
             };
             let current = model_arc.lock().slots.get(result_slot).map(|slot| slot.language_version);
             if current != Some(version) {
@@ -132,6 +133,12 @@ impl ResultDispatcher {
                 BgResult::StatusUpdate { slot_idx, status, .. } => {
                     Self::handle_status_update(slots_runtime, slot_idx, status);
                 }
+                BgResult::OcrPreview { slot_idx, ocr_text, .. } => {
+                    if let Some(slot) = model_arc.lock().slots.get_mut(slot_idx) {
+                        slot.pending_translation = !ocr_text.trim().is_empty();
+                        slot.pending_text = ocr_text;
+                    }
+                }
                 BgResult::Error {
                     slot_idx,
                     language_version,
@@ -162,6 +169,13 @@ impl ResultDispatcher {
                 || (a.y - b.y).abs() > SCROLL_SHIFT_PX
                 || (a.w - b.w).abs() > SCROLL_SHIFT_PX
                 || (a.h - b.h).abs() > SCROLL_SHIFT_PX
+                || match (a.quad, b.quad) {
+                    (Some(a), Some(b)) => a.iter().zip(b.iter()).any(|(a, b)| {
+                        (a[0] - b[0]).abs() > SCROLL_SHIFT_PX || (a[1] - b[1]).abs() > SCROLL_SHIFT_PX
+                    }),
+                    (None, None) => false,
+                    _ => true,
+                }
         };
         if old_lines.len() != new_lines.len() || old_bubbles.len() != new_bubbles.len() {
             return true;
@@ -203,6 +217,8 @@ impl ResultDispatcher {
         yolo_bubbles: Vec<OcrTextLine>,
         detected_source_lang: Option<String>,
     ) {
+        slot.pending_text.clear();
+        slot.pending_translation = false;
         runtime.last_seen_text_at_ms = now;
         runtime.last_detected_source_lang = detected_source_lang.clone();
         runtime.status = Self::format_ready_status(
@@ -308,6 +324,8 @@ impl ResultDispatcher {
             let realtime = &settings.realtime;
 
             if new_ocr.is_empty() {
+                slot.pending_text.clear();
+                slot.pending_translation = false;
                 runtime.pending_result = None;
                 // ── Persistence Check ──
                 if now < runtime.last_seen_text_at_ms + realtime.subtitle_persistence_ms {
@@ -537,6 +555,8 @@ impl ResultDispatcher {
             runtime.pending_result = None;
             runtime.last_hash = frame_hash;
             runtime.last_stable_ocr_text = ocr_text.trim().to_string();
+            slot.pending_text.clear();
+            slot.pending_translation = false;
             runtime.identical_frames_count = settings.realtime.stability_threshold_frames.max(1);
             runtime.last_seen_text_at_ms = now;
 
@@ -588,6 +608,7 @@ impl ResultDispatcher {
             runtime.busy_since_ms = 0;
             runtime.processing = false;
             runtime.status = "Error".to_string();
+            slot.pending_translation = false;
             runtime.error_streak = runtime.error_streak.saturating_add(1);
 
             let is_rate_limit =
@@ -666,6 +687,53 @@ mod tests {
     use crate::core::pipeline_execution_result::WorkerSender;
 
     #[test]
+    fn preview_is_nonterminal_and_old_translation_is_not_reassigned() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        {
+            let mut m = model.lock();
+            m.slots[0].language_version = 2;
+            m.slots[0].last_ocr_text = "old".into();
+            m.slots[0].last_translation = "old translation".into();
+        }
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        runtime[0].active_task = Some(7);
+        runtime[0].active_version = Some(2);
+        let (tx, rx) = mpsc::channel();
+        let tx = WorkerSender::new(tx, 7);
+        let errors = ErrorHandler::new();
+        let settings = Settings::default();
+
+        tx.send(BgResult::OcrPreview { slot_idx: 0, language_version: 1, ocr_text: "stale".into() }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
+        assert!(model.lock().slots[0].pending_text.is_empty());
+        assert_eq!(runtime[0].active_task, Some(7));
+
+        tx.send(BgResult::OcrPreview { slot_idx: 0, language_version: 2, ocr_text: "new".into() }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
+        {
+            let m = model.lock();
+            assert_eq!(m.slots[0].pending_text, "new");
+            assert!(m.slots[0].pending_translation);
+            assert_eq!(m.slots[0].last_translation, "old translation");
+            assert_eq!(m.slots[0].last_ocr_text, "old");
+        }
+        assert!(runtime[0].busy);
+        assert_eq!(runtime[0].active_task, Some(7));
+
+        tx.send(BgResult::Done { slot_idx: 0, language_version: 2, ocr_text: "new".into(),
+            translated: "new translation".into(), frame_hash: 42,
+            ocr_lines: vec![], trans_lines: vec!["new translation".into()], yolo_bubbles: vec![], detected_source_lang: None }).unwrap();
+        ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
+        let m = model.lock();
+        assert!(m.slots[0].pending_text.is_empty());
+        assert!(!m.slots[0].pending_translation);
+        assert_eq!(m.slots[0].last_ocr_text, "new");
+        assert_eq!(m.slots[0].last_translation, "new translation");
+        assert!(!runtime[0].busy);
+    }
+
+    #[test]
     fn stale_ocr_result_releases_only_its_own_worker() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         model.lock().slots[0].language_version = 2;
@@ -729,6 +797,7 @@ mod tests {
             y: 20.0,
             w: 100.0,
             h: 25.0,
+            quad: None,
             bubble_idx: None,
         };
 
@@ -778,6 +847,7 @@ mod tests {
             y: 120.0,
             w: 60.0,
             h: 20.0,
+            quad: None,
             bubble_idx: None,
         };
         tx.send(BgResult::CacheHit {
@@ -802,9 +872,9 @@ mod tests {
 
     #[test]
     fn has_layout_shifted_detects_second_line_or_bubble_movement() {
-        let l1 = OcrTextLine { text: "A".into(), x: 10.0, y: 10.0, w: 40.0, h: 20.0, bubble_idx: None };
-        let l2 = OcrTextLine { text: "B".into(), x: 10.0, y: 40.0, w: 50.0, h: 20.0, bubble_idx: None };
-        let l2_moved = OcrTextLine { text: "B".into(), x: 10.0, y: 55.0, w: 50.0, h: 20.0, bubble_idx: None };
+        let l1 = OcrTextLine { text: "A".into(), x: 10.0, y: 10.0, w: 40.0, h: 20.0, ..Default::default() };
+        let l2 = OcrTextLine { text: "B".into(), x: 10.0, y: 40.0, w: 50.0, h: 20.0, ..Default::default() };
+        let l2_moved = OcrTextLine { text: "B".into(), x: 10.0, y: 55.0, w: 50.0, h: 20.0, ..Default::default() };
 
         assert!(!ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2.clone()], &[], &[]));
         assert!(ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2_moved], &[], &[]));

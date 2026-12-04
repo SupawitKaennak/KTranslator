@@ -295,7 +295,7 @@ pub fn render_tab_performance(
             ui.horizontal(|ui| {
                 if ui
                     .add(
-                        egui::Slider::new(&mut settings.realtime.debounce_timeout_ms, 50..=1000)
+                        egui::Slider::new(&mut settings.realtime.debounce_timeout_ms, 0..=1000)
                             .step_by(50.0)
                             .text("ms"),
                     )
@@ -304,7 +304,7 @@ pub fn render_tab_performance(
                     manual_change = true;
                 }
                 ui.label(
-                    egui::RichText::new("Wait before OCR/Translation (lower = faster, higher = fewer calls)")
+                    egui::RichText::new("Wait before OCR (0 = immediate; higher = fewer calls)")
                         .small()
                         .color(egui::Color32::GRAY),
                 );

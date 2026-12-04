@@ -130,11 +130,14 @@ pub fn show_settings_window(
         .iter()
         .find_map(|slot| slot.last_frame.lock().clone());
 
+    let previews: Vec<String> = model_inner.lock().slots.iter().map(|slot| slot.pending_text.clone()).collect();
     let debug_infos: Vec<SlotDebugInfo> = viewport_data.slots_runtime
         .iter()
-        .map(|slot| SlotDebugInfo {
+        .enumerate()
+        .map(|(index, slot)| SlotDebugInfo {
             status: slot.status.clone(),
-            ocr_text: slot.last_stable_ocr_text.clone(),
+            ocr_text: previews.get(index).filter(|text| !text.trim().is_empty())
+                .cloned().unwrap_or_else(|| slot.last_stable_ocr_text.clone()),
             identical_frames: slot.identical_frames_count,
             ocr_lines_count: slot.persistent_ocr_lines.lock().len(),
             trans_lines_count: slot.persistent_trans_lines.lock().len(),

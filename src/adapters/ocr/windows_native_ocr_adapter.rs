@@ -297,6 +297,13 @@ impl WindowsOcr {
                 .into_future(),
         )
         .map_err(|e| anyhow::anyhow!(format!("WinRT error: {:?}", e)))?;
+        // Windows reports word boxes in its deskewed image coordinates and a
+        // single clockwise angle around the image centre, if it can detect one.
+        let angle = result.TextAngle().ok().and_then(|value| value.Value().ok())
+            .filter(|value| value.is_finite()).unwrap_or(0.0) as f32;
+        let center = if angle.abs() > 0.001 {
+            (bitmap.PixelWidth()? as f32 * 0.5, bitmap.PixelHeight()? as f32 * 0.5)
+        } else { (0.0, 0.0) };
         let lines_api = result
             .Lines()
             .map_err(|e| anyhow::anyhow!(format!("WinRT error: {:?}", e)))?;
@@ -329,12 +336,12 @@ impl WindowsOcr {
             }
 
             if has_words {
+                let (x, y, w, h, quad) = line_geometry(
+                    [min_x, min_y, max_x, max_y], center, angle, scale,
+                );
                 out_lines.push(OcrTextLine {
                     text,
-                    x: min_x / scale,
-                    y: min_y / scale,
-                    w: (max_x - min_x) / scale,
-                    h: (max_y - min_y) / scale,
+                    x, y, w, h, quad,
                     bubble_idx: None,
                 });
             }
@@ -342,6 +349,23 @@ impl WindowsOcr {
 
         Ok(out_lines)
     }
+}
+
+/// Convert a Windows OCR line in deskewed coordinates back to the original image.
+fn line_geometry(rect: [f32; 4], center: (f32, f32), angle_degrees: f32, scale: f32)
+    -> (f32, f32, f32, f32, Option<[[f32; 2]; 4]>) {
+    let [x1, y1, x2, y2] = rect;
+    let (sin, cos) = angle_degrees.to_radians().sin_cos();
+    let corners = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]].map(|[x, y]| {
+        let (dx, dy) = (x - center.0, y - center.1);
+        [(center.0 + cos * dx - sin * dy) / scale,
+         (center.1 + sin * dx + cos * dy) / scale]
+    });
+    let left = corners.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    let top = corners.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+    let right = corners.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+    let bottom = corners.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+    (left, top, right - left, bottom - top, (angle_degrees.abs() > 0.001).then_some(corners))
 }
 
 static GLOBAL_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
@@ -465,6 +489,61 @@ impl OcrEngineTrait for WindowsOcr {
 #[cfg(test)]
 mod preprocessing_tests {
     use super::*;
+
+    #[test]
+    fn windows_angle_rotates_boxes_around_image_center_before_scaling() {
+        let (x, y, w, h, quad) = line_geometry([20.0, 30.0, 60.0, 40.0], (50.0, 50.0), 90.0, 2.0);
+        for (actual, expected) in [x, y, w, h].into_iter().zip([30.0, 10.0, 5.0, 20.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        let corners = quad.unwrap();
+        assert!((corners[0][0] - 35.0).abs() < 0.001 && (corners[0][1] - 10.0).abs() < 0.001);
+        let (x, y, w, h, quad) = line_geometry([20.0, 30.0, 60.0, 40.0], (0.0, 0.0), 0.0, 2.0);
+        assert_eq!((x, y, w, h), (10.0, 15.0, 20.0, 5.0));
+        assert!(quad.is_none());
+    }
+
+    #[test]
+    #[ignore = "requires the English Windows OCR language pack"]
+    fn rotated_page_windows_ocr_preserves_detected_angle() {
+        let source = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let (width, height) = source.dimensions();
+        let (sin, cos) = 12.0_f32.to_radians().sin_cos();
+        let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
+        let rotated = image::RgbaImage::from_fn(width, height, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let sx = (cos * dx + sin * dy + cx).round() as i32;
+            let sy = (-sin * dx + cos * dy + cy).round() as i32;
+            if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
+                *source.get_pixel(sx as u32, sy as u32)
+            } else { image::Rgba([255, 255, 255, 255]) }
+        });
+        let engine = WindowsOcr::new();
+        let baseline = engine.recognize_lines(FrameRgba { width, height, data: Arc::new(source.into_raw()) },
+            Some(&LanguageTag("en".into()))).unwrap();
+        let lines = engine.recognize_lines(FrameRgba { width, height, data: Arc::new(rotated.into_raw()) },
+            Some(&LanguageTag("en".into()))).unwrap();
+        assert!(lines.iter().filter_map(|line| line.quad).any(|q| {
+            let angle = (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]);
+            angle > 0.08 && angle < 0.5
+        }), "Windows OCR should return a clockwise text angle");
+        let normalized = |text: &str| text.chars().filter(|c| c.is_ascii_alphanumeric())
+            .collect::<String>().to_ascii_uppercase();
+        let mut matched = 0;
+        for line in &lines {
+            let key = normalized(&line.text);
+            if key.len() < 6 { continue; }
+            if let Some(original) = baseline.iter().find(|base| normalized(&base.text) == key) {
+                let (x, y) = (original.x + original.w * 0.5 - cx, original.y + original.h * 0.5 - cy);
+                let expected = (cx + cos * x - sin * y, cy + sin * x + cos * y);
+                let actual = (line.x + line.w * 0.5, line.y + line.h * 0.5);
+                let error = (actual.0 - expected.0).hypot(actual.1 - expected.1);
+                assert!(error < 25.0, "rotated text position differs from the expected location by {error:.1}px");
+                matched += 1;
+            }
+        }
+        assert!(matched > 0, "expected at least one line recognized in both images");
+    }
 
     #[test]
     fn respects_existing_upscale_without_changing_output_coordinates() {

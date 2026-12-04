@@ -33,7 +33,11 @@ pub struct RegionSlot {
     pub last_trans_lines: Vec<String>,
     #[serde(skip)]
     pub last_yolo_bubbles: Vec<OcrTextLine>,
+    /// OCR preview is transient and may not yet have a translation.
+    #[serde(skip)]
     pub pending_text: String,
+    #[serde(skip)]
+    pub pending_translation: bool,
     pub next_tick_at_ms: u64,
     pub translate_backoff_ms: u64,
     pub translate_next_try_at_ms: u64,
@@ -71,6 +75,7 @@ impl Default for RegionSlot {
             last_trans_lines: Vec::new(),
             last_yolo_bubbles: Vec::new(),
             pending_text: String::new(),
+            pending_translation: false,
             next_tick_at_ms: 0,
             translate_backoff_ms: 0,
             translate_next_try_at_ms: 0,

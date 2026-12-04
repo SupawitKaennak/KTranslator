@@ -100,6 +100,7 @@ impl App {
             slot.stable_since_ms = 0;
             slot.next_tick_at_ms = 0;
             slot.pending_text.clear();
+            slot.pending_translation = false;
         }
         for runtime in slots_runtime {
             runtime.last_hash = 0;
@@ -139,6 +140,7 @@ impl App {
             || onnx_config_changed
             || updated.ppocr_model != self.settings.ppocr_model;
         let rebuild_capture = updated.capture_method != self.settings.capture_method;
+        let capture_visibility_changed = updated.hide_from_capture != self.settings.hide_from_capture;
 
         let trans_behavior_changed = updated.trans_behavior != self.settings.trans_behavior;
         let rules_or_glossary_changed = updated.regex_rules != self.settings.regex_rules
@@ -179,6 +181,21 @@ impl App {
         }
 
         self.settings = updated;
+        if capture_visibility_changed {
+            #[cfg(target_os = "windows")]
+            crate::user_interface::alpha_overlay_presenter::update_capture_visibility(ctx, self.settings.hide_from_capture);
+            for (index, runtime) in self.slots_runtime.iter().enumerate() {
+                let hwnd = runtime.frame_live_hwnd.load(std::sync::atomic::Ordering::Relaxed);
+                if hwnd != 0 {
+                    let _ = crate::infrastructure::win32::apply_overlay_attributes(hwnd, self.settings.hide_from_capture);
+                }
+                // Force the viewport to verify and retry the setting on its next draw.
+                ctx.data_mut(|data| {
+                    data.remove::<bool>(egui::Id::new(("last_hide", index)));
+                    data.remove::<u8>(egui::Id::new(("last_alpha", index)));
+                });
+            }
+        }
         self.settings_save_pending = true;
         self.last_settings_update_ms = crate::core::utils::now_ms();
 
@@ -341,7 +358,7 @@ impl App {
                     let proxy_handle = tokio::spawn(async move {
                         while let Some(msg) = proxy_rx.recv().await {
                             let _ = actual_tx.send(msg);
-                            ctx_clone.request_repaint();
+                            ctx_clone.request_repaint_of(egui::ViewportId::ROOT);
                             ctx_clone.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
                         }
                     });
@@ -703,6 +720,8 @@ impl eframe::App for App {
                             // their results while keeping the slot occupied until they exit.
                             for slot in &mut model.slots {
                                 slot.language_version = slot.language_version.wrapping_add(1);
+                                slot.pending_text.clear();
+                                slot.pending_translation = false;
                             }
                         }
                     }

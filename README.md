@@ -71,6 +71,7 @@
 - **การจัดการและการตั้งค่าโปรแกรม**:
   - แคชในหน่วยความจำระดับภาพ ข้อความ และบล็อก ช่วยนำผลการแปลที่ตรงกันกลับมาใช้ซ้ำ โดยสามารถตรวจสอบจำนวนและล้างแคชได้ใน Performance Tuning
   - ตั้งค่าสี ขนาดฟอนต์ ระยะขอบ และการจัดวาง Overlay ได้ รวมถึงเลือก Auto Inpaint เพื่อสุ่มสีพื้นหลังจากภาพรอบข้อความ
+  - ตัวเลือกทดลอง **Follow source text angle** ใน Display Settings จัดคำแปลตามข้อความเอียงที่ Built-in PaddleOCR หรือ Windows OCR ตรวจพบ แนะนำใช้ Full Frame และปิด Deskew; Windows OCR ใช้มุมเดียวต่อภาพ ส่วน MangaOCR ยังไม่มีข้อมูลมุม การบิด perspective เป็นการประมาณตามกรอบ OCR และอาจกลับไปใช้การวางแบบปกติเมื่อข้อมูลไม่ชัดเจนหรือข้อความยาวเกินพื้นที่
   - **ปรับขนาดตัวอักษรอัตโนมัติ** ใช้ขนาด OCR และพื้นที่ที่มีเป็นเกณฑ์ โดยแถบขนาดตัวอักษรกำหนดค่าสูงสุด หากคำแปลยาวเกินพื้นที่อาจแสดง `…` และสามารถดูคำแปลเต็มใน Popup
 
 ### การติดตั้งและการเตรียมความพร้อม
@@ -101,6 +102,7 @@
 2. ใน Settings > OCR System เลือกโหมดและเอนจิน OCR ที่ต้องการ แล้วดาวน์โหลดโมเดลหากจำเป็น สำหรับหน้ามังงะให้เลือก Manga/Comic Mode
 3. เลือกหน้าจอและพื้นที่ที่ต้องการแปลใน Region ตั้งค่าภาษาต้นฉบับและภาษาปลายทาง แล้วเริ่มแปล
 4. เปิด Overlay Mode เพื่อแสดงคำแปลทับภาพ หรือเปิด Popup เพื่อดูข้อความแยกจากภาพ ตั้งค่าฟอนต์และสีได้ที่ Settings > Display Settings
+5. Popup จะแสดงข้อความ OCR ก่อนระหว่างรอคำแปล หากต้องการเริ่ม OCR ทันทีที่จับภาพเปลี่ยน ให้ตั้ง Trigger Delay ใน Performance Tuning เป็น 0 ms และปรับ Capture Rate ของ Region ตามต้องการ ค่านี้อาจทำให้ OCR และบริการแปลถูกเรียกบ่อยขึ้น
 
 ### สร้างโปรแกรมจากซอร์ส
 ติดตั้ง Rust พร้อม Windows MSVC toolchain และเครื่องมือ C++ สำหรับ MSVC จากนั้นรันในโฟลเดอร์โปรเจกต์:
@@ -146,6 +148,7 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 - **Management and configuration**:
   - In-memory frame, text, and block caches reuse matching translations. Cache counts and a clear action are available in Performance Tuning.
   - Configure overlay colors, font size, padding, and alignment, or use Auto Inpaint to sample background colors around the text.
+  - The experimental **Follow source text angle** option in Display Settings aligns translations with tilted text detected by Built-in PaddleOCR or Windows OCR. Full Frame with Deskew disabled is recommended. Windows OCR reports one angle per image; MangaOCR does not provide angle data. Perspective is approximated from OCR geometry; uncertain regions and text that will not fit use the regular layout.
   - **Auto-fit font size** uses the OCR text size and available area; the Font Size slider sets the maximum. Text that cannot fit may be shown with `…`; the full translation remains available in the popup.
 
 ### Installation and Setup
@@ -176,6 +179,7 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 2. In Settings > OCR System, select a mode and OCR engine, then download its models if needed. Choose Manga/Comic Mode for manga pages.
 3. In a Region, select the screen and capture area, set the source and target languages, and start translation.
 4. Enable Overlay Mode to place the translation over the image, or open the popup to read it separately. Configure fonts and colors in Settings > Display Settings.
+5. The popup displays recognized text while translation is pending. To start OCR immediately after a capture changes, set Trigger Delay to 0 ms in Performance Tuning and adjust the region's Capture Rate. This can increase OCR and translation requests.
 
 ### Build from source
 Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools, then run this from the project directory:
