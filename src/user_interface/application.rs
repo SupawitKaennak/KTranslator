@@ -105,6 +105,7 @@ impl App {
             slot.pending_translation = false;
         }
         for runtime in slots_runtime {
+            runtime.error_streak = 0;
             runtime.last_hash = 0;
             runtime.first_unstable_at = 0;
             runtime.last_stable_ocr_text.clear();
@@ -767,6 +768,9 @@ impl eframe::App for App {
                             for slot in &mut model.slots {
                                 slot.next_tick_at_ms = 0;
                             }
+                            for runtime in &mut self.slots_runtime {
+                                runtime.error_streak = 0;
+                            }
                             // Also clear errors when manually starting
                             self.err_handler.clear_all();
                         } else {
@@ -946,7 +950,8 @@ impl eframe::App for App {
             let now = crate::core::utils::now_ms();
             let m = self.model.lock();
             for (i, slot) in m.slots.iter().enumerate() {
-                if slot.enabled && slot.rect.is_some() && !self.slots_runtime[i].busy {
+                if slot.enabled && slot.rect.is_some() && !self.slots_runtime[i].busy
+                    && slot.next_tick_at_ms != u64::MAX {
                     let wait = slot.next_tick_at_ms.saturating_sub(now);
                     min_wait_ms = min_wait_ms.min(wait);
                 }
