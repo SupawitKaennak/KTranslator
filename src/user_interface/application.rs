@@ -253,8 +253,23 @@ impl App {
 
     fn ui_frames(&mut self, ctx: &egui::Context) {
         let snapshot = { self.model.lock().clone() };
+        #[cfg(target_os = "windows")]
+        {
+            let active = snapshot.slots.iter().enumerate()
+                .filter(|(_, slot)| slot.enabled && slot.overlay_mode && slot.rect.is_some())
+                .map(|(index, _)| egui::ViewportId::from_hash_of(format!("frame_overlay_{index}")))
+                .collect();
+            crate::user_interface::alpha_overlay_presenter::retain(ctx, &active);
+        }
         for (i, slot) in snapshot.slots.iter().enumerate() {
             if !slot.enabled {
+                if let Some(runtime) = self.slots_runtime.get(i) {
+                    if runtime.overlay_hwnd.swap(0, std::sync::atomic::Ordering::Relaxed) != 0 {
+                        let id = egui::ViewportId::from_hash_of(format!("frame_overlay_{i}"));
+                        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Close);
+                        ctx.data_mut(|data| data.remove::<bool>(egui::Id::new(("overlay_first_frame", i))));
+                    }
+                }
                 continue;
             }
             if self.slots_runtime.len() <= i {
@@ -577,6 +592,8 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "windows")]
+        crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
         if self.settings_save_pending {
             let now = crate::core::utils::now_ms();
             if now.saturating_sub(self.last_settings_update_ms) > 1000 {

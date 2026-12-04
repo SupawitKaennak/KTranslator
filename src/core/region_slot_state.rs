@@ -145,8 +145,6 @@ pub struct SlotRuntimeState {
     /// Time when the screen first became unstable.
     /// Used to force a translation if it never settles (e.g. in games).
     pub first_unstable_at: u64,
-    /// Whether the last capture attempt resulted in an instruction to hide the overlay
-    pub last_capture_hide: Arc<Mutex<Option<bool>>>,
     /// Pristine copy of the last captured frame buffer stored locally in RAM for real-time Preview rendering
     pub last_frame: Arc<Mutex<Option<crate::core::ports::FrameRgba>>>,
 
@@ -184,7 +182,6 @@ impl SlotRuntimeState {
             last_langs: (None, String::new()),
             last_ppocr_model: None,
             first_unstable_at: 0,
-            last_capture_hide: Arc::new(Mutex::new(None)),
             last_frame: Arc::new(Mutex::new(None)),
             last_stable_ocr_text: String::new(),
             identical_frames_count: 0,

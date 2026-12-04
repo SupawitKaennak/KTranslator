@@ -7,6 +7,58 @@ use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+/// `rgba` is the unmultiplied color selected by the user. Color-key avoidance
+/// is only needed if the per-pixel alpha path cannot be initialized.
+fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
+    let [mut r, mut g, mut b, a] = rgba;
+    let alpha = a as f32 / 255.0;
+    if legacy_color_key && a > 0 {
+        let safe = (0.5 / alpha).ceil().clamp(1.0, 12.0) as u8;
+        if r < safe && g < safe && b < safe { r = safe; g = safe; b = safe; }
+    }
+    egui::Color32::from_rgba_premultiplied(
+        (r as f32 * alpha).round() as u8,
+        (g as f32 * alpha).round() as u8,
+        (b as f32 * alpha).round() as u8,
+        a,
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn overlay_signature(
+    ocr: &[crate::core::ports::OcrTextLine], translations: &[String], bubbles: &[crate::core::ports::OcrTextLine],
+    fallback_text: &str, show_overlay: bool, settings: &Settings, full_rect: egui::Rect, ppp: f32,
+    sampled_bg_colors: &[[u8; 4]],
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut hash_lines = |lines: &[crate::core::ports::OcrTextLine]| {
+        lines.len().hash(&mut hash);
+        for line in lines {
+            line.text.hash(&mut hash);
+            for value in [line.x, line.y, line.w, line.h] { value.to_bits().hash(&mut hash); }
+            line.bubble_idx.hash(&mut hash);
+        }
+    };
+    hash_lines(ocr);
+    hash_lines(bubbles);
+    translations.hash(&mut hash);
+    fallback_text.hash(&mut hash);
+    show_overlay.hash(&mut hash);
+    settings.overlay_bg_color.hash(&mut hash);
+    settings.overlay_text_color.hash(&mut hash);
+    for value in [settings.overlay_font_size, settings.overlay_padding, settings.overlay_corner_radius, full_rect.width(), full_rect.height(), ppp] {
+        value.to_bits().hash(&mut hash);
+    }
+    settings.overlay_auto_font_size.hash(&mut hash);
+    settings.smart_merge_enabled().hash(&mut hash);
+    settings.show_yolo_debug_borders.hash(&mut hash);
+    (settings.overlay_text_align as u8).hash(&mut hash);
+    (settings.inpaint_mode as u8).hash(&mut hash);
+    sampled_bg_colors.hash(&mut hash);
+    hash.finish()
+}
+
 /// Convert physical screen pixels to logical viewport coordinates (rounded).
 fn snap_logical(px: f32, ppp: f32) -> f32 {
     physical_px_to_logical_points(px, ppp)
@@ -189,6 +241,8 @@ pub fn render_overlay_viewport(
         .overlay_hwnd
         .load(std::sync::atomic::Ordering::Relaxed);
     if !should_show || rect.is_none() {
+        #[cfg(target_os = "windows")]
+        crate::user_interface::alpha_overlay_presenter::unregister(ctx, viewport_id);
         if hwnd != 0 {
             ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Close);
             runtime
@@ -212,7 +266,6 @@ pub fn render_overlay_viewport(
     let hwnd_cache = runtime.overlay_hwnd.clone();
     let overlay_settings = settings.clone();
     let platform_svc = platform.clone();
-    let last_capture_hide = runtime.last_capture_hide.clone();
     let last_frame_arc = runtime.last_frame.clone();
 
     ctx.show_viewport_deferred(
@@ -223,6 +276,7 @@ pub fn render_overlay_viewport(
             .with_transparent(true)
             .with_visible(false)
             .with_always_on_top()
+            .with_taskbar(false)
             .with_mouse_passthrough(true)
             .with_active(false)
             .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
@@ -236,6 +290,8 @@ pub fn render_overlay_viewport(
             )),
         move |ctx, class| {
             crate::user_interface::font_loader_setup::setup_fonts(ctx);
+            #[cfg(target_os = "windows")]
+            crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             if matches!(class, egui::ViewportClass::Embedded) {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.label("Frame Viewer (Embedded)");
@@ -246,6 +302,21 @@ pub fn render_overlay_viewport(
             let first_frame = ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(("overlay_first_frame", slot_idx))))
                 .is_none();
+
+            #[cfg(target_os = "windows")]
+            let legacy_color_key = {
+                let Some(raw) = platform_svc.find_window_by_title(&format!("Frame Overlay {}", slot_idx + 1)) else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    return;
+                };
+                let fallback = crate::user_interface::alpha_overlay_presenter::register(
+                    ctx, viewport_id, raw, overlay_settings.hide_from_capture,
+                );
+                hwnd_cache.store(raw, std::sync::atomic::Ordering::Relaxed);
+                fallback
+            };
+            #[cfg(not(target_os = "windows"))]
+            let legacy_color_key = false;
             if first_frame {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new(("overlay_first_frame", slot_idx)), false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -296,62 +367,23 @@ pub fn render_overlay_viewport(
                     let yolo_bubbles = slot.last_yolo_bubbles.clone();
                     drop(m);
 
-                    if show_overlay {
-                        // --- Windows LWA_COLORKEY Avoidance & Anti-Aliasing Protection ---
-                        // The OS uses pure black RGB(0,0,0) as the transparent window color key.
-                        // Full black pixels are made transparent by Windows DWM.
-                        // Font anti-aliasing blending can cause near-black pixels to round down to 0,0,0.
-                        // Shift very dark colors dynamically to ensure they don't multiply to 0 (which becomes a transparent hole).
-                        let bg_a = overlay_settings.overlay_bg_color[3] as f32 / 255.0;
-                        let safe_bg_val = (if bg_a > 0.0 { (0.5 / bg_a).ceil() as u8 } else { 1 }).clamp(1, 12);
-
-                        let mut bg_r = overlay_settings.overlay_bg_color[0];
-                        let mut bg_g = overlay_settings.overlay_bg_color[1];
-                        let mut bg_b = overlay_settings.overlay_bg_color[2];
-                        if bg_r < safe_bg_val && bg_g < safe_bg_val && bg_b < safe_bg_val {
-                            bg_r = safe_bg_val; bg_g = safe_bg_val; bg_b = safe_bg_val;
-                        }
-
-                        let txt_a = overlay_settings.overlay_text_color[3] as f32 / 255.0;
-                        let safe_txt_val = (if txt_a > 0.0 { (0.5 / txt_a).ceil() as u8 } else { 1 }).clamp(1, 12);
-
-                        let mut txt_r = overlay_settings.overlay_text_color[0];
-                        let mut txt_g = overlay_settings.overlay_text_color[1];
-                        let mut txt_b = overlay_settings.overlay_text_color[2];
-                        if txt_r < safe_txt_val && txt_g < safe_txt_val && txt_b < safe_txt_val {
-                            txt_r = safe_txt_val; txt_g = safe_txt_val; txt_b = safe_txt_val;
-                        }
-
-                        let overlay_bg_color = egui::Color32::from_rgba_premultiplied(
-                            (bg_r as f32 * bg_a).round() as u8,
-                            (bg_g as f32 * bg_a).round() as u8,
-                            (bg_b as f32 * bg_a).round() as u8,
-                            overlay_settings.overlay_bg_color[3],
-                        );
-
-                        let overlay_text_color = egui::Color32::from_rgba_premultiplied(
-                            (txt_r as f32 * txt_a).round() as u8,
-                            (txt_g as f32 * txt_a).round() as u8,
-                            (txt_b as f32 * txt_a).round() as u8,
-                            overlay_settings.overlay_text_color[3],
-                        );
-                        let fallback_bg_array = [
-                            (bg_r as f32 * bg_a).round() as u8,
-                            (bg_g as f32 * bg_a).round() as u8,
-                            (bg_b as f32 * bg_a).round() as u8,
-                            overlay_settings.overlay_bg_color[3],
-                        ];
-                        
-                        let sampled_bg_colors = if overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
-                            if let Some(frame) = last_frame_arc.lock().as_ref() {
-                                crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
-                            } else {
-                                vec![]
-                            }
+                    let fallback_bg_array = overlay_settings.overlay_bg_color;
+                    let sampled_bg_colors = if show_overlay && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
+                        if let Some(frame) = last_frame_arc.lock().as_ref() {
+                            crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
                         } else {
                             vec![]
-                        };
+                        }
+                    } else { vec![] };
+                    #[cfg(target_os = "windows")]
+                    let content_signature = overlay_signature(
+                        &ocr_lines, &trans_lines, &yolo_bubbles, &fallback_text, show_overlay,
+                        &overlay_settings, full_rect, ppp, &sampled_bg_colors,
+                    );
 
+                    if show_overlay {
+                        let overlay_bg_color = overlay_color(overlay_settings.overlay_bg_color, legacy_color_key);
+                        let overlay_text_color = overlay_color(overlay_settings.overlay_text_color, legacy_color_key);
                         let overlay_padding = overlay_settings.overlay_padding;
                         let overlay_corner_radius = overlay_settings.overlay_corner_radius;
 
@@ -369,8 +401,8 @@ pub fn render_overlay_viewport(
                                     let bg = sampled_bg_colors.get(idx).copied().unwrap_or(fallback_bg_array);
                                     let tc = crate::core::usecases::inpainting::contrast_text_color(bg);
                                     (
-                                        egui::Color32::from_rgba_premultiplied(bg[0], bg[1], bg[2], bg[3]),
-                                        egui::Color32::from_rgba_premultiplied(tc[0], tc[1], tc[2], tc[3]),
+                                        overlay_color(bg, legacy_color_key),
+                                        overlay_color(tc, legacy_color_key),
                                     )
                                 } else {
                                     (overlay_bg_color, overlay_text_color)
@@ -711,20 +743,8 @@ pub fn render_overlay_viewport(
                     if show_overlay {
                         ctx.request_repaint_after(std::time::Duration::from_millis(150));
                     }
-                }
-            }
-
-            // Platform attributes (transparency/color key/capture exclusion)
-            let title_inner = format!("Frame Overlay {}", slot_idx + 1);
-            if let Some(raw) = platform_svc.find_window_by_title(&title_inner) {
-                let cached_hwnd = hwnd_cache.load(std::sync::atomic::Ordering::Relaxed);
-                let current_hide = overlay_settings.hide_from_capture;
-                let mut last_hide = last_capture_hide.lock();
-
-                if raw != cached_hwnd || *last_hide != Some(current_hide) {
-                    crate::infrastructure::win32::apply_overlay_attributes(raw, current_hide);
-                    hwnd_cache.store(raw, std::sync::atomic::Ordering::Relaxed);
-                    *last_hide = Some(current_hide);
+                    #[cfg(target_os = "windows")]
+                    crate::user_interface::alpha_overlay_presenter::request_if_changed(ctx, viewport_id, content_signature);
                 }
             }
         },
@@ -794,6 +814,27 @@ pub fn render_popup_viewport(
 #[cfg(test)]
 mod auto_layout_tests {
     use super::*;
+
+    #[test]
+    fn alpha_overlay_preserves_black_and_does_not_reserve_a_color() {
+        assert_eq!(overlay_color([0, 0, 0, 255], false), egui::Color32::BLACK);
+        assert_eq!(overlay_color([0, 0, 0, 128], false).to_array(), [0, 0, 0, 128]);
+        assert_eq!(overlay_color([255, 0, 255, 255], false), egui::Color32::from_rgb(255, 0, 255));
+        assert_ne!(overlay_color([0, 0, 0, 255], true), egui::Color32::BLACK);
+        assert_eq!(overlay_color([0, 0, 0, 0], true), egui::Color32::TRANSPARENT);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn overlay_signature_tracks_sampled_colors_instead_of_frame_identity() {
+        let settings = Settings::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let signature = |colors: &[[u8; 4]]| {
+            overlay_signature(&[], &[], &[], "text", true, &settings, rect, 1.0, colors)
+        };
+        assert_eq!(signature(&[[30, 40, 50, 255]]), signature(&[[30, 40, 50, 255]]));
+        assert_ne!(signature(&[[30, 40, 50, 255]]), signature(&[[30, 40, 51, 255]]));
+    }
 
     #[test]
     fn separate_yolo_lines_get_disjoint_vertical_and_horizontal_areas() {
