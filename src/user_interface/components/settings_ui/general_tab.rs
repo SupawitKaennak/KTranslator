@@ -64,6 +64,12 @@ pub fn render_tab_general(
     if ui.checkbox(&mut allow, i18n.allow_capture).changed() {
         settings.hide_from_capture = !allow;
     }
+    if !settings.hide_from_capture && settings.capture_method != crate::infrastructure::settings::CaptureMethod::Gdi {
+        ui.label(egui::RichText::new(i18n.capture_overlay_warning).small().color(ui.visuals().warn_fg_color));
+    }
+    if settings.capture_method == crate::infrastructure::settings::CaptureMethod::Wgc {
+        ui.label(egui::RichText::new(i18n.capture_wgc_border).small().weak());
+    }
 
     ui.add_space(16.0);
     ui.separator();

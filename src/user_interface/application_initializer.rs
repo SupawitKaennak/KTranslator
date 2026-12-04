@@ -97,6 +97,7 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
         settings_ctrl: crate::core::usecases::settings_controller::SettingsController::new(),
         region_session: None,
         region_finish: Arc::new(Mutex::new(None)),
+        region_capture: None,
         services,
         coordinator,
         slots_runtime: vec![SlotRuntimeState::new()],

@@ -63,6 +63,8 @@ pub struct OcrTextBlock {
 
 pub trait FrameSource: Send + Sync {
     fn capture_rect(&self, rect: Rect, display_id: u32) -> anyhow::Result<FrameRgba>;
+    /// Release long-lived capture resources when translation is stopped.
+    fn set_active(&self, _active: bool) {}
 }
 
 pub trait OcrEngine: Send + Sync {

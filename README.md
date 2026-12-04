@@ -52,7 +52,8 @@
 - **การตรวจจับข้อความและการจัดหน้า**: ใน Settings > OCR System > Advanced Text Detection เลือกได้ระหว่าง **None (Full Frame)** และ **YOLO Speech Bubble** หาก YOLO ไม่พบกรอบ โปรแกรมจะใช้ภาพเต็มพื้นที่ เปิด **Smart Text Grouping** ใน Text Cleaning เพื่อจัดกลุ่มบรรทัด OCR ก่อนแปล หรือปิดเพื่อแปลแยกตามบรรทัด เมื่อปิดจะปรับค่า Text Layout Analysis Heuristics ไม่ได้ แต่ค่าเดิมยังคงอยู่ Manga Mode มีค่าการเปิด–ปิดแยกจาก Game/Document; ใน Manga + YOLO โปรแกรมจัดกลุ่มตามกรอบที่พบ และใช้ค่าระยะเมื่อไม่พบกรอบ ผลการจัดกลุ่มขึ้นอยู่กับ OCR และการตรวจจับ
 - **การตรวจจับภาษาต้นฉบับ**: เมื่อเลือก Auto Detect โปรแกรมพยายามระบุภาษาจากข้อความ OCR และข้อมูลจากเอนจิน สำหรับ Windows OCR จะพิจารณาชุดภาษา OCR ที่ติดตั้งอยู่ หากระบุภาษาไม่ได้จะส่งต่อให้บริการแปลตรวจจับเอง
 - **การประมวลผลด้วย GPU**: ตั้งค่า CPU, DirectML, CUDA หรือ TensorRT ได้ใน Performance Tuning โดยต้องมีฮาร์ดแวร์และไลบรารีที่รองรับ
-- **Image Processing และประสิทธิภาพ**: ภาพตัวอย่างประมวลผลเบื้องหลังและอัปเดตเมื่อภาพหรือค่าปรับเปลี่ยน เริ่มที่ Upscale x1 หรือ x2 และใช้ x4 เมื่อข้อความเล็กมาก ภาพต้นฉบับและภาพหลังประมวลผลแต่ละภาพจำกัดที่ 32 ล้านพิกเซล หากเกินให้ลดขนาดพื้นที่หรือค่า Upscale; ตัวเลือก WGC และ DXGI ในขณะนี้ยังใช้ GDI ในการจับภาพ
+- **วิธีจับภาพ**: เลือก GDI, DXGI Desktop Duplication หรือ Windows Graphics Capture (WGC) ได้ใน Settings > General สำหรับการแปล ส่วนภาพนิ่งในหน้าต่างเลือกพื้นที่ใช้ GDI DXGI และ WGC ต้องอาศัย Windows และอุปกรณ์ที่รองรับ หากเริ่มไม่ได้โปรแกรมจะแสดงข้อผิดพลาดให้เลือกวิธีอื่น Windows อาจแสดงขอบหรือสัญลักษณ์ขณะ WGC ทำงาน เมื่อเปิด Allow Snip, DXGI/WGC อาจจับ overlay ของโปรแกรมไปแปลซ้ำได้ จึงควรปิด Allow Snip หากต้องการซ่อน overlay จากภาพที่จับ
+- **Image Processing และประสิทธิภาพ**: ภาพตัวอย่างประมวลผลเบื้องหลังและอัปเดตเมื่อภาพหรือค่าปรับเปลี่ยน เริ่มที่ Upscale x1 หรือ x2 และใช้ x4 เมื่อข้อความเล็กมาก ภาพสำหรับ OCR และภาพหลังประมวลผลแต่ละภาพจำกัดที่ 32 ล้านพิกเซล หากเกินให้ลดขนาดพื้นที่หรือค่า Upscale
 - **การประมวลผลข้อความ (Text Processing)**:
   - ระบบคัดกรองขยะ (Garbage Filtering): ลบตัวอักษรที่ซ้ำซ้อน บรรทัดว่าง หรือกลุ่มสัญลักษณ์พิเศษก่อนส่งคำแปล
   - การแปลงภาษาญี่ปุ่น: จัดการรูปแบบอักขระคานะ ลบคำอ่านฟูริกานะ (Furigana) 
@@ -129,7 +130,8 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 - **Text detection and layout**: Settings > OCR System > Advanced Text Detection offers **None (Full Frame)** and **YOLO Speech Bubble**. If YOLO finds no regions, OCR runs on the full area. Enable **Smart Text Grouping** in Text Cleaning to group OCR lines before translation, or disable it to translate individual OCR lines. Layout heuristics are disabled while grouping is off, but their values are retained. Manga has a separate grouping toggle from Game/Document. With Manga + YOLO, detected bubbles define groups and distance settings apply when no bubble is found. Results depend on OCR and detection quality.
 - **Source-language detection**: When Auto Detect is selected, the application tries to identify the language from the OCR text and engine hints. Windows OCR considers the installed OCR language packs. If the language remains uncertain, detection is left to the translation provider.
 - **Hardware acceleration**: Performance Tuning offers CPU, DirectML, CUDA, and TensorRT backends, subject to compatible hardware and runtime libraries.
-- **Image processing and performance**: The preview runs in the background and updates when the image or settings change. Start with x1 or x2 upscale and use x4 for very small text. Each source and processed image is limited to 32 million pixels; reduce the region size or upscale if necessary. WGC and DXGI capture selections currently fall back to GDI.
+- **Capture methods**: Select GDI, DXGI Desktop Duplication, or Windows Graphics Capture (WGC) in Settings > General for translation. The area picker uses a separate GDI snapshot. DXGI and WGC require a supported Windows environment and report errors when unavailable. Windows may show a capture border or indicator while WGC is active. With Allow Snip enabled, DXGI/WGC may capture the visible overlay and translate it again; disable Allow Snip to exclude the overlay from capture.
+- **Image processing and performance**: The preview runs in the background and updates when the image or settings change. Start with x1 or x2 upscale and use x4 for very small text. OCR source and processed images are limited to 32 million pixels; reduce the region size or upscale if necessary.
 - **Text Processing**:
   - Garbage Filtering: Removes repeating characters, empty lines, and excessive symbolic characters before passing text to the translator.
   - Japanese Normalization: Formats kana characters and removes furigana phonetic guides.
@@ -207,7 +209,8 @@ The executable is written to `target/release/ktranslator.exe`. You can also use 
 - **oar-ocr**: ไลบรารี Rust สำหรับรันกระบวนการ PaddleOCR ด้วย ONNX Runtime
 - **Manga-OCR**: โมเดลสแกนตัวหนังสือภาษาญี่ปุ่น พัฒนาโดย **kha-white** (แปลงเป็นเวอร์ชัน ONNX โดย **l0wgear**) อ้างอิงชุดข้อมูลโครงสร้างจากโครงการ Manga109
 - **wordninja**: โค้ดสำหรับแยกคำภาษาอังกฤษประมวลผลจากความถี่คำใน Wikipedia พัฒนาโดย Derek Anderson
-- **screenshots**: ไลบรารีสำหรับจับภาพหน้าจอ โดยตัวเลือก WGC และ DXGI ในปัจจุบันใช้เส้นทางจับภาพ GDI เป็นทางเลือกสำรอง
+- **screenshots**: ไลบรารีสำหรับตรวจสอบจอและจับภาพด้วย GDI
+- **windows-capture**: ไลบรารีสำหรับ Windows Graphics Capture
 
 ### References and Acknowledgements
 KTranslator V2 utilizes tools, models, and libraries from the following projects:
@@ -217,7 +220,8 @@ KTranslator V2 utilizes tools, models, and libraries from the following projects
 - **oar-ocr**: A Rust library used to run the PaddleOCR pipeline with ONNX Runtime.
 - **Manga-OCR**: A Japanese OCR model developed by **kha-white** (converted to ONNX by **l0wgear**), utilizing datasets from the Manga109 project.
 - **wordninja**: An English text segmenter based on Wikipedia unigram frequencies, developed by Derek Anderson.
-- **screenshots**: The screen-capture library. The current WGC and DXGI choices fall back to the GDI capture path.
+- **screenshots**: Display enumeration and GDI capture.
+- **windows-capture**: Windows Graphics Capture integration.
 
 ### License
 Copyright (c) 2026 Supawit Kaennak [GPL v3.0](LICENSE). All rights reserved.
