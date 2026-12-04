@@ -167,8 +167,16 @@ pub fn request_if_changed(ctx: &egui::Context, viewport: egui::ViewportId, signa
         let token = CaptureToken { generation: target.generation, sequence, signature };
         ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Screenshot(egui::UserData::new(token)));
     }
-    if target.pending.is_some() {
-        ctx.request_repaint_after_for(Duration::from_millis(200), viewport);
+    if let Some((_, since)) = target.pending.as_ref() {
+        // Eframe delivers completed GPU readbacks on a later viewport pass.
+        // Poll promptly while a result is likely to arrive, then slow down if
+        // the GPU is busy so a stalled capture cannot redraw continuously.
+        let delay = if since.elapsed() < Duration::from_millis(250) {
+            Duration::from_millis(40)
+        } else {
+            Duration::from_millis(150)
+        };
+        ctx.request_repaint_after_for(delay, viewport);
     }
 }
 
@@ -187,18 +195,25 @@ pub fn handle_events(ctx: &egui::Context) {
         let Some(target) = targets.get_mut(&viewport) else { continue; };
         if target.fallback || target.generation != token.generation
             || target.pending.as_ref().map(|(seq, _)| *seq) != Some(token.sequence) { continue; }
+        let capture_time = target.pending.as_ref().map(|(_, since)| since.elapsed()).unwrap_or_default();
         target.pending = None;
         if target.desired != token.signature {
             ctx.request_repaint_of(viewport);
             continue;
         }
         let Some(display) = target.display_hwnd else { continue; };
+        let present_started = Instant::now();
         match crate::infrastructure::win32::present_alpha_overlay(display, &image) {
             Ok(true) => {
                 if target.applied.is_none() { crate::infrastructure::win32::show_alpha_overlay(display); }
                 target.applied = Some(token.signature);
                 target.failures = 0;
                 target.retry_after = None;
+                let present_time = present_started.elapsed();
+                if capture_time + present_time > Duration::from_millis(300) {
+                    tracing::warn!(capture_ms = capture_time.as_millis(), present_ms = present_time.as_millis(),
+                        "Overlay presentation was delayed");
+                }
             }
             Ok(false) => { ctx.request_repaint_of(viewport); }
             Err(error) => {
@@ -215,6 +230,32 @@ pub fn handle_events(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_capture_repaints_promptly_then_slows_down() {
+        let ctx = egui::Context::default();
+        let viewport = egui::ViewportId::ROOT;
+        registry(&ctx).lock().insert(viewport, Target {
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 1, desired: 10,
+            applied: Some(9), pending: Some((1, Instant::now())), failures: 0,
+            retry_after: None, fallback: false, hide_from_capture: Some(false),
+        });
+        let repaint_delay = |ctx: &egui::Context| {
+            let mut output = None;
+            for frame in 0..3 {
+                let input = egui::RawInput { time: Some(frame as f64 * 0.1), ..Default::default() };
+                output = Some(ctx.run(input, |ctx| request_if_changed(ctx, viewport, 10)));
+            }
+            output.unwrap().viewport_output[&viewport].repaint_delay
+        };
+        let fast_delay = repaint_delay(&ctx);
+        assert!(fast_delay > Duration::ZERO && fast_delay <= Duration::from_millis(40), "fast delay: {fast_delay:?}");
+
+        registry(&ctx).lock().get_mut(&viewport).unwrap().pending = Some((1, Instant::now() - Duration::from_millis(400)));
+        let slow_delay = repaint_delay(&ctx);
+        assert!(slow_delay >= Duration::from_millis(100) && slow_delay <= Duration::from_millis(150), "slow delay: {slow_delay:?}");
+        assert_eq!(registry(&ctx).lock()[&viewport].next_sequence, 1, "polling must not issue duplicate captures");
+    }
 
     #[test]
     fn capture_requests_are_deduplicated_and_stale_frames_are_discarded() {

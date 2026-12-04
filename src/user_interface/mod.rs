@@ -10,5 +10,6 @@ mod live_frame;
 mod oriented_overlay;
 mod region_selection_overlay;
 mod transparent_overlay_renderer;
+mod viewport_visibility;
 
 pub use application::App;

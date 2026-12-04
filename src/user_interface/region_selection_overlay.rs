@@ -9,7 +9,7 @@ use egui::{self, Color32, Pos2, Sense, Stroke};
 use parking_lot::Mutex;
 use screenshots::Screen;
 
-use crate::core::types::{Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX};
+use crate::core::{ports::{FrameRgba, FrameSource}, types::{Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX}};
 
 const HANDLE_RADIUS: f32 = 9.0;
 
@@ -62,37 +62,49 @@ pub struct RegionOverlayState {
     edit_drag_active: bool,
 }
 
+pub(crate) struct RegionCapture {
+    pub slot_idx: usize,
+    pub requested_display_id: u32,
+    pub frame: FrameRgba,
+    pub origin: (i32, i32),
+}
+
+/// Capture the selected display in a worker; creating a WGC/DXGI session can
+/// take time and must not block the UI event loop.
+pub(crate) fn capture_region_screen(slot_idx: usize, display_id: u32, capture: &dyn FrameSource) -> anyhow::Result<RegionCapture> {
+    let screens = Screen::all()?;
+    let screen = screens.iter().find(|s| s.display_info.id == display_id)
+        .or_else(|| if display_id == 0 { screens.iter().find(|s| s.display_info.is_primary) } else { None })
+        .ok_or_else(|| anyhow::anyhow!("Selected display is no longer available"))?;
+    let info = screen.display_info;
+    let mut result = capture_region_frame(slot_idx, info.id, (info.x, info.y), (info.width, info.height), capture)?;
+    result.requested_display_id = display_id;
+    Ok(result)
+}
+
+fn capture_region_frame(slot_idx: usize, display_id: u32, origin: (i32, i32), px: (u32, u32), capture: &dyn FrameSource) -> anyhow::Result<RegionCapture> {
+    let rect = Rect { x: origin.0 as f32, y: origin.1 as f32, w: px.0 as f32, h: px.1 as f32 };
+    let frame = capture.capture_rect(rect, display_id)?;
+    Ok(RegionCapture { slot_idx, requested_display_id: display_id, frame, origin })
+}
+
 impl RegionOverlayState {
     /// Open the area picker. If `existing` is set, shows handles to move/resize it.
-    pub fn start(
-        slot_idx: usize,
-        display_id: u32,
-        ctx: &egui::Context,
-        existing: Option<Rect>,
-    ) -> anyhow::Result<Self> {
-        let mut s = Self::capture(slot_idx, display_id, ctx)?;
+    pub(crate) fn start(captured: RegionCapture, ctx: &egui::Context, existing: Option<Rect>) -> Self {
+        let mut s = Self::from_capture(captured, ctx);
         if let Some(r) = existing {
             s.mode = RegionMode::Edit;
             s.rect = Some(r);
         } else {
             s.mode = RegionMode::Create;
         }
-        Ok(s)
+        s
     }
 
-    fn capture(slot_idx: usize, display_id: u32, ctx: &egui::Context) -> anyhow::Result<Self> {
-        let screens = Screen::all()?;
-        let screen = screens
-            .iter()
-            .find(|s| s.display_info.id == display_id)
-            .or_else(|| screens.iter().find(|s| s.display_info.is_primary))
-            .or_else(|| screens.first())
-            .ok_or_else(|| anyhow::anyhow!("no display found"))?;
-        let img = screen.capture()?;
-        let w = img.width();
-        let h = img.height();
-        let rgba = img.into_raw();
-        let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    fn from_capture(captured: RegionCapture, ctx: &egui::Context) -> Self {
+        let RegionCapture { slot_idx, frame, origin, .. } = captured;
+        let (w, h) = (frame.width, frame.height);
+        let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &frame.data);
         let tid = format!(
             "region_{}_{}",
             slot_idx,
@@ -102,12 +114,12 @@ impl RegionOverlayState {
                 .unwrap_or(0)
         );
         let texture = ctx.load_texture(tid.clone(), color, Default::default());
-        Ok(Self {
+        Self {
             slot_idx,
             mode: RegionMode::Create,
             session_id: tid,
             texture,
-            origin: (screen.display_info.x, screen.display_info.y),
+            origin,
             px: (w, h),
             rect: None,
             create_drag_start: None,
@@ -116,7 +128,7 @@ impl RegionOverlayState {
             drag_pointer_start: None,
             drag_rect_origin: None,
             edit_drag_active: false,
-        })
+        }
     }
 
     fn screen_to_egui(&self, img_rect: &egui::Rect, r: Rect) -> egui::Rect {
@@ -255,13 +267,25 @@ pub fn run_region_viewport(
 
     let state_clone = state.clone();
     let outcome_clone = outcome.clone();
-    let session_id = state.lock().session_id.clone();
+    let (session_id, origin, px) = {
+        let state = state.lock();
+        (state.session_id.clone(), state.origin, state.px)
+    };
+    // Create the window on the selected display before requesting fullscreen.
+    // egui-winit reapplies the initial position after creation; combining that
+    // position with a fullscreen builder moves the fullscreen window away
+    // from its monitor, so fullscreen must be requested only afterwards.
+    let ppp = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.1);
+    let monitor_center = egui::pos2(
+        (origin.0 as f32 + px.0 as f32 * 0.5) / ppp,
+        (origin.1 as f32 + px.1 as f32 * 0.5) / ppp,
+    );
     
     ctx.show_viewport_deferred(
         egui::ViewportId::from_hash_of(&session_id),
         egui::ViewportBuilder::default()
             .with_title(title)
-            .with_fullscreen(true)
+            .with_position(monitor_center)
             .with_decorations(false)
             .with_resizable(false)
             .with_transparent(true)
@@ -272,12 +296,23 @@ pub fn run_region_viewport(
             crate::user_interface::font_loader_setup::setup_fonts(ctx);
 
             let first_frame_key = egui::Id::new(("region_first_frame", session_id.clone()));
-            let first_frame = ctx
-                .data(|d| d.get_temp::<bool>(first_frame_key))
-                .is_none();
-            if first_frame {
-                ctx.data_mut(|d| d.insert_temp(first_frame_key, false));
+            let stage = ctx.data(|d| d.get_temp::<u8>(first_frame_key)).unwrap_or(0);
+            if stage == 0 {
+                ctx.data_mut(|d| d.insert_temp(first_frame_key, 1u8));
+                // Use the child viewport's actual scale, including egui zoom.
+                let scale = ctx.pixels_per_point().max(0.1);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                    (origin.0 as f32 + px.0 as f32 * 0.5) / scale,
+                    (origin.1 as f32 + px.1 as f32 * 0.5) / scale,
+                )));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                ctx.request_repaint();
+            } else if stage == 1 && ctx.input(|i| i.viewport().fullscreen == Some(true)) {
+                ctx.data_mut(|d| d.insert_temp(first_frame_key, 2u8));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            } else if stage == 1 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
 
             if matches!(class, egui::ViewportClass::Embedded) {
@@ -327,7 +362,7 @@ fn region_content(
         drop(st);
         *outcome.lock() = Some(RegionOutcome::Cancelled);
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        ui.ctx().request_repaint();
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         return;
     }
 
@@ -361,10 +396,11 @@ fn run_create_mode(
     let response = ui.interact(*full_rect, ui.id().with("create"), Sense::click_and_drag());
 
     if response.drag_started() {
-        if let Some(p) = pointer {
-            st.create_drag_start = Some(p);
-            st.create_drag_current = Some(p);
-        }
+        // The drag threshold is crossed after the mouse has already moved.
+        // Starting at the current pointer loses the first part of the drag,
+        // and fast drags may end up with a zero-sized selection.
+        st.create_drag_start = ui.ctx().input(|i| i.pointer.press_origin()).or(pointer);
+        st.create_drag_current = pointer;
     }
     if response.dragged() {
         if let Some(p) = pointer {
@@ -397,6 +433,9 @@ fn run_create_mode(
     }
 
     if response.drag_stopped() {
+        if let Some(p) = pointer {
+            st.create_drag_current = Some(p);
+        }
         if let (Some(a), Some(b)) = (st.create_drag_start, st.create_drag_current) {
             if let Some(rect) = st.try_finish_create(full_rect, a, b) {
                 let slot = st.slot_idx;
@@ -405,7 +444,7 @@ fn run_create_mode(
                     rect: rect.snap_to_pixels(),
                 });
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 return;
             }
         }
@@ -501,7 +540,7 @@ fn run_edit_mode(
                 let slot = st.slot_idx;
                 *outcome.lock() = Some(RegionOutcome::Done { slot, rect });
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                ui.ctx().request_repaint();
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 return;
             }
             st.edit_drag_active = false;
@@ -597,6 +636,67 @@ fn draw_crosshair(painter: &egui::Painter, full_rect: egui::Rect, p: Pos2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_picker_captures_physical_display_coordinates() {
+        struct RecordingCapture(Mutex<Option<(Rect, u32)>>);
+        impl FrameSource for RecordingCapture {
+            fn capture_rect(&self, rect: Rect, id: u32) -> anyhow::Result<FrameRgba> {
+                *self.0.lock() = Some((rect, id));
+                Ok(FrameRgba { width: 2, height: 1, data: Arc::new(vec![1, 2, 3, 255, 4, 5, 6, 255]) })
+            }
+        }
+        let capture = RecordingCapture(Mutex::new(None));
+        let result = capture_region_frame(3, 42, (-1920, -100), (1920, 1080), &capture).unwrap();
+        assert_eq!(*capture.0.lock(), Some((Rect { x: -1920.0, y: -100.0, w: 1920.0, h: 1080.0 }, 42)));
+        assert_eq!(result.slot_idx, 3);
+        assert_eq!(result.requested_display_id, 42);
+        assert_eq!(result.origin, (-1920, -100));
+        assert_eq!(&result.frame.data[..4], &[1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn fast_drag_saves_from_mouse_press_to_release() {
+        let ctx = egui::Context::default();
+        let state = Arc::new(Mutex::new(RegionOverlayState {
+            slot_idx: 0,
+            mode: RegionMode::Create,
+            session_id: "fast-drag".to_owned(),
+            texture: ctx.load_texture("fast-drag", egui::ColorImage::new([1, 1], Color32::BLACK), Default::default()),
+            origin: (-1920, 100),
+            px: (400, 300),
+            rect: None,
+            create_drag_start: None,
+            create_drag_current: None,
+            active_handle: None,
+            drag_pointer_start: None,
+            drag_rect_origin: None,
+            edit_drag_active: false,
+        }));
+        let outcome = Arc::new(Mutex::new(None));
+        let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let run = |events| {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                    region_content(ui, &state, &outcome, crate::user_interface::i18n::get_i18n(crate::infrastructure::settings::UiLanguage::English));
+                });
+            });
+        };
+        let start = egui::pos2(30.0, 40.0);
+        let end = egui::pos2(180.0, 140.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+        };
+        run(vec![]);
+        run(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        run(vec![egui::Event::PointerMoved(end)]);
+        run(vec![button(end, false)]);
+        match outcome.lock().take() {
+            Some(RegionOutcome::Done { rect, .. }) => assert_eq!(rect, Rect { x: -1890.0, y: 140.0, w: 150.0, h: 100.0 }),
+            _ => panic!("drag did not finish a selection"),
+        };
+    }
 
     #[test]
     fn selecting_small_areas_uses_physical_pixel_limits() {
