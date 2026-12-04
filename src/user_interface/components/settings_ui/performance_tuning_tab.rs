@@ -56,14 +56,6 @@ pub fn render_tab_performance(
     if settings.perf.worker_threads > max_threads {
         settings.perf.worker_threads = max_threads;
     }
-    if !has_nvidia
-        && matches!(
-            settings.perf.gpu_backend,
-            GpuBackend::Cuda | GpuBackend::TensorRt
-        )
-    {
-        settings.perf.gpu_backend = GpuBackend::DirectMl;
-    }
 
     egui::Frame::group(ui.style())
         .fill(ui.visuals().faint_bg_color)
@@ -161,7 +153,6 @@ pub fn render_tab_performance(
     ui.add_space(8.0);
 
     let mut manual_change = false;
-    let gpu_name = hw.primary_gpu.as_ref().map(|g| g.name.as_str());
 
     egui::Grid::new("performance_tuning_grid")
         .num_columns(2)
@@ -189,18 +180,9 @@ pub fn render_tab_performance(
 
             ui.label(format!("{}:", i18n.perf_gpu));
             ui.horizontal(|ui| {
-                let directml_label = match gpu_name {
-                    Some(name) => format!("DirectML [{}]", name),
-                    None => "DirectML (Windows)".to_string(),
-                };
-                let cuda_label = match gpu_name {
-                    Some(name) => format!("Nvidia CUDA [{}]", name),
-                    None => "Nvidia CUDA".to_string(),
-                };
-                let tensorrt_label = match gpu_name {
-                    Some(name) => format!("Nvidia TensorRT [{}]", name),
-                    None => "Nvidia TensorRT".to_string(),
-                };
+                let directml_label = "DirectML (device 0)".to_string();
+                let cuda_label = "Nvidia CUDA (device 0)".to_string();
+                let tensorrt_label = "Nvidia TensorRT (device 0)".to_string();
 
                 let sel_label = match settings.perf.gpu_backend {
                     GpuBackend::DirectMl => directml_label.clone(),
@@ -224,21 +206,15 @@ pub fn render_tab_performance(
                             GpuBackend::Cpu,
                             "CPU (Force CPU)",
                         );
-                        if has_nvidia {
-                            ui.selectable_value(
-                                &mut settings.perf.gpu_backend,
-                                GpuBackend::Cuda,
-                                cuda_label,
-                            );
-                            ui.selectable_value(
-                                &mut settings.perf.gpu_backend,
-                                GpuBackend::TensorRt,
-                                tensorrt_label,
-                            );
-                        }
+                        ui.selectable_value(&mut settings.perf.gpu_backend, GpuBackend::Cuda, cuda_label);
+                        ui.selectable_value(&mut settings.perf.gpu_backend, GpuBackend::TensorRt, tensorrt_label);
                     });
                 if settings.perf.gpu_backend != prev_backend {
                     manual_change = true;
+                }
+                if !has_nvidia && matches!(settings.perf.gpu_backend, GpuBackend::Cuda | GpuBackend::TensorRt) {
+                    ui.label(egui::RichText::new("Requires an NVIDIA GPU and compatible runtime libraries; CPU fallback may be used.")
+                        .small().color(ui.visuals().warn_fg_color));
                 }
             });
             ui.end_row();
@@ -262,7 +238,7 @@ pub fn render_tab_performance(
                 } else if settings.perf.vram_limit_mb == 0 {
                     "Unlimited (CUDA)"
                 } else {
-                    "Hard cap applied to CUDA ONNX sessions"
+                    "CUDA ONNX memory arena limit (other GPU allocations may use additional memory)"
                 };
                 ui.label(egui::RichText::new(hint).small().color(egui::Color32::GRAY));
             });

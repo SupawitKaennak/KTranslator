@@ -36,18 +36,50 @@ pub fn segment_thai(
         if let Ok(segmenter) = segmenter {
             let tokens = segmenter.GetTokens(&HSTRING::from(text));
             if let Ok(tokens) = tokens {
-                let mut result = String::with_capacity(text.len() + 10);
-                for token in tokens {
-                    if let Ok(word_text) = token.Text() {
-                        result.push_str(&word_text.to_string());
-                        result.push(' ');
-                    }
-                }
-                return result.trim().to_string();
+                // The WinRT token list omits punctuation and whitespace. Use
+                // UTF-16 positions instead of rebuilding from token text, so
+                // punctuation, line breaks and supplementary characters survive.
+                let starts: Vec<u32> = tokens.into_iter()
+                    .filter_map(|token| token.SourceTextSegment().ok().map(|segment| segment.StartPosition))
+                    .collect();
+                return insert_word_boundaries(text, &starts);
             }
         }
     }
     text.to_string()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn insert_word_boundaries(text: &str, starts: &[u32]) -> String {
+    let boundaries: std::collections::HashSet<u32> = starts.iter().copied().collect();
+    let mut out = String::with_capacity(text.len() + starts.len());
+    let mut utf16_offset = 0u32;
+    let mut previous = None;
+    let is_word = |c: char| c.is_alphanumeric() || matches!(c as u32, 0x0E01..=0x0E5B);
+    for c in text.chars() {
+        if boundaries.contains(&utf16_offset)
+            && previous.is_some_and(is_word)
+            && is_word(c)
+        {
+            out.push(' ');
+        }
+        out.push(c);
+        previous = Some(c);
+        utf16_offset += c.len_utf16() as u32;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictionary_boundaries_preserve_punctuation_whitespace_and_surrogates() {
+        // UTF-16 offsets: emoji 0..2, ก 2, ข 3, comma 4, newline 5, ค 6.
+        assert_eq!(insert_word_boundaries("😀กข,\nค", &[2, 3, 6]), "😀ก ข,\nค");
+        assert_eq!(insert_word_boundaries("ก ข!", &[0, 2]), "ก ข!");
+    }
 }
 
 /// Syllable-level breaks using Thai combining-mark clusters (no dictionary).

@@ -296,12 +296,20 @@ pub fn section_header(ui: &mut egui::Ui, text: &str) {
 }
 
 pub fn check_file_exists(rel_path: &str) -> bool {
-    if std::path::Path::new(rel_path).exists() {
+    let valid = |path: &std::path::Path| {
+        let min_bytes = if path.extension().and_then(|ext| ext.to_str()) == Some("onnx") {
+            1024 * 1024
+        } else {
+            0
+        };
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > min_bytes)
+    };
+    if valid(std::path::Path::new(rel_path)) {
         return true;
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            if dir.join(rel_path).exists() {
+            if valid(&dir.join(rel_path)) {
                 return true;
             }
         }

@@ -56,6 +56,17 @@ pub fn process_image_for_ocr(
     height: u32,
     config: &ImageProcessingSettings,
 ) -> (Vec<u8>, u32, u32) {
+    let (data, width, height, _) = process_image_for_ocr_with_transform(rgba_data, width, height, config);
+    (data, width, height)
+}
+
+/// Also returns the rotation used to map deskewed pixels back to the source.
+pub fn process_image_for_ocr_with_transform(
+    rgba_data: &[u8],
+    width: u32,
+    height: u32,
+    config: &ImageProcessingSettings,
+) -> (Vec<u8>, u32, u32, f32) {
     type DoubleBuffer = (Option<Vec<u8>>, Option<Vec<u8>>);
     // Thread‑local reusable double-buffers to avoid repeated vector allocations/clones
     thread_local! {
@@ -78,7 +89,7 @@ pub fn process_image_for_ocr(
         || config.anti_alias_removal;
 
     if !is_active || rgba_data.is_empty() {
-        return (rgba_data.to_vec(), width, height);
+        return (rgba_data.to_vec(), width, height, 0.0);
     }
 
     // Extract double buffers
@@ -370,6 +381,7 @@ pub fn process_image_for_ocr(
     // 10. Deskew via Projection-Profile Angle Estimation
     // Finds the dominant text skew angle by maximizing horizontal projection variance,
     // then rotates the image back to horizontal using affine transform with bilinear interpolation.
+    let mut source_rotation = 0.0;
     if config.deskew && final_w > 4 && final_h > 4 {
         let w = final_w as usize;
         let h = final_h as usize;
@@ -455,6 +467,7 @@ pub fn process_image_for_ocr(
             tracing::debug!(angle = %best_angle, "Deskew: rotating image to correct skew");
 
             let rad = (-best_angle).to_radians(); // negate to correct
+            source_rotation = rad;
             let cos_a = rad.cos();
             let sin_a = rad.sin();
 
@@ -511,7 +524,7 @@ pub fn process_image_for_ocr(
         const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
         *bufs.borrow_mut() = (None, (buf_b.capacity() <= MAX_RETAINED_BYTES).then_some(buf_b));
     });
-    (buf_a, final_w, final_h)
+    (buf_a, final_w, final_h, source_rotation)
 }
 
 #[cfg(test)]

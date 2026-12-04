@@ -56,7 +56,8 @@
 - **Image Processing และประสิทธิภาพ**: ภาพตัวอย่างประมวลผลเบื้องหลังและอัปเดตเมื่อภาพหรือค่าปรับเปลี่ยน เริ่มที่ Upscale x1 หรือ x2 และใช้ x4 เมื่อข้อความเล็กมาก ภาพสำหรับ OCR และภาพหลังประมวลผลแต่ละภาพจำกัดที่ 32 ล้านพิกเซล หากเกินให้ลดขนาดพื้นที่หรือค่า Upscale
 - **การประมวลผลข้อความ (Text Processing)**:
   - ระบบคัดกรองขยะ (Garbage Filtering): ลบตัวอักษรที่ซ้ำซ้อน บรรทัดว่าง หรือกลุ่มสัญลักษณ์พิเศษก่อนส่งคำแปล
-  - การแปลงภาษาญี่ปุ่น: จัดการรูปแบบอักขระคานะ ลบคำอ่านฟูริกานะ (Furigana) 
+  - การแปลงภาษาญี่ปุ่น: เลือกแปลงคานะครึ่งความกว้างเป็นเต็มความกว้างได้ ตัวเลือกลบฟูริกานะลบเฉพาะคานะในวงเล็บ ไม่ได้ตรวจตัวอ่านที่อยู่แยกจากข้อความหลัก
+  - การแปลงจีนตัวย่อ/ตัวเต็มใช้ตารางอักขระภายใน อาจไม่ครอบคลุมทุกคำหรือความหมายตามบริบท
   - การตัดบรรทัดภาษาไทย: เพิ่มตำแหน่งแบ่งบรรทัดและพยายามรักษาสระและวรรณยุกต์ให้อยู่กับตัวอักษรที่เกี่ยวข้องใน Overlay
   - การแยกคำภาษาอังกฤษ: ใช้อัลกอริทึม wordninja ในการแยกตัวอักษรภาษาอังกฤษที่ติดกันออกเป็นคำ
 - **ระบบแปลภาษา (Translation Providers)**:
@@ -70,6 +71,8 @@
   - Azure OpenAI: ระบบแปลภาษาสำหรับองค์กรผ่านเซิร์ฟเวอร์คลาวด์ของ Microsoft
   - OpenAI / Custom: ส่งคำขอไปยัง API ที่มีโครงสร้างแบบ OpenAI เช่น OpenRouter
 - **การจัดการและการตั้งค่าโปรแกรม**:
+  - การเปลี่ยนผู้ให้บริการ โมเดล หรือรูปแบบการแปลจะล้างผลเก่าและประมวลผลพื้นที่ใหม่ Google Translate และ DeepL ไม่รองรับ prompt รูปแบบ AI หรือการแก้ OCR ด้วย LLM
+  - ขณะติดตั้งโมเดล โปรแกรมหยุด OCR ชั่วคราว และดาวน์โหลดไฟล์ชุดใหม่ก่อนแทนที่ไฟล์เดิม หากดาวน์โหลดไม่สำเร็จจะเก็บโมเดลเดิมไว้
   - แคชในหน่วยความจำระดับภาพ ข้อความ และบล็อก ช่วยนำผลการแปลที่ตรงกันกลับมาใช้ซ้ำ โดยสามารถตรวจสอบจำนวนและล้างแคชได้ใน Performance Tuning
   - ตั้งค่าสี ขนาดฟอนต์ ระยะขอบ และการจัดวาง Overlay ได้ รวมถึงเลือก Auto Inpaint เพื่อสุ่มสีพื้นหลังจากภาพรอบข้อความ
   - ตัวเลือกทดลอง **Follow source text angle** ใน Display Settings จัดคำแปลตามข้อความเอียงที่ Built-in PaddleOCR หรือ Windows OCR ตรวจพบ แนะนำใช้ Full Frame และปิด Deskew; Windows OCR ใช้มุมเดียวต่อภาพ ส่วน MangaOCR ยังไม่มีข้อมูลมุม การบิด perspective เป็นการประมาณตามกรอบ OCR และอาจกลับไปใช้การวางแบบปกติเมื่อข้อมูลไม่ชัดเจนหรือข้อความยาวเกินพื้นที่
@@ -134,7 +137,8 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
 - **Image processing and performance**: The preview runs in the background and updates when the image or settings change. Start with x1 or x2 upscale and use x4 for very small text. OCR source and processed images are limited to 32 million pixels; reduce the region size or upscale if necessary.
 - **Text Processing**:
   - Garbage Filtering: Removes repeating characters, empty lines, and excessive symbolic characters before passing text to the translator.
-  - Japanese Normalization: Formats kana characters and removes furigana phonetic guides.
+  - Japanese Normalization: Optionally converts half-width kana to full width. Furigana removal only removes parenthesized kana; it does not detect separate reading glyphs.
+  - Simplified/Traditional Chinese conversion uses an internal character mapping, so unmapped or context-dependent conversions may be incomplete.
   - Thai Word Wrap: Adds line-break opportunities while attempting to keep vowels and tone marks with the relevant characters in the overlay.
   - English Word Segmentation: Uses the wordninja algorithm to split combined character sequences into distinct words.
 - **Translation Providers**:
@@ -148,6 +152,8 @@ KTranslator V2 is a Windows screen translation application written in Rust. It u
   - Azure OpenAI: Enterprise-grade translation endpoint integration via Microsoft Azure.
   - OpenAI / Custom: Sends requests to APIs implementing the OpenAI interface format, such as OpenRouter.
 - **Management and configuration**:
+  - Changing a provider, model, or translation style invalidates old results and reprocesses the region. Google Translate and DeepL do not support AI prompts or LLM OCR correction.
+  - OCR pauses while models are installed. New files are staged before replacing installed files, so a failed download preserves the existing models.
   - In-memory frame, text, and block caches reuse matching translations. Cache counts and a clear action are available in Performance Tuning.
   - Configure overlay colors, font size, padding, and alignment, or use Auto Inpaint to sample background colors around the text.
   - The experimental **Follow source text angle** option in Display Settings aligns translations with tilted text detected by Built-in PaddleOCR or Windows OCR. Full Frame with Deskew disabled is recommended. Windows OCR reports one angle per image; MangaOCR does not provide angle data. Perspective is approximated from OCR geometry; uncertain regions and text that will not fit use the regular layout.

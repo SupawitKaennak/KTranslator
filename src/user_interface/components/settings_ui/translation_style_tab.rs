@@ -9,7 +9,12 @@ pub fn render_tab_translation_behavior(
     ui.heading(i18n.tab_translation_behavior);
     ui.add_space(8.0);
 
-    let is_llm = settings.provider != crate::infrastructure::settings::TranslationProvider::Google;
+    let is_llm = !matches!(settings.provider,
+        crate::infrastructure::settings::TranslationProvider::Google
+        | crate::infrastructure::settings::TranslationProvider::DeepL);
+    if !is_llm {
+        ui.label(egui::RichText::new(i18n.llm_style_unsupported).weak());
+    }
 
     ui.add_enabled_ui(is_llm, |ui| {
         let beh = &mut settings.trans_behavior;

@@ -252,6 +252,8 @@ pub struct I18n {
     pub llm_ocr_post: &'static str,
     pub llm_ocr_correction: &'static str,
     pub llm_ocr_warning: &'static str,
+    pub llm_style_unsupported: &'static str,
+    pub llm_correction_unsupported: &'static str,
     pub advanced_text_detection: &'static str,
 }
 
@@ -477,6 +479,8 @@ const EN: I18n = I18n {
     llm_ocr_post: "LLM OCR Post-processing",
     llm_ocr_correction: "Use LLM to correct OCR typos before translation",
     llm_ocr_warning: "Warning: This requires calling the LLM API twice per frame, which doubles latency and token usage.",
+    llm_style_unsupported: "This provider does not support AI prompts or translation styles.",
+    llm_correction_unsupported: "Google Translate and DeepL do not support LLM OCR correction.",
     advanced_text_detection: "Advanced Text Detection Models",
 };
 
@@ -697,6 +701,8 @@ const TH: I18n = I18n {
     llm_ocr_post: "ปรับแก้ OCR ด้วย LLM",
     llm_ocr_correction: "ใช้ LLM แก้คำผิดจาก OCR ก่อนแปล",
     llm_ocr_warning: "คำเตือน: ต้องเรียก LLM API สองครั้งต่อเฟรม ทำให้ช้าลงและใช้ token เพิ่ม",
+    llm_style_unsupported: "ผู้ให้บริการนี้ไม่รองรับคำสั่งและรูปแบบการแปลของ AI",
+    llm_correction_unsupported: "Google Translate และ DeepL ไม่รองรับการแก้ OCR ด้วย LLM",
     advanced_text_detection: "โมเดลตรวจจับข้อความขั้นสูง",
 };
 

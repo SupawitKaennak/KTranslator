@@ -2,6 +2,7 @@ use crate::infrastructure::settings::{Settings, TranslationProvider};
 use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::hash::{Hash, Hasher};
 
 pub fn render_tab_ai_provider(
     ui: &mut egui::Ui,
@@ -45,6 +46,8 @@ pub fn render_tab_ai_provider(
     ui.separator();
     ui.add_space(8.0);
 
+    sync_model_list(ctx, settings, ctrl);
+
     // Show config section for the selected provider
     match settings.provider {
         TranslationProvider::Gemini => {
@@ -56,7 +59,6 @@ pub fn render_tab_ai_provider(
                 &ctrl.gemini_models,
                 &ctrl.gemini_fetching,
             );
-            try_fetch_gemini(ctx, settings, &ctrl.gemini_models, &ctrl.gemini_fetching);
             if !settings.gemini_api_key.trim().is_empty() {
                 render_model_dropdown(
                     ui,
@@ -79,7 +81,6 @@ pub fn render_tab_ai_provider(
                 &ctrl.groq_models,
                 &ctrl.groq_fetching,
             );
-            try_fetch_groq(ctx, settings, &ctrl.groq_models, &ctrl.groq_fetching);
             if !settings.groq_api_key.trim().is_empty() {
                 render_model_dropdown(
                     ui,
@@ -109,7 +110,6 @@ pub fn render_tab_ai_provider(
                     ctrl.ollama_models.lock().clear();
                 }
             });
-            try_fetch_ollama(ctx, settings, &ctrl.ollama_models, &ctrl.ollama_fetching);
             if !settings.ollama_url.trim().is_empty() {
                 render_model_dropdown(
                     ui,
@@ -162,12 +162,6 @@ pub fn render_tab_ai_provider(
                 }
             });
             if settings.custom_openai_use_list {
-                try_fetch_custom(
-                    ctx,
-                    settings,
-                    &ctrl.custom_openai_models,
-                    &ctrl.custom_openai_fetching,
-                );
                 render_model_dropdown(
                     ui,
                     i18n,
@@ -221,7 +215,6 @@ pub fn render_tab_ai_provider(
                 &ctrl.deepseek_models,
                 &ctrl.deepseek_fetching,
             );
-            try_fetch_deepseek(ctx, settings, &ctrl.deepseek_models, &ctrl.deepseek_fetching);
             if !settings.deepseek_api_key.trim().is_empty() {
                 render_model_dropdown(
                     ui,
@@ -269,7 +262,6 @@ pub fn render_tab_ai_provider(
                     ctrl.lm_studio_models.lock().clear();
                 }
             });
-            try_fetch_lm_studio(ctx, settings, &ctrl.lm_studio_models, &ctrl.lm_studio_fetching);
             if !settings.lm_studio_url.trim().is_empty() {
                 render_model_dropdown(
                     ui,
@@ -301,6 +293,10 @@ pub fn render_tab_ai_provider(
             });
         }
     }
+    // Do not send partially edited keys or endpoints while a text field has focus.
+    if !ctx.wants_keyboard_input() {
+        try_fetch_models(ctx, settings, ctrl);
+    }
 }
 
 fn render_api_key_field(
@@ -329,9 +325,16 @@ fn render_model_dropdown(
 ) {
     ui.horizontal(|ui| {
         ui.label(format!("{}:", i18n.model));
-        let m = models.lock();
+        let m = models.lock().clone();
         if m.is_empty() {
-            ui.label(egui::RichText::new("(Fetching models...)").italics());
+            ui.add(egui::TextEdit::singleline(selected).desired_width(180.0).hint_text("Model ID"));
+            ui.label(egui::RichText::new(if *fetching.lock() { "(Fetching models...)" } else { "(Finish editing the key or URL to fetch models)" }).italics());
+        } else if m.len() == 1 && (m[0].starts_with("(Error:") || m[0] == "(No models found)") {
+            ui.add(egui::TextEdit::singleline(selected).desired_width(180.0).hint_text("Model ID"));
+            ui.label(egui::RichText::new(&m[0]).color(ui.visuals().warn_fg_color));
+            if ui.button("Retry").clicked() {
+                models.lock().clear();
+            }
         } else {
             egui::ComboBox::from_id_salt(id)
                 .width(250.0)
@@ -348,199 +351,131 @@ fn render_model_dropdown(
     });
 }
 
-fn try_fetch_gemini(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
-) {
-    let should = {
-        models.lock().is_empty() && !*fetching.lock() && !settings.gemini_api_key.trim().is_empty()
-    };
-    if !should {
-        return;
+// Hash the request inputs without retaining credentials in egui's UI state.
+fn model_request_key(settings: &Settings, provider: TranslationProvider) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (provider as u8).hash(&mut hasher);
+    match provider {
+        TranslationProvider::Gemini => settings.gemini_api_key.hash(&mut hasher),
+        TranslationProvider::Groq => { settings.groq_api_key.hash(&mut hasher); settings.groq_base_url.hash(&mut hasher); }
+        TranslationProvider::Ollama => settings.ollama_url.hash(&mut hasher),
+        TranslationProvider::CustomOpenAI => { settings.custom_openai_api_key.hash(&mut hasher); settings.custom_openai_url.hash(&mut hasher); settings.custom_openai_use_list.hash(&mut hasher); }
+        TranslationProvider::DeepSeek => { settings.deepseek_api_key.hash(&mut hasher); settings.deepseek_base_url.hash(&mut hasher); }
+        TranslationProvider::LmStudio => settings.lm_studio_url.hash(&mut hasher),
+        _ => {}
     }
-    let key = settings.gemini_api_key.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
+    hasher.finish()
+}
+
+fn model_list_for<'a>(ctrl: &'a crate::core::usecases::settings_controller::SettingsController, provider: TranslationProvider)
+    -> Option<(&'a Arc<Mutex<Vec<String>>>, &'a Arc<Mutex<bool>>)> {
+    match provider {
+        TranslationProvider::Gemini => Some((&ctrl.gemini_models, &ctrl.gemini_fetching)),
+        TranslationProvider::Groq => Some((&ctrl.groq_models, &ctrl.groq_fetching)),
+        TranslationProvider::Ollama => Some((&ctrl.ollama_models, &ctrl.ollama_fetching)),
+        TranslationProvider::CustomOpenAI => Some((&ctrl.custom_openai_models, &ctrl.custom_openai_fetching)),
+        TranslationProvider::DeepSeek => Some((&ctrl.deepseek_models, &ctrl.deepseek_fetching)),
+        TranslationProvider::LmStudio => Some((&ctrl.lm_studio_models, &ctrl.lm_studio_fetching)),
+        _ => None,
+    }
+}
+
+fn sync_model_list(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core::usecases::settings_controller::SettingsController) {
+    let provider = settings.provider;
+    let Some((models, _)) = model_list_for(ctrl, provider) else { return };
+    let id = egui::Id::new(("model_request_config", provider as u8));
+    let key = model_request_key(settings, provider);
+    ctrl.model_request_keys.lock().insert(provider as u8, key);
+    let previous = ctx.data_mut(|data| {
+        let old = data.get_temp::<u64>(id);
+        data.insert_temp(id, key);
+        old
+    });
+    if previous.is_some_and(|old| old != key) {
+        models.lock().clear();
+    }
+}
+
+fn try_fetch_models(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core::usecases::settings_controller::SettingsController) {
+    let provider = settings.provider;
+    let ready = match provider {
+        TranslationProvider::Gemini => !settings.gemini_api_key.trim().is_empty(),
+        TranslationProvider::Groq => !settings.groq_api_key.trim().is_empty(),
+        TranslationProvider::Ollama => !settings.ollama_url.trim().is_empty(),
+        TranslationProvider::CustomOpenAI => settings.custom_openai_use_list && !settings.custom_openai_url.trim().is_empty(),
+        TranslationProvider::DeepSeek => !settings.deepseek_api_key.trim().is_empty(),
+        TranslationProvider::LmStudio => !settings.lm_studio_url.trim().is_empty(),
+        _ => false,
+    };
+    let Some((models, fetching)) = model_list_for(ctrl, provider) else { return };
+    let Some(draft) = ctrl.settings_edit.clone() else { return };
+    if !ready || !models.lock().is_empty() { return; }
+    {
+        let mut busy = fetching.lock();
+        if *busy { return; }
+        *busy = true;
+    }
+    let config = settings.clone();
+    let key = model_request_key(&config, provider);
+    let models = models.clone();
+    let fetching = fetching.clone();
+    let request_keys = ctrl.model_request_keys.clone();
+    let ctx = ctx.clone();
     std::thread::spawn(move || {
-        match crate::adapters::translate::gemini::GeminiTranslator::list_models(&key) {
-            Ok(list) => {
-                let items: Vec<String> = list.into_iter().map(|x| x.id).collect();
-                *m.lock() = if items.is_empty() { vec!["(No models found)".to_string()] } else { items };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+        let result: anyhow::Result<Vec<String>> = match provider {
+            TranslationProvider::Gemini => crate::adapters::translate::gemini::GeminiTranslator::list_models(&config.gemini_api_key).map(|list| list.into_iter().map(|item| item.id).collect()),
+            TranslationProvider::Groq => crate::adapters::translate::groq::GroqTranslator::list_models(&config.groq_api_key, &config.groq_base_url),
+            TranslationProvider::Ollama => crate::adapters::translate::ollama::OllamaTranslator::list_models(&config.ollama_url),
+            TranslationProvider::CustomOpenAI => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.custom_openai_url, &config.custom_openai_api_key),
+            TranslationProvider::DeepSeek => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.deepseek_base_url, &config.deepseek_api_key),
+            TranslationProvider::LmStudio => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.lm_studio_url, ""),
+            _ => unreachable!(),
+        };
+        // Keep the draft locked through publication so stale responses cannot
+        // overwrite a list for a key or endpoint edited during the request.
+        publish_model_list(&draft, &request_keys, &models, provider, key, result);
+        *fetching.lock() = false;
+        ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
     });
 }
 
-fn try_fetch_groq(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
+fn publish_model_list(
+    draft: &Mutex<Settings>,
+    request_keys: &Mutex<std::collections::HashMap<u8, u64>>,
+    models: &Mutex<Vec<String>>,
+    provider: TranslationProvider,
+    key: u64,
+    result: anyhow::Result<Vec<String>>,
 ) {
-    let should = {
-        models.lock().is_empty() && !*fetching.lock() && !settings.groq_api_key.trim().is_empty()
-    };
-    if !should {
-        return;
+    let current = draft.lock();
+    let keys = request_keys.lock();
+    if model_request_key(&current, provider) == key && keys.get(&(provider as u8)) == Some(&key) {
+        *models.lock() = match result {
+            Ok(list) if list.is_empty() => vec!["(No models found)".into()],
+            Ok(list) => list,
+            Err(error) => vec![format!("(Error: {})", error.to_string().lines().next().unwrap_or("Failed"))],
+        };
     }
-    let key = settings.groq_api_key.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let base_url = settings.groq_base_url.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
-    std::thread::spawn(move || {
-        match crate::adapters::translate::groq::GroqTranslator::list_models(&key, &base_url) {
-            Ok(list) => {
-                *m.lock() = if list.is_empty() { vec!["(No models found)".to_string()] } else { list };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
-    });
 }
 
-fn try_fetch_ollama(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
-) {
-    let should =
-        { models.lock().is_empty() && !*fetching.lock() && !settings.ollama_url.trim().is_empty() };
-    if !should {
-        return;
-    }
-    let url = settings.ollama_url.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
-    std::thread::spawn(move || {
-        match crate::adapters::translate::ollama::OllamaTranslator::list_models(&url) {
-            Ok(list) => {
-                *m.lock() = if list.is_empty() { vec!["(No models found)".to_string()] } else { list };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
-    });
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn try_fetch_custom(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
-) {
-    let should = {
-        settings.custom_openai_use_list
-            && models.lock().is_empty()
-            && !*fetching.lock()
-            && !settings.custom_openai_url.trim().is_empty()
-    };
-    if !should {
-        return;
+    #[test]
+    fn model_list_rejects_stale_credentials_and_old_edit_sessions() {
+        let provider = TranslationProvider::DeepSeek;
+        let old = Settings { provider, deepseek_api_key: "old".into(), ..Default::default() };
+        let mut new = old.clone();
+        new.deepseek_base_url.push_str("/v1");
+        let old_key = model_request_key(&old, provider);
+        let new_key = model_request_key(&new, provider);
+        assert_ne!(old_key, new_key);
+        let keys = Mutex::new(std::collections::HashMap::from([(provider as u8, new_key)]));
+        let models = Mutex::new(Vec::new());
+        publish_model_list(&Mutex::new(old), &keys, &models, provider, old_key, Ok(vec!["stale".into()]));
+        assert!(models.lock().is_empty());
+        publish_model_list(&Mutex::new(new), &keys, &models, provider, new_key, Ok(vec!["current".into()]));
+        assert_eq!(&*models.lock(), &["current"]);
     }
-    let url = settings.custom_openai_url.clone();
-    let key = settings.custom_openai_api_key.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
-    std::thread::spawn(move || {
-        match crate::adapters::translate::openai::OpenAiTranslator::list_models(&url, &key) {
-            Ok(list) => {
-                *m.lock() = if list.is_empty() { vec!["(No models found)".to_string()] } else { list };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
-    });
-}
-
-fn try_fetch_deepseek(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
-) {
-    let should = {
-        models.lock().is_empty() && !*fetching.lock() && !settings.deepseek_api_key.trim().is_empty()
-    };
-    if !should {
-        return;
-    }
-    let key = settings.deepseek_api_key.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
-    std::thread::spawn(move || {
-        match crate::adapters::translate::openai::OpenAiTranslator::list_models("https://api.deepseek.com/v1", &key) {
-            Ok(list) => {
-                *m.lock() = if list.is_empty() { vec!["(No models found)".to_string()] } else { list };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
-    });
-}
-
-fn try_fetch_lm_studio(
-    ctx: &egui::Context,
-    settings: &Settings,
-    models: &Arc<Mutex<Vec<String>>>,
-    fetching: &Arc<Mutex<bool>>,
-) {
-    let should = {
-        models.lock().is_empty() && !*fetching.lock() && !settings.lm_studio_url.trim().is_empty()
-    };
-    if !should {
-        return;
-    }
-    let url = settings.lm_studio_url.clone();
-    let m = models.clone();
-    let f = fetching.clone();
-    let c = ctx.clone();
-    *f.lock() = true;
-    std::thread::spawn(move || {
-        match crate::adapters::translate::openai::OpenAiTranslator::list_models(&url, "") {
-            Ok(list) => {
-                *m.lock() = if list.is_empty() { vec!["(No models found)".to_string()] } else { list };
-            }
-            Err(e) => {
-                *m.lock() = vec![format!("(Error: {})", e.to_string().lines().next().unwrap_or("Failed"))];
-            }
-        }
-        *f.lock() = false;
-        c.request_repaint();
-        c.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
-    });
 }

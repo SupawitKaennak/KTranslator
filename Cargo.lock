@@ -2110,6 +2110,7 @@ dependencies = [
  "serde_json",
  "symspell",
  "sys-locale",
+ "tempfile",
  "thiserror 1.0.69",
  "threadpool",
  "tokenizers 0.21.4",

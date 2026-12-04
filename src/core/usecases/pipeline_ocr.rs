@@ -106,8 +106,8 @@ pub fn perform_ocr(
                 );
 
                 let processing_started = std::time::Instant::now();
-                let (proc_data, proc_w, proc_h) =
-                    crate::core::usecases::image_processing_usecase::process_image_for_ocr(
+                let (proc_data, proc_w, proc_h, source_rotation) =
+                    crate::core::usecases::image_processing_usecase::process_image_for_ocr_with_transform(
                         &cropped_frame.data,
                         cropped_frame.width,
                         cropped_frame.height,
@@ -131,6 +131,7 @@ pub fn perform_ocr(
                         let scale_x = proc_w as f32 / crop_w as f32;
                         let scale_y = proc_h as f32 / crop_h as f32;
                         for line in &mut lines {
+                            line.undo_deskew(source_rotation, proc_w, proc_h);
                             line.remap(scale_x, scale_y, crop_x as f32, crop_y as f32);
                             line.bubble_idx = Some(b_idx);
                             current_group.push(line.clone());
@@ -153,8 +154,8 @@ pub fn perform_ocr(
             .map_err(anyhow::Error::msg)?;
         // Perform Image pre-processing IN-PLACE on frame
         let processing_started = std::time::Instant::now();
-        let (proc_data, proc_w, proc_h) =
-            crate::core::usecases::image_processing_usecase::process_image_for_ocr(
+        let (proc_data, proc_w, proc_h, source_rotation) =
+            crate::core::usecases::image_processing_usecase::process_image_for_ocr_with_transform(
                 &frame.data,
                 frame.width,
                 frame.height,
@@ -177,6 +178,7 @@ pub fn perform_ocr(
                 let scale_x = proc_w as f32 / frame.width as f32;
                 let scale_y = proc_h as f32 / frame.height as f32;
                 for line in &mut lines {
+                    line.undo_deskew(source_rotation, proc_w, proc_h);
                     line.remap(scale_x, scale_y, 0.0, 0.0);
                 }
 
@@ -245,5 +247,40 @@ mod tests {
             assert!((groups[0][0].w - 21.0).abs() < 0.01);
             assert!((groups[0][0].h - 11.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn deskewed_ocr_box_maps_back_to_original_image() {
+        struct FixedBox;
+        impl OcrEngine for FixedBox {
+            fn recognize_lines(&self, _: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<Vec<OcrTextLine>> {
+                Ok(vec![OcrTextLine { text: "test".into(), x: 20.0, y: 25.0, w: 16.0, h: 10.0, ..Default::default() }])
+            }
+        }
+        let (width, height) = (100u32, 80u32);
+        let mut pixels = vec![255u8; (width * height * 4) as usize];
+        for x in 10..90u32 {
+            for y in [15 + x / 5, 40 + x / 5] {
+                let i = ((y * width + x) * 4) as usize;
+                pixels[i..i + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba { width, height, data: Arc::new(pixels) };
+        let settings = ImageProcessingSettings { deskew: true, ..Default::default() };
+        let (_, _, _, angle) = crate::core::usecases::image_processing_usecase::process_image_for_ocr_with_transform(
+            &frame.data, width, height, &settings,
+        );
+        assert!(angle.abs() > 0.001, "fixture must trigger deskew");
+        let engine: Arc<dyn OcrEngine> = Arc::new(FixedBox);
+        let (groups, _, _) = perform_ocr(&frame, &engine, None, None, TextDetectorMode::None, &settings, false).unwrap();
+        let line = &groups[0][0];
+        let (sin, cos) = angle.sin_cos();
+        let expected: Vec<(f32, f32)> = [(20.0, 25.0), (36.0, 25.0), (36.0, 35.0), (20.0, 35.0)]
+            .into_iter().map(|(x, y)| (cos * (x - 50.0) + sin * (y - 40.0) + 50.0,
+                                      -sin * (x - 50.0) + cos * (y - 40.0) + 40.0)).collect();
+        let min_x = expected.iter().map(|point| point.0).fold(f32::INFINITY, f32::min);
+        let min_y = expected.iter().map(|point| point.1).fold(f32::INFINITY, f32::min);
+        assert!((line.x - min_x).abs() < 0.001);
+        assert!((line.y - min_y).abs() < 0.001);
     }
 }

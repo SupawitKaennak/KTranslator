@@ -122,7 +122,8 @@ pub fn render_tab_text_processing(
         ui.vertical(|ui| {
             ui.checkbox(&mut tp.jp_merge_vertical, i18n.jp_merge_v);
             ui.checkbox(&mut tp.jp_kana_normalization, i18n.jp_kana_norm);
-            ui.checkbox(&mut tp.jp_remove_furigana, i18n.jp_strip_furi);
+            ui.checkbox(&mut tp.jp_remove_furigana, i18n.jp_strip_furi)
+                .on_hover_text("Removes kana enclosed in parentheses; does not detect separate furigana glyphs.");
         });
         ui.end_row();
 
@@ -140,7 +141,7 @@ pub fn render_tab_text_processing(
                     ui.selectable_value(&mut tp.cn_conversion, None, i18n.cn_no_conv);
                     ui.selectable_value(&mut tp.cn_conversion, SimplifiedToTraditional, i18n.cn_s2t);
                     ui.selectable_value(&mut tp.cn_conversion, TraditionalToSimplified, i18n.cn_t2s);
-                });
+                }).response.on_hover_text("Uses an internal character mapping; context-dependent and unmapped conversions may be incomplete.");
         });
         ui.end_row();
 

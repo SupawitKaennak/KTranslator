@@ -136,13 +136,20 @@ async fn download_asset_list(
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
         .build()?;
 
+    // Keep one model suite together. The OCR engines prefer a working-dir
+    // installation, so complete/update that installation if any file exists.
+    let use_working_dir = assets.iter().any(|asset| std::path::Path::new(asset.path).exists());
+    let mut staged = Vec::new();
     for asset in assets {
         let mut dest_path = PathBuf::from(asset.path);
 
-        // Ensure we download relative to the EXE directory for portability
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                dest_path = exe_dir.join(asset.path);
+        // OCR resolves an existing working-directory model before the copy
+        // beside the executable. Update that same file when it exists.
+        if !use_working_dir {
+            if let Ok(exe_path) = std::env::current_exe() {
+                if let Some(exe_dir) = exe_path.parent() {
+                    dest_path = exe_dir.join(asset.path);
+                }
             }
         }
 
@@ -155,12 +162,8 @@ async fn download_asset_list(
 
                 if meta.len() > threshold {
                     continue;
-                } else {
-                    let _ = fs::remove_file(&dest_path);
                 }
             }
-        } else if force && dest_path.exists() {
-            let _ = fs::remove_file(&dest_path);
         }
 
         // Create directory
@@ -188,7 +191,9 @@ async fn download_asset_list(
         let mut response = client.get(final_url).send().await?.error_for_status()?;
         let total_size = response.content_length().unwrap_or(0);
 
-        let mut file = fs::File::create(&dest_path)?;
+        // Stage beside the final file and keep the installed model intact if
+        // downloading any file in this set fails or is interrupted.
+        let mut file = tempfile::NamedTempFile::new_in(dest_path.parent().unwrap_or_else(|| std::path::Path::new(".")))?;
         let mut downloaded: u64 = 0;
 
         while let Some(chunk) = response.chunk().await? {
@@ -203,6 +208,23 @@ async fn download_asset_list(
                 }
             }
         }
+        let is_onnx = dest_path.extension().and_then(|s| s.to_str()) == Some("onnx");
+        let min_bytes = if is_onnx { 1024 * 1024 } else { 0 };
+        if downloaded <= min_bytes || (total_size > 0 && downloaded != total_size) {
+            anyhow::bail!("Downloaded model file is incomplete or too small: {}", asset.name);
+        }
+        file.flush()?;
+        staged.push((file, dest_path));
+    }
+
+    install_staged(staged)
+}
+
+fn install_staged(staged: Vec<(tempfile::NamedTempFile, PathBuf)>) -> Result<()> {
+    for (file, dest_path) in staged {
+        file.persist(&dest_path).map_err(|error| anyhow::anyhow!(
+            "Could not install model at {}: {}", dest_path.display(), error.error
+        ))?;
     }
 
     Ok(())
@@ -295,6 +317,25 @@ pub async fn download_bubble_yolo_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_reinstall_preserves_old_file_on_failure_and_replaces_on_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("model.txt");
+        fs::write(&target, "old-model").unwrap();
+        {
+            let mut partial = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            partial.write_all(b"partial").unwrap();
+            // An error before installation drops all staged files.
+            let _staged = vec![(partial, target.clone())];
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old-model");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let mut complete = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        complete.write_all(b"new-model").unwrap();
+        install_staged(vec![(complete, target.clone())]).unwrap();
+        assert_eq!(fs::read_to_string(target).unwrap(), "new-model");
+    }
 
     #[test]
     #[ignore = "downloads PP-OCR models into the test executable directory"]

@@ -159,6 +159,23 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// All inputs consumed by TranslatorFactory. Changing any of them requires
+    /// replacing the existing adapter and invalidating its cached results.
+    pub fn translator_config_changed(&self, other: &Self) -> bool {
+        self.provider != other.provider
+            || self.trans_behavior != other.trans_behavior
+            || self.gemini_api_key != other.gemini_api_key || self.gemini_model != other.gemini_model
+            || self.groq_api_key != other.groq_api_key || self.groq_model != other.groq_model || self.groq_base_url != other.groq_base_url
+            || self.ollama_url != other.ollama_url || self.ollama_model != other.ollama_model
+            || self.custom_openai_url != other.custom_openai_url || self.custom_openai_api_key != other.custom_openai_api_key || self.custom_openai_model != other.custom_openai_model
+            || self.claude_api_key != other.claude_api_key || self.claude_model != other.claude_model || self.claude_base_url != other.claude_base_url
+            || self.deepseek_api_key != other.deepseek_api_key || self.deepseek_model != other.deepseek_model || self.deepseek_base_url != other.deepseek_base_url
+            || self.deepl_api_key != other.deepl_api_key || self.deepl_base_url != other.deepl_base_url
+            || self.lm_studio_url != other.lm_studio_url || self.lm_studio_model != other.lm_studio_model
+            || self.azure_openai_url != other.azure_openai_url || self.azure_openai_api_key != other.azure_openai_api_key
+            || self.azure_deployment_name != other.azure_deployment_name || self.azure_api_version != other.azure_api_version
+    }
+
     pub fn smart_merge_enabled(&self) -> bool {
         match self.ocr_mode {
             OcrMode::Manga => self.manga_smart_merge,
@@ -215,10 +232,16 @@ pub fn save_settings(settings: &Settings) -> Result<()> {
             .with_context(|| format!("create config dir {}", parent.display()))?;
     }
     
-    save_secrets(settings);
+    let secrets_result = save_secrets(settings);
     
     let bytes = serde_json::to_vec_pretty(settings).context("serialize settings")?;
-    fs::write(&path, bytes).with_context(|| format!("write settings at {}", path.display()))?;
+    let parent = path.parent().context("settings path has no parent directory")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("create temporary settings file in {}", parent.display()))?;
+    std::io::Write::write_all(&mut temp, &bytes).context("write temporary settings file")?;
+    temp.persist(&path).map_err(|error| error.error)
+        .with_context(|| format!("replace settings at {}", path.display()))?;
+    secrets_result?;
     Ok(())
 }
 
@@ -256,7 +279,7 @@ fn load_or_migrate_secrets(settings: &mut Settings) {
     }
 }
 
-fn save_secrets(settings: &Settings) {
+fn save_secrets(settings: &Settings) -> Result<()> {
     let keys = [
         ("gemini_api_key", &settings.gemini_api_key),
         ("groq_api_key", &settings.groq_api_key),
@@ -267,20 +290,81 @@ fn save_secrets(settings: &Settings) {
         ("azure_openai_api_key", &settings.azure_openai_api_key),
     ];
 
+    let mut failures = Vec::new();
     for (name, setting_val) in keys {
-        if let Ok(entry) = get_keyring_entry(name) {
+        let result = get_keyring_entry(name).and_then(|entry| {
             if setting_val.is_empty() {
-                let _ = entry.delete_credential();
+                match entry.delete_credential() {
+                    Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                    Err(error) => Err(error),
+                }
             } else {
-                let _ = entry.set_password(setting_val.as_str());
+                entry.set_password(setting_val.as_str())
             }
+        });
+        if let Err(error) = result {
+            failures.push(format!("{name}: {error}"));
         }
     }
+    if !failures.is_empty() {
+        anyhow::bail!("Could not update credentials in the system keyring: {}", failures.join("; "));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod reset_tests {
     use super::*;
+
+    #[test]
+    fn translator_changes_include_every_provider_input() {
+        let base = Settings::default();
+        let edits: &[fn(&mut Settings)] = &[
+            |s| s.provider = TranslationProvider::Google,
+            |s| s.trans_behavior.creativity = 0.7,
+            |s| s.gemini_api_key.push('x'), |s| s.gemini_model.push('x'),
+            |s| s.groq_api_key.push('x'), |s| s.groq_model.push('x'), |s| s.groq_base_url.push('x'),
+            |s| s.ollama_url.push('x'), |s| s.ollama_model.push('x'),
+            |s| s.custom_openai_url.push('x'), |s| s.custom_openai_api_key.push('x'), |s| s.custom_openai_model.push('x'),
+            |s| s.claude_api_key.push('x'), |s| s.claude_model.push('x'), |s| s.claude_base_url.push('x'),
+            |s| s.deepseek_api_key.push('x'), |s| s.deepseek_model.push('x'), |s| s.deepseek_base_url.push('x'),
+            |s| s.deepl_api_key.push('x'), |s| s.deepl_base_url.push('x'),
+            |s| s.lm_studio_url.push('x'), |s| s.lm_studio_model.push('x'),
+            |s| s.azure_openai_url.push('x'), |s| s.azure_openai_api_key.push('x'),
+            |s| s.azure_deployment_name.push('x'), |s| s.azure_api_version.push('x'),
+        ];
+        assert!(!base.translator_config_changed(&base));
+        for (index, edit) in edits.iter().enumerate() {
+            let mut changed = base.clone();
+            edit(&mut changed);
+            assert!(changed.translator_config_changed(&base), "translator setting {index} was ignored");
+        }
+        let mut display_only = base.clone();
+        display_only.overlay_font_size += 1.0;
+        assert!(!display_only.translator_config_changed(&base));
+    }
+
+    #[test]
+    fn settings_from_each_tab_survive_serialization() {
+        let mut settings = Settings {
+            capture_method: CaptureMethod::Dxgi,
+            provider: TranslationProvider::Claude,
+            claude_model: "example-model".into(),
+            ocr_mode: OcrMode::Manga,
+            text_detector: TextDetectorMode::YoloBubble,
+            overlay_follow_text_geometry: true,
+            show_yolo_debug_borders: true,
+            ..Default::default()
+        };
+        settings.perf.worker_threads = 3;
+        settings.realtime.subtitle_persistence_ms = 1000;
+        settings.trans_behavior.contextual_translation = true;
+        settings.img_proc.resize_scale = 2.0;
+        settings.txt_proc.jp_kana_normalization = true;
+        settings.regex_rules.push(RegexRule { enabled: true, pattern: "foo".into(), replacement: "bar".into(), rule_type: RegexRuleType::PreTranslation });
+        let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(restored, settings);
+    }
 
     #[test]
     fn legacy_manga_merge_defaults_to_previous_behavior() {

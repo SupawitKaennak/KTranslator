@@ -75,6 +75,7 @@ pub struct App {
     pub(crate) settings_sync_pending: Arc<std::sync::atomic::AtomicBool>,
 
     pub(crate) settings_save_pending: bool,
+    pub(crate) settings_save_state: Arc<crate::user_interface::application_services::SettingsSaveState>,
     pub(crate) last_settings_update_ms: u64,
     pub(crate) reprocess_pending: bool,
     pub(crate) last_reprocess_update_ms: u64,
@@ -142,8 +143,8 @@ impl App {
             || updated.ppocr_model != self.settings.ppocr_model;
         let rebuild_capture = updated.capture_method != self.settings.capture_method;
         let capture_visibility_changed = updated.hide_from_capture != self.settings.hide_from_capture;
+        let theme_changed = updated.dark_mode != self.settings.dark_mode;
 
-        let trans_behavior_changed = updated.trans_behavior != self.settings.trans_behavior;
         let rules_or_glossary_changed = updated.regex_rules != self.settings.regex_rules
             || updated.glossary_entries != self.settings.glossary_entries
             || updated.enable_llm_ocr_correction != self.settings.enable_llm_ocr_correction;
@@ -160,28 +161,31 @@ impl App {
             || updated.overlay_text_color != self.settings.overlay_text_color
             || updated.overlay_font_size != self.settings.overlay_font_size
             || updated.overlay_auto_font_size != self.settings.overlay_auto_font_size
+            || updated.overlay_follow_text_geometry != self.settings.overlay_follow_text_geometry
+            || updated.inpaint_mode != self.settings.inpaint_mode
             || updated.overlay_padding != self.settings.overlay_padding
             || updated.overlay_corner_radius != self.settings.overlay_corner_radius
             || updated.overlay_text_align != self.settings.overlay_text_align
             || updated.show_yolo_debug_borders != self.settings.show_yolo_debug_borders;
 
-        let rebuild_trans = updated.provider != self.settings.provider
-            || updated.gemini_api_key != self.settings.gemini_api_key
-            || updated.gemini_model != self.settings.gemini_model
-            || updated.groq_api_key != self.settings.groq_api_key
-            || updated.groq_model != self.settings.groq_model
-            || updated.ollama_url != self.settings.ollama_url
-            || updated.ollama_model != self.settings.ollama_model
-            || updated.custom_openai_url != self.settings.custom_openai_url
-            || updated.custom_openai_api_key != self.settings.custom_openai_api_key
-            || updated.custom_openai_model != self.settings.custom_openai_model
-            || trans_behavior_changed;
+        let rebuild_trans = updated.translator_config_changed(&self.settings);
 
         if text_detector_changed || onnx_config_changed {
             self.coordinator.invalidate_detectors();
         }
 
         self.settings = updated;
+        if theme_changed {
+            let mut visuals = if self.settings.dark_mode { egui::Visuals::dark() } else { egui::Visuals::light() };
+            visuals.window_corner_radius = 6.0.into();
+            visuals.widgets.noninteractive.corner_radius = 6.0.into();
+            visuals.widgets.inactive.corner_radius = 6.0.into();
+            visuals.widgets.hovered.corner_radius = 6.0.into();
+            visuals.widgets.active.corner_radius = 6.0.into();
+            visuals.widgets.open.corner_radius = 6.0.into();
+            ctx.set_visuals(visuals);
+            ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+        }
         if capture_visibility_changed {
             #[cfg(target_os = "windows")]
             crate::user_interface::alpha_overlay_presenter::update_capture_visibility(ctx, self.settings.hide_from_capture);
@@ -198,6 +202,7 @@ impl App {
             }
         }
         self.settings_save_pending = true;
+        self.settings_save_state.mark_changed();
         self.last_settings_update_ms = crate::core::utils::now_ms();
 
         if cache_limit_changed {
@@ -206,11 +211,6 @@ impl App {
 
         if rebuild_trans {
             self.services.translator = create_translator(&self.settings);
-            if trans_behavior_changed {
-                self.caches.translation.lock().clear();
-                self.caches.text_translation.lock().clear();
-                self.caches.block_translation.lock().clear();
-            }
         }
         if rebuild_capture {
             self.region_capture = None;
@@ -233,16 +233,10 @@ impl App {
             || ocr_mode_changed
             || smart_merge_changed
             || rules_or_glossary_changed
+            || rebuild_trans
         {
             self.reprocess_pending = true;
             self.last_reprocess_update_ms = crate::core::utils::now_ms();
-        } else if trans_behavior_changed {
-            for rt in &mut self.slots_runtime {
-                rt.recent_translations.clear();
-            }
-            self.caches.translation.lock().clear();
-            self.caches.text_translation.lock().clear();
-            self.caches.block_translation.lock().clear();
         }
 
         if rebuild_ocr {
@@ -345,7 +339,19 @@ impl App {
 
         // 1b. Handle Download Triggers
         while let Ok(request) = self.downloads.trigger_rx.try_recv() {
-            self.model.lock().download_progress.is_downloading = true; // Force UI awake
+            {
+                let mut model = self.model.lock();
+                if model.download_progress.is_downloading {
+                    tracing::warn!("Ignoring model download request while another download is active");
+                    continue;
+                }
+                model.download_progress = crate::core::types::DownloadProgress {
+                    current_file: "Preparing model download".to_string(),
+                    progress: 0.0,
+                    is_downloading: true,
+                    error: None,
+                };
+            }
             let actual_tx = self.downloads.progress_tx.clone();
             let ctx_clone = ctx.clone();
             // DROPPING THE CURRENT ENGINE TO RELEASE FILE LOCKS!
@@ -424,7 +430,7 @@ impl App {
                     self.services.ocr_engine = new_engine;
                     if let Some(err) = err_opt {
                         self.err_handler.report_simple(err);
-                    } else {
+                    } else if prog.error.is_none() {
                         tracing::info!("{:?} reloaded successfully after download.", factory_type);
                     }
                 }
@@ -448,19 +454,24 @@ impl App {
             ctx.request_repaint(); // Wake up main window immediately to start fade animation
         }
 
-        self.coordinator.tick(
-            &self.model,
-            &mut self.slots_runtime,
-            &self.services.capture,
-            &self.services.ocr_engine,
-            &self.services.translator,
-            &self.caches.translation,
-            &self.caches.text_translation,
-            &self.caches.block_translation,
-            &self.settings,
-            &self.services.platform,
-            ctx.clone(),
-        );
+        // Do not run OCR with the temporary Windows engine while a model is
+        // being replaced; restore the selected engine when the download ends.
+        let downloading_models = self.model.lock().download_progress.is_downloading;
+        if !downloading_models {
+            self.coordinator.tick(
+                &self.model,
+                &mut self.slots_runtime,
+                &self.services.capture,
+                &self.services.ocr_engine,
+                &self.services.translator,
+                &self.caches.translation,
+                &self.caches.text_translation,
+                &self.caches.block_translation,
+                &self.settings,
+                &self.services.platform,
+                ctx.clone(),
+            );
+        }
         processed_any
     }
 
@@ -632,11 +643,14 @@ impl eframe::App for App {
             if now.saturating_sub(self.last_settings_update_ms) > 1000 {
                 self.settings_save_pending = false;
                 let settings_clone = self.settings.clone();
+                let save_state = self.settings_save_state.clone();
+                let revision = save_state.revision();
+                let errors = self.err_handler.clone();
+                let ctx = ctx.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = save_settings(&settings_clone) {
-                        tracing::error!("Failed to save settings: {e:#}");
-                        // We can't use err_handler easily from here without passing it cleanly,
-                        // but logging it is sufficient for background save.
+                    if let Err(e) = save_state.save_if_current(revision, || save_settings(&settings_clone)) {
+                        errors.report_simple(format!("Failed to save settings: {e:#}"));
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
                     }
                 });
             } else {
@@ -799,7 +813,9 @@ impl eframe::App for App {
                             ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
                             self.settings_sync_pending
                                 .store(true, std::sync::atomic::Ordering::Relaxed);
-                            let _ = save_settings(&self.settings);
+                            self.settings_save_pending = true;
+                            self.settings_save_state.mark_changed();
+                            self.last_settings_update_ms = crate::core::utils::now_ms();
                         }
 
                         if ui
@@ -974,8 +990,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        if self.settings_save_pending {
-            let _ = save_settings(&self.settings);
+        if self.settings_save_state.needs_save() {
+            let revision = self.settings_save_state.revision();
+            if let Err(error) = self.settings_save_state.save_if_current(revision, || save_settings(&self.settings)) {
+                tracing::error!("Failed to save settings on exit: {error:#}");
+            }
         }
     }
 }
