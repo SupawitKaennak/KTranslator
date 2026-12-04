@@ -62,11 +62,9 @@ impl TextCleaner {
             return String::new();
         }
 
-        // 1. Unicode Normalization (NFKC) + optional kana width normalization
-        let mut normalized: String = text.nfkc().collect();
-        if config.jp_kana_normalization {
-            normalized = Self::normalize_kana_width(&normalized);
-        }
+        // NFKC folds half-width kana too. Preserve those runs when the kana
+        // option is off, while retaining NFKC for the rest of the text.
+        let mut normalized = Self::normalize_unicode(text, config.jp_kana_normalization);
         if config.jp_remove_furigana {
             normalized = Self::strip_furigana(&normalized);
         }
@@ -110,18 +108,23 @@ impl TextCleaner {
         lines.join("\n")
     }
 
-    fn normalize_kana_width(s: &str) -> String {
-        s.chars()
-            .map(|c| {
-                let u = c as u32;
-                // Half-width katakana → full-width
-                if (0xFF61..=0xFF9F).contains(&u) {
-                    char::from_u32(u - 0xFF61 + 0x30A1).unwrap_or(c)
-                } else {
-                    c
-                }
-            })
-            .collect()
+    fn normalize_unicode(s: &str, normalize_kana: bool) -> String {
+        if normalize_kana {
+            return s.nfkc().collect();
+        }
+        let mut out = String::with_capacity(s.len());
+        let mut ordinary = String::new();
+        for c in s.chars() {
+            if matches!(c as u32, 0xFF61..=0xFF9F) {
+                out.extend(ordinary.nfkc());
+                ordinary.clear();
+                out.push(c);
+            } else {
+                ordinary.push(c);
+            }
+        }
+        out.extend(ordinary.nfkc());
+        out
     }
 
     fn strip_furigana(s: &str) -> String {
@@ -488,6 +491,14 @@ impl TextCleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kana_width_option_controls_halfwidth_conversion() {
+        let mut settings = TextProcessingSettings::default();
+        assert_eq!(TextCleaner::clean("Ａ ｶﾞｯﾂ", &settings), "A ｶﾞｯﾂ");
+        settings.jp_kana_normalization = true;
+        assert_eq!(TextCleaner::clean("Ａ ｶﾞｯﾂ", &settings), "A ガッツ");
+    }
     use crate::infrastructure::settings::TextProcessingSettings;
 
     fn default_config() -> TextProcessingSettings {

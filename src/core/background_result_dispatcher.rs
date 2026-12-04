@@ -23,6 +23,30 @@ const MAX_RETRY_DELAY_MS: u64 = 120_000;
 /// Bad request retry delay (milliseconds) — fixed, no backoff.
 const BAD_REQUEST_RETRY_MS: u64 = 10_000;
 
+/// Extract a provider's machine-readable error code without displaying or
+/// logging the response body, which can contain private request details.
+fn provider_error_field(error: &str, field: &str) -> Option<String> {
+    let start = error.find('{')?;
+    let body: serde_json::Value = serde_json::from_str(&error[start..]).ok()?;
+    let data = body.get("error")?;
+    let code = data.get(field).and_then(|value| value.as_str())?;
+    if code.is_empty() || code.len() > 80 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    Some(code.to_ascii_lowercase())
+}
+
+fn provider_error_code(error: &str) -> Option<String> {
+    provider_error_field(error, "code").or_else(|| provider_error_field(error, "type"))
+}
+
+fn is_billing_quota_error(code: &str) -> bool {
+    matches!(code,
+        "insufficient_quota" | "credit_balance_exhausted" | "billing_hard_limit_reached"
+        | "organization_usage_limit_exceeded" | "organization_spend_limit_exceeded"
+        | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded")
+}
+
 pub struct ResultDispatcher;
 
 impl ResultDispatcher {
@@ -611,8 +635,11 @@ impl ResultDispatcher {
             slot.pending_translation = false;
             runtime.error_streak = runtime.error_streak.saturating_add(1);
 
-            let is_rate_limit =
-                err.contains("quota") || err.contains("429") || err.contains("Too Many Requests");
+            let code = provider_error_code(&err);
+            let error_type = provider_error_field(&err, "type");
+            let is_billing = code.as_deref().is_some_and(is_billing_quota_error)
+                || error_type.as_deref().is_some_and(is_billing_quota_error);
+            let is_rate_limit = err.contains("429") || err.contains("Too Many Requests");
             let is_bad_request =
                 err.contains("400") || err.contains("parse") || err.contains("invalid");
             let is_server_err = err.contains("500")
@@ -620,14 +647,26 @@ impl ResultDispatcher {
                 || err.contains("503")
                 || err.contains("timeout");
 
-            let (retry_delay_ms, friendly) = if is_rate_limit {
-                let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
-                let secs = RATE_LIMIT_BASE_SECS * multiplier;
+            let (retry_delay_ms, friendly) = if is_billing {
+                runtime.status = "API quota or billing limit".to_string();
                 (
-                    (secs * 1000).min(MAX_RETRY_DELAY_MS),
+                    u64::MAX,
                     format!(
-                        "Region {}: API rate limit hit — retrying in {secs}s",
-                        slot_idx + 1
+                        "Region {}: API quota, credit, or spending limit ({}) — check the provider's billing and usage limits. Automatic retries paused; stop and start translation after resolving it.",
+                        slot_idx + 1,
+                        code.as_deref().unwrap_or("quota")
+                    ),
+                )
+            } else if is_rate_limit {
+                let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
+                let delay_ms = (RATE_LIMIT_BASE_SECS * multiplier * 1000).min(MAX_RETRY_DELAY_MS);
+                let secs = delay_ms / 1000;
+                (
+                    delay_ms,
+                    format!(
+                        "Region {}: API rate limit hit{} — retrying in {secs}s",
+                        slot_idx + 1,
+                        code.as_ref().map(|c| format!(" ({c})")).unwrap_or_default()
                     ),
                 )
             } else if is_bad_request {
@@ -669,7 +708,9 @@ impl ResultDispatcher {
             runtime.active_error_id = Some(error_id);
 
             if language_version == slot.language_version {
-                slot.next_tick_at_ms = crate::core::utils::now_ms() + retry_delay_ms;
+                slot.next_tick_at_ms = if is_billing { u64::MAX } else {
+                    crate::core::utils::now_ms().saturating_add(retry_delay_ms)
+                };
             }
         }
     }
@@ -685,6 +726,46 @@ mod tests {
     };
     use crate::infrastructure::settings::Settings;
     use crate::core::pipeline_execution_result::WorkerSender;
+
+    #[test]
+    fn openai_quota_errors_are_not_misreported_as_temporary_rate_limits() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        let errors = ErrorHandler::new();
+        let err = r#"OpenAI API error 429 Too Many Requests: {"error":{"message":"Check your quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        ResultDispatcher::handle_error(&model, &mut runtime, &errors, 0, 0, err.into());
+        let message = &errors.get_all_errors()[0].message;
+        assert!(message.contains("insufficient_quota"));
+        assert!(message.contains("billing"));
+        assert!(message.contains("Automatic retries paused"));
+        assert_eq!(model.lock().slots[0].next_tick_at_ms, u64::MAX);
+        assert!(!message.contains("Check your quota"));
+    }
+
+    #[test]
+    fn rate_limit_errors_keep_a_bounded_retry_and_show_the_actual_delay() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].error_streak = 8;
+        let errors = ErrorHandler::new();
+        let err = r#"OpenAI API error 429 Too Many Requests: {"error":{"type":"requests","code":"rate_limit_exceeded"}}"#;
+        let before = crate::core::utils::now_ms();
+        ResultDispatcher::handle_error(&model, &mut runtime, &errors, 0, 0, err.into());
+        let message = &errors.get_all_errors()[0].message;
+        assert!(message.contains("rate_limit_exceeded"));
+        assert!(message.contains("120s"));
+        assert!(model.lock().slots[0].next_tick_at_ms >= before + 120_000);
+        assert_ne!(model.lock().slots[0].next_tick_at_ms, u64::MAX);
+    }
+
+    #[test]
+    fn error_code_parser_handles_null_codes_without_exposing_provider_text() {
+        assert_eq!(provider_error_code(r#"OpenAI API error 429: {"error":{"code":null,"type":"insufficient_quota"}}"#).as_deref(), Some("insufficient_quota"));
+        assert_eq!(provider_error_code(r#"429 {"error":{"code":"bad private data","type":"other"}}"#).as_deref(), Some("other"));
+        assert_eq!(provider_error_code("HTTP 429 with no JSON"), None);
+        assert!(is_billing_quota_error("project_spend_limit_exceeded"));
+        assert!(!is_billing_quota_error("rate_limit_exceeded"));
+    }
 
     #[test]
     fn preview_is_nonterminal_and_old_translation_is_not_reassigned() {

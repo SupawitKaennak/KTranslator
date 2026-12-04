@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct SettingsController {
     pub settings_edit: Option<Arc<Mutex<Settings>>>,
+    pub model_request_keys: Arc<Mutex<std::collections::HashMap<u8, u64>>>,
     pub gemini_models: Arc<Mutex<Vec<String>>>,
     pub gemini_fetching: Arc<Mutex<bool>>,
     pub groq_models: Arc<Mutex<Vec<String>>>,
@@ -25,6 +26,7 @@ impl SettingsController {
     pub fn new() -> Self {
         Self {
             settings_edit: None,
+            model_request_keys: Arc::new(Mutex::new(std::collections::HashMap::new())),
             gemini_models: Arc::new(Mutex::new(Vec::new())),
             gemini_fetching: Arc::new(Mutex::new(false)),
             groq_models: Arc::new(Mutex::new(Vec::new())),

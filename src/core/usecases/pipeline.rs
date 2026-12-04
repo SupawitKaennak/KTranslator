@@ -345,6 +345,13 @@ impl TranslationPipeline {
                         }
                     }
                     Err(e) => {
+                        let detail = format!("{e:#}");
+                        // A second request cannot fix an exhausted quota or a
+                        // rate limit. Preserve the error for the dispatcher so
+                        // it can pause or back off instead of sending again.
+                        if detail.contains("429") || detail.contains("Too Many Requests") {
+                            return Err(e.context("OCR correction request failed"));
+                        }
                         tracing::warn!(slot = slot_idx, "LLM OCR Correction failed: {:?}", e);
                     }
                 }
@@ -925,6 +932,43 @@ mod tests {
             quad: None,
             bubble_idx: None,
         }
+    }
+
+    #[test]
+    fn rate_limited_ocr_correction_does_not_send_a_second_request() {
+        struct LimitedTranslator(AtomicUsize);
+        impl Translator for LimitedTranslator {
+            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok("translated".into())
+            }
+            fn correct_text(&self, _: &str, _: Option<&LanguageTag>) -> anyhow::Result<String> {
+                anyhow::bail!(r#"OpenAI API error 429: {{"error":{{"code":"insufficient_quota"}}}}"#)
+            }
+        }
+        let translator = Arc::new(LimitedTranslator(AtomicUsize::new(0)));
+        let frame = mk_frame(42);
+        let ctx = PipelineContext {
+            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
+            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 0,
+            capture: Arc::new(MockCapture(Mutex::new(vec![frame]))),
+            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line("Hello", 10.0, 10.0, 100.0, 20.0)]]))),
+            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
+            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
+            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
+            smart_merge: false, manga_layout: false, debounce_timeout_ms: 0,
+            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
+            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
+            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
+            enable_llm_ocr_correction: true, context_segments: vec![], contextual_translation: false,
+            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
+            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
+        };
+        let error = TranslationPipeline::execute_slot(ctx).unwrap_err();
+        assert!(format!("{error:#}").contains("insufficient_quota"));
+        assert_eq!(translator.0.load(Ordering::SeqCst), 0);
     }
 
     #[test]

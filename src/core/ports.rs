@@ -24,6 +24,28 @@ pub struct OcrTextLine {
 }
 
 impl OcrTextLine {
+    /// Undo the deskew image's destination-to-source pixel mapping.
+    pub fn undo_deskew(&mut self, radians: f32, width: u32, height: u32) {
+        if radians == 0.0 { return; }
+        let center = [width as f32 / 2.0, height as f32 / 2.0];
+        let (sin, cos) = radians.sin_cos();
+        let mut points = self.quad.unwrap_or([
+            [self.x, self.y], [self.x + self.w, self.y],
+            [self.x + self.w, self.y + self.h], [self.x, self.y + self.h],
+        ]);
+        for point in &mut points {
+            let dx = point[0] - center[0];
+            let dy = point[1] - center[1];
+            *point = [cos * dx + sin * dy + center[0], -sin * dx + cos * dy + center[1]];
+        }
+        let min_x = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        let min_y = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        let max_x = points.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+        (self.x, self.y, self.w, self.h) = (min_x, min_y, max_x - min_x, max_y - min_y);
+        if self.quad.is_some() { self.quad = Some(points); }
+    }
+
     /// Map OCR coordinates from a resized/cropped image to the source frame.
     pub fn remap(&mut self, scale_x: f32, scale_y: f32, offset_x: f32, offset_y: f32) {
         self.x = self.x / scale_x + offset_x;
@@ -42,6 +64,23 @@ impl OcrTextLine {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+
+    #[test]
+    fn deskew_boxes_return_to_source_before_crop_and_scale_remapping() {
+        let mut line = OcrTextLine {
+            x: 60.0, y: 40.0, w: 10.0, h: 20.0,
+            quad: Some([[60.0, 40.0], [70.0, 40.0], [70.0, 60.0], [60.0, 60.0]]),
+            ..Default::default()
+        };
+        line.undo_deskew(std::f32::consts::FRAC_PI_2, 100, 100);
+        line.remap(2.0, 2.0, 10.0, -5.0);
+        for (actual, expected) in [line.x, line.y, line.w, line.h].into_iter().zip([30.0, 10.0, 10.0, 5.0]) {
+            assert!((actual - expected).abs() < 0.001);
+        }
+        let corners = line.quad.unwrap();
+        assert!((corners[0][0] - 30.0).abs() < 0.001);
+        assert!((corners[0][1] - 15.0).abs() < 0.001);
+    }
 
     #[test]
     fn remap_keeps_quad_aligned_with_crop_and_upscale() {

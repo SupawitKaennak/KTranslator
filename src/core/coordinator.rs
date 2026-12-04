@@ -217,7 +217,10 @@ impl BackgroundCoordinator {
                     jp_merge_vertical: settings.txt_proc.jp_merge_vertical,
                     th_segmentation: settings.txt_proc.th_segmentation,
                     enable_batching: settings.perf.enable_batching,
-                    enable_llm_ocr_correction: settings.enable_llm_ocr_correction,
+                    enable_llm_ocr_correction: settings.enable_llm_ocr_correction
+                        && !matches!(settings.provider,
+                            crate::infrastructure::settings::TranslationProvider::Google
+                            | crate::infrastructure::settings::TranslationProvider::DeepL),
                     context_segments: slots_runtime[i]
                         .recent_translations
                         .iter()

@@ -16,6 +16,7 @@ egui = "0.31"
 parking_lot = "0.12"
 indexmap = "2"
 directories = "6"
+tempfile = "3"
 screenshots = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 base64 = "0.22"

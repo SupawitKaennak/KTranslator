@@ -93,7 +93,7 @@ pub fn render_tab_ocr(
                     egui::Color32::from_rgb(255, 100, 100),
                     i18n.models_not_found,
                 );
-                if ui.button(i18n.download_install).clicked() {
+                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.download_install)).clicked() {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -103,7 +103,7 @@ pub fn render_tab_ocr(
                     egui::Color32::from_rgb(100, 255, 100),
                     i18n.models_installed,
                 );
-                if ui.button(i18n.reinstall_update).clicked() {
+                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.reinstall_update)).clicked() {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -201,7 +201,7 @@ pub fn render_tab_ocr(
                     egui::Color32::from_rgb(100, 255, 100),
                     format!("✔ {} ({})", i18n.models_found, folder_name),
                 );
-                if ui.button(i18n.reinstall_update).clicked() {
+                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.reinstall_update)).clicked() {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -212,7 +212,7 @@ pub fn render_tab_ocr(
                     format!("⚠ {}: models/ppocr/{}", i18n.missing_models, folder_name),
                 );
                 ui.label(i18n.ppocr_download_hint);
-                if ui.button(i18n.ppocr_download_install).clicked() {
+                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.ppocr_download_install)).clicked() {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -228,11 +228,15 @@ pub fn render_tab_ocr(
     super::section_header(ui, i18n.llm_ocr_post);
     ui.add_space(4.0);
 
-    ui.checkbox(
-        &mut settings.enable_llm_ocr_correction,
-        i18n.llm_ocr_correction,
-    );
-    if settings.enable_llm_ocr_correction {
+    let supports_correction = !matches!(settings.provider,
+        crate::infrastructure::settings::TranslationProvider::Google
+        | crate::infrastructure::settings::TranslationProvider::DeepL);
+    ui.add_enabled(supports_correction, egui::Checkbox::new(
+        &mut settings.enable_llm_ocr_correction, i18n.llm_ocr_correction,
+    ));
+    if !supports_correction {
+        ui.label(egui::RichText::new(i18n.llm_correction_unsupported).weak());
+    } else if settings.enable_llm_ocr_correction {
         ui.colored_label(
             egui::Color32::from_rgb(255, 180, 100),
             i18n.llm_ocr_warning,
@@ -274,6 +278,9 @@ pub fn render_tab_ocr(
     });
 
     if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
+        if let Some(error) = &download_progress.error {
+            ui.colored_label(egui::Color32::from_rgb(255, 100, 100), format!("Error: {error}"));
+        }
         let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
         if !exists {
             ui.add_space(8.0);
@@ -294,7 +301,7 @@ pub fn render_tab_ocr(
                         egui::Color32::from_rgb(235, 120, 0),
                         "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
                     );
-                    if ui.button("Download (6MB)").clicked() {
+                    if ui.add_enabled(!download_progress.is_downloading, egui::Button::new("Download (6MB)")).clicked() {
                         let _ = download_trigger_tx
                             .send(ModelDownloadRequest::BubbleYolo);
                         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
