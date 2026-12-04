@@ -7,7 +7,7 @@
 
 ---
 
-### light and dark mode<br>
+### Light and ark mode<br>
 <img width="49.5%" alt="{50DD82E5-88C4-4AE2-A873-C01D32746ED7}" src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" />
 <img width="49.5%" alt="{40518114-CC17-4295-B4BC-0EDA9472AE67}" src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" />
 
