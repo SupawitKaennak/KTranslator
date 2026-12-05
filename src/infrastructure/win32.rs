@@ -4,8 +4,6 @@ use std::ptr;
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{COLORREF, HWND};
 #[cfg(target_os = "windows")]
-use windows::Win32::Graphics::Gdi::SetWindowRgn;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{
     GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
 };
@@ -43,20 +41,48 @@ pub fn find_window(window_title: &str) -> Option<isize> {
 #[cfg(target_os = "windows")]
 pub fn prepare_alpha_overlay(hwnd_raw: isize, hide_from_capture: bool) -> anyhow::Result<isize> {
     use windows::core::w;
-    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect,
+        RegisterClassW, WNDCLASSW, WM_ERASEBKGND, WM_PAINT, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
+    unsafe extern "system" fn overlay_wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match message {
+            // This HWND is painted exclusively by UpdateLayeredWindow. Never
+            // let the default control background flash during a resize/show.
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut paint);
+                let _ = EndPaint(hwnd, &paint);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+    static CLASS_REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let renderer = HWND(hwnd_raw as *mut _);
     unsafe {
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+        let registered = CLASS_REGISTERED.get_or_init(|| {
+            RegisterClassW(&WNDCLASSW {
+                hInstance: instance,
+                lpszClassName: w!("KTranslatorAlphaSurface"),
+                lpfnWndProc: Some(overlay_wndproc),
+                ..Default::default() // No background brush.
+            }) != 0
+        });
+        anyhow::ensure!(*registered, "Could not register alpha overlay window class");
         let mut rect = RECT::default();
         GetWindowRect(renderer, &mut rect)?;
         let display = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("STATIC"), w!("KTranslator Alpha Overlay"), WS_POPUP,
+            w!("KTranslatorAlphaSurface"), w!("KTranslator Alpha Overlay"), WS_POPUP,
             rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-            None, None, None, None,
+            None, None, Some(instance), None,
         )?;
         let style = GetWindowLongW(renderer, GWL_EXSTYLE);
         let _ = SetWindowLongW(renderer, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as i32);
@@ -84,6 +110,27 @@ pub fn sync_alpha_overlay(renderer_raw: isize, display_raw: isize) -> anyhow::Re
         if source != target {
             SetWindowPos(HWND(display_raw as *mut _), None, source.left, source.top,
                 source.right - source.left, source.bottom - source.top, SWP_NOACTIVATE | SWP_NOZORDER)?;
+        }
+    }
+    Ok(())
+}
+
+/// Winit can reapply Win32 window styles on visibility or state changes.
+/// Reassert global alpha zero only if those changes removed it.
+#[cfg(target_os = "windows")]
+pub fn keep_alpha_renderer_hidden(hwnd_raw: isize) -> anyhow::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetLayeredWindowAttributes, LAYERED_WINDOW_ATTRIBUTES_FLAGS};
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if (style & WS_EX_LAYERED.0 as i32) == 0 {
+            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as i32);
+        }
+        let mut alpha = 255u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+        let current = GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags));
+        if current.is_err() || alpha != 0 || !flags.contains(LWA_ALPHA) {
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA)?;
         }
     }
     Ok(())
@@ -311,6 +358,32 @@ mod capture_visibility_tests {
             let _ = DestroyWindow(frame);
         }
     }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn alpha_overlay_has_no_background_brush_and_renderer_stays_invisible() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassLongPtrW, GetLayeredWindowAttributes, SendMessageW,
+            GCLP_HBRBACKGROUND, LAYERED_WINDOW_ATTRIBUTES_FLAGS, WM_ERASEBKGND,
+        };
+        unsafe {
+            let renderer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("KTranslator renderer test"),
+                WS_POPUP, 0, 0, 80, 50, None, None, None, None).unwrap();
+            let display_raw = prepare_alpha_overlay(renderer.0 as isize, false).unwrap();
+            let display = HWND(display_raw as *mut _);
+            assert_eq!(GetClassLongPtrW(display, GCLP_HBRBACKGROUND), 0);
+            assert_eq!(SendMessageW(display, WM_ERASEBKGND, None, None).0, 1);
+            SetLayeredWindowAttributes(renderer, COLORREF(0), 255, LWA_ALPHA).unwrap();
+            keep_alpha_renderer_hidden(renderer.0 as isize).unwrap();
+            let mut alpha = 255;
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+            GetLayeredWindowAttributes(renderer, None, Some(&mut alpha), Some(&mut flags)).unwrap();
+            assert_eq!(alpha, 0);
+            assert!(flags.contains(LWA_ALPHA));
+            destroy_alpha_overlay(display_raw);
+            let _ = DestroyWindow(renderer);
+        }
+    }
 }
 
 /// Sets the global window alpha transparency, preserving the color key if needed.
@@ -331,16 +404,6 @@ pub fn set_window_alpha(hwnd_raw: isize, alpha: u8, hide_from_capture: bool) {
     let _ = hwnd_raw;
     let _ = alpha;
     let _ = hide_from_capture;
-}
-
-/// Clears the custom window region, restoring the window to solid (no holes).
-pub fn clear_window_region(hwnd_raw: isize) {
-    #[cfg(target_os = "windows")]
-    unsafe {
-        let hwnd = HWND(hwnd_raw as *mut _);
-        let _ = SetWindowRgn(hwnd, None, true);
-    }
-    let _ = hwnd_raw;
 }
 
 /// Boosts the current process priority to Above Normal to ensure

@@ -108,4 +108,30 @@ mod tests {
         std::thread::spawn(move || wake_root(&ctx)).join().unwrap();
         assert_eq!(*requested.lock().unwrap(), vec![egui::ViewportId::ROOT]);
     }
+
+    #[test]
+    fn background_wake_does_not_create_a_closed_settings_viewport() {
+        fn render_child(wake_settings: bool) -> egui::FullOutput {
+            let ctx = egui::Context::default();
+            ctx.set_embed_viewports(false);
+            let child = egui::ViewportId::from_hash_of("frame_live_0");
+            let settings = egui::ViewportId::from_hash_of("settings_viewport");
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                ctx.show_viewport_deferred(child, egui::ViewportBuilder::default().with_visible(false), |_, _| {});
+            });
+            if wake_settings {
+                ctx.request_repaint_of(settings);
+            } else {
+                wake_root(&ctx);
+            }
+            let mut input = egui::RawInput { viewport_id: child, ..Default::default() };
+            input.viewports.insert(child, Default::default());
+            ctx.run(input, |_| {})
+        }
+        let settings = egui::ViewportId::from_hash_of("settings_viewport");
+        let ghost = render_child(true);
+        assert!(ghost.viewport_output.contains_key(&settings), "repainting a closed viewport exposes the ghost window");
+        assert!(ghost.viewport_output[&settings].builder.visible.is_none(), "the ghost uses default visibility");
+        assert!(!render_child(false).viewport_output.contains_key(&settings), "waking only the root avoids creating the ghost");
+    }
 }

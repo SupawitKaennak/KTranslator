@@ -435,7 +435,7 @@ fn try_fetch_models(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core
         // overwrite a list for a key or endpoint edited during the request.
         publish_model_list(&draft, &request_keys, &models, provider, key, result);
         *fetching.lock() = false;
-        ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     });
 }
 

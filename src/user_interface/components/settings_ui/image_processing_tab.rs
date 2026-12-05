@@ -98,7 +98,7 @@ fn show_preview(ui: &mut egui::Ui, ctx: &egui::Context, frame: FrameRgba, settin
                 state.completed = Some((job_settings, image));
             }
             drop(state);
-            worker_ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+            worker_ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
     } else if preview.pending && !preview.running {
         ctx.request_repaint_after(wait);

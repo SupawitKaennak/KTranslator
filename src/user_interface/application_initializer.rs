@@ -22,6 +22,10 @@ use crate::{
 };
 
 pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
+    #[cfg(target_os = "windows")]
+    if let Some(render_state) = &cc.wgpu_render_state {
+        crate::user_interface::alpha_overlay_presenter::install_gpu_poller(&cc.egui_ctx, render_state.device.clone());
+    }
     // ── Font setup: multi-script support ─────────────────────────────
     // egui's default fonts cover Latin, Cyrillic, and Greek.
     // We add the following fallbacks so every translated script renders:
@@ -89,6 +93,8 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
     };
 
     App {
+        #[cfg(target_os = "windows")]
+        overlay_context: cc.egui_ctx.clone(),
         model: Arc::new(Mutex::new(AppModel::new_default())),
         settings,
         show_settings: false,
@@ -97,7 +103,6 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
         settings_ctrl: crate::core::usecases::settings_controller::SettingsController::new(),
         region_session: None,
         region_finish: Arc::new(Mutex::new(None)),
-        region_capture: None,
         services,
         coordinator,
         slots_runtime: vec![SlotRuntimeState::new()],
