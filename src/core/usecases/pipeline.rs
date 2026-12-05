@@ -129,7 +129,6 @@ impl TranslationPipeline {
             let mut last = last_frame_arc.lock();
             if last.as_ref().is_none_or(|old| old.width != frame.width || old.height != frame.height || old.data != frame.data) {
                 *last = Some(frame.clone());
-                ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
             }
         }
         crate::core::pipeline_execution_result::wake_root(&ctx);

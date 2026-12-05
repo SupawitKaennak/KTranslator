@@ -4,7 +4,7 @@
 use eframe::egui;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::{atomic::{AtomicU64, Ordering}, Arc};
+use std::sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -43,6 +43,52 @@ impl Target {
 type Registry = Arc<Mutex<HashMap<egui::ViewportId, Target>>>;
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
+/// Wake GPU readback callbacks without relying on unrelated viewport redraws.
+/// The worker sleeps indefinitely unless at least one capture is pending.
+#[derive(Clone)]
+struct GpuPoller(mpsc::Sender<()>);
+
+pub fn install_gpu_poller(ctx: &egui::Context, device: eframe::wgpu::Device) {
+    match start_gpu_poller(ctx, move || { let _ = device.poll(eframe::wgpu::Maintain::Poll); }) {
+        Ok(poller) => ctx.data_mut(|data| data.insert_temp(egui::Id::new("overlay_gpu_poller"), poller)),
+        Err(error) => tracing::warn!(?error, "Could not start overlay GPU poll worker; using redraw polling"),
+    }
+}
+
+fn start_gpu_poller(ctx: &egui::Context, poll: impl Fn() + Send + 'static) -> std::io::Result<GpuPoller> {
+    let (tx, rx) = mpsc::channel();
+    let targets = registry(ctx);
+    let worker_ctx = ctx.clone();
+    std::thread::Builder::new().name("overlay-gpu-poll".into()).spawn(move || {
+        while rx.recv().is_ok() {
+            loop {
+                let pending: Vec<_> = targets.lock().iter().filter_map(|(&viewport, target)| {
+                    target.pending.as_ref().map(|(_, since)| (viewport, since.elapsed()))
+                }).collect();
+                if pending.is_empty() { break; }
+                // wgpu only invokes map_async callbacks when a queue is
+                // submitted or the device is polled; Poll does not wait on GPU.
+                poll();
+                for &(viewport, _) in &pending { worker_ctx.request_repaint_of(viewport); }
+                let youngest = pending.iter().map(|(_, age)| *age).min().unwrap_or_default();
+                std::thread::sleep(gpu_poll_interval(youngest));
+            }
+        }
+    })?;
+    Ok(GpuPoller(tx))
+}
+
+fn gpu_poll_interval(pending_age: Duration) -> Duration {
+    if pending_age < Duration::from_millis(120) { Duration::from_millis(10) }
+    else { Duration::from_millis(75) }
+}
+
+pub fn shutdown(ctx: &egui::Context) {
+    let targets = registry(ctx);
+    for (_, mut target) in targets.lock().drain() { target.release_display(); }
+    ctx.data_mut(|data| data.remove::<GpuPoller>(egui::Id::new("overlay_gpu_poller")));
+}
+
 fn registry(ctx: &egui::Context) -> Registry {
     ctx.data_mut(|data| {
         let id = egui::Id::new("per_pixel_alpha_overlay_registry");
@@ -77,6 +123,12 @@ pub fn register(ctx: &egui::Context, viewport: egui::ViewportId, hwnd: isize, hi
         });
     }
     let target = targets.get_mut(&viewport).expect("overlay was registered");
+    if !target.fallback {
+        if let Err(error) = crate::infrastructure::win32::keep_alpha_renderer_hidden(hwnd) {
+            tracing::debug!(?error, "Could not keep overlay renderer hidden; retrying");
+            ctx.request_repaint_after_for(Duration::from_millis(100), viewport);
+        }
+    }
     if target.hide_from_capture != Some(hide) {
         let updated = if target.fallback {
             crate::infrastructure::win32::apply_overlay_attributes(hwnd, hide)
@@ -166,6 +218,9 @@ pub fn request_if_changed(ctx: &egui::Context, viewport: egui::ViewportId, signa
         target.pending = Some((sequence, Instant::now()));
         let token = CaptureToken { generation: target.generation, sequence, signature };
         ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Screenshot(egui::UserData::new(token)));
+        if let Some(poller) = ctx.data(|data| data.get_temp::<GpuPoller>(egui::Id::new("overlay_gpu_poller"))) {
+            let _ = poller.0.send(());
+        }
     }
     if let Some((_, since)) = target.pending.as_ref() {
         // Eframe delivers completed GPU readbacks on a later viewport pass.
@@ -180,8 +235,8 @@ pub fn request_if_changed(ctx: &egui::Context, viewport: egui::ViewportId, signa
     }
 }
 
-/// Called by the root and overlay viewports because Eframe may deliver a
-/// screenshot to whichever viewport receives the next redraw.
+/// Called by every viewport: eframe drains one shared screenshot queue into
+/// whichever viewport happens to redraw next, not necessarily the source.
 pub fn handle_events(ctx: &egui::Context) {
     let screenshots: Vec<_> = ctx.input(|input| input.events.iter().filter_map(|event| {
         let egui::Event::Screenshot { viewport_id, user_data, image } = event else { return None; };
@@ -230,6 +285,63 @@ pub fn handle_events(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_worker_polls_only_pending_readbacks_and_wakes_the_overlay() {
+        let ctx = egui::Context::default();
+        let viewport = egui::ViewportId::ROOT;
+        registry(&ctx).lock().insert(viewport, Target {
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 1, desired: 10,
+            applied: None, pending: Some((1, Instant::now())), failures: 0,
+            retry_after: None, fallback: false, hide_from_capture: Some(false),
+        });
+        let (polled_tx, polled_rx) = mpsc::channel();
+        let poller = start_gpu_poller(&ctx, move || { let _ = polled_tx.send(()); }).unwrap();
+        let (repaint_tx, repaint_rx) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |info| { let _ = repaint_tx.send(info.viewport_id); });
+        assert!(polled_rx.recv_timeout(Duration::from_millis(30)).is_err(), "worker should sleep until requested");
+        poller.0.send(()).unwrap();
+        polled_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(repaint_rx.recv_timeout(Duration::from_secs(2)).unwrap(), viewport);
+        registry(&ctx).lock().get_mut(&viewport).unwrap().pending = None;
+        drop(poller);
+    }
+
+    #[test]
+    #[ignore = "requires a working GPU adapter"]
+    fn gpu_worker_completes_real_buffer_readback() {
+        use eframe::wgpu;
+
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (device, queue) = runtime.block_on(async {
+            let instance = wgpu::Instance::default();
+            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.expect("GPU adapter");
+            adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await.expect("GPU device")
+        });
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("overlay readback test"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.submit(std::iter::empty());
+        let (mapped_tx, mapped_rx) = mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| { let _ = mapped_tx.send(result); });
+
+        let ctx = egui::Context::default();
+        let viewport = egui::ViewportId::ROOT;
+        registry(&ctx).lock().insert(viewport, Target {
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 1, desired: 10,
+            applied: None, pending: Some((1, Instant::now())), failures: 0,
+            retry_after: None, fallback: false, hide_from_capture: Some(false),
+        });
+        let poller = start_gpu_poller(&ctx, move || { let _ = device.poll(wgpu::Maintain::Poll); }).unwrap();
+        poller.0.send(()).unwrap();
+        mapped_rx.recv_timeout(Duration::from_secs(5)).expect("GPU readback timed out").expect("GPU mapping failed");
+        registry(&ctx).lock().get_mut(&viewport).unwrap().pending = None;
+        drop(poller);
+        buffer.unmap();
+    }
 
     #[test]
     fn pending_capture_repaints_promptly_then_slows_down() {
@@ -294,6 +406,27 @@ mod tests {
         let targets = registry.lock();
         assert!(targets[&viewport].pending.is_none());
         assert!(targets[&viewport].applied.is_none());
+    }
+
+    #[test]
+    fn screenshot_received_by_another_viewport_completes_pending_capture() {
+        let ctx = egui::Context::default();
+        let overlay = egui::ViewportId::from_hash_of("frame_overlay_0");
+        let other = egui::ViewportId::from_hash_of("frame_live_0");
+        registry(&ctx).lock().insert(overlay, Target {
+            hwnd: 0, display_hwnd: None, generation: 42, next_sequence: 1, desired: 10,
+            applied: None, pending: Some((1, Instant::now())), failures: 0,
+            retry_after: None, fallback: false, hide_from_capture: Some(false),
+        });
+        let event = egui::Event::Screenshot {
+            viewport_id: overlay,
+            user_data: egui::UserData::new(CaptureToken { generation: 42, sequence: 1, signature: 10 }),
+            image: Arc::new(egui::ColorImage::new([1, 1], egui::Color32::TRANSPARENT)),
+        };
+        let mut input = egui::RawInput { viewport_id: other, events: vec![event], ..Default::default() };
+        input.viewports.insert(other, egui::ViewportInfo::default());
+        let _ = ctx.run(input, handle_events);
+        assert!(registry(&ctx).lock()[&overlay].pending.is_none(), "a sibling viewport must not discard the overlay screenshot");
     }
 
     #[test]

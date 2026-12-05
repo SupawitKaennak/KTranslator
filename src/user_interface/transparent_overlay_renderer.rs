@@ -782,6 +782,8 @@ pub fn render_popup_viewport(
             .with_visible(false)
             .with_always_on_top(),
         move |ctx, class| {
+            #[cfg(target_os = "windows")]
+            crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             let (last_ocr_text, last_trans_lines, preview_waiting, preview_untranslated) = {
                 let m = model_arc_inner.lock();
                 if slot_idx >= m.slots.len() {

@@ -163,6 +163,8 @@ pub fn show_settings_window(
             .with_visible(false)
             .with_always_on_top(),
         move |ctx, _| {
+            #[cfg(target_os = "windows")]
+            crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             let download_progress = model_inner.lock().download_progress.clone();
             
             if download_progress.is_downloading {

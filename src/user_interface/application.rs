@@ -14,7 +14,7 @@ use crate::{
         components::{region_slot_panel::render_slot_item, settings_ui::{show_settings_window, SettingsViewportData}},
         i18n::get_i18n,
         live_frame,
-        region_selection_overlay::{capture_region_screen, run_region_viewport, RegionCapture, RegionOutcome, RegionOverlayState},
+        region_selection_overlay::{RegionOutcome, RegionPicker},
         transparent_overlay_renderer,
     },
 };
@@ -41,6 +41,8 @@ pub(crate) fn request_child_viewport_repaints(ctx: &egui::Context, model: &AppMo
 }
 
 pub struct App {
+    #[cfg(target_os = "windows")]
+    pub(crate) overlay_context: egui::Context,
     pub(crate) model: Arc<Mutex<AppModel>>,
     pub(crate) settings: Settings,
     pub(crate) show_settings: bool,
@@ -50,9 +52,8 @@ pub struct App {
     pub(crate) settings_ctrl: crate::core::usecases::settings_controller::SettingsController,
 
     /// Fullscreen region pick / adjust overlay (one at a time).
-    pub(crate) region_session: Option<Arc<Mutex<RegionOverlayState>>>,
+    pub(crate) region_session: Option<RegionPicker>,
     pub(crate) region_finish: Arc<Mutex<Option<RegionOutcome>>>,
-    pub(crate) region_capture: Option<mpsc::Receiver<anyhow::Result<RegionCapture>>>,
 
     pub(crate) services: crate::user_interface::application_services::PipelineServices,
 
@@ -185,7 +186,6 @@ impl App {
             visuals.widgets.active.corner_radius = 6.0.into();
             visuals.widgets.open.corner_radius = 6.0.into();
             ctx.set_visuals(visuals);
-            ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
         }
         if capture_visibility_changed {
             #[cfg(target_os = "windows")]
@@ -214,7 +214,6 @@ impl App {
             self.services.translator = create_translator(&self.settings);
         }
         if rebuild_capture {
-            self.region_capture = None;
             self.services.capture.set_active(false);
             self.services.capture = crate::adapters::capture::capture_adapter_factory::CaptureAdapterFactory::create(self.settings.capture_method);
             // In-flight work belongs to the previous source. Ignore its late
@@ -377,7 +376,6 @@ impl App {
                         while let Some(msg) = proxy_rx.recv().await {
                             let _ = actual_tx.send(msg);
                             ctx_clone.request_repaint_of(egui::ViewportId::ROOT);
-                            ctx_clone.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
                         }
                     });
 
@@ -413,7 +411,6 @@ impl App {
             let was_downloading = self.model.lock().download_progress.is_downloading;
             self.model.lock().download_progress = prog.clone();
             ctx.request_repaint(); // Wake up UI to show progress
-            ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport")); // Wake up Settings window
 
             // If download just finished successfully, reload the engine
             if was_downloading && !prog.is_downloading {
@@ -553,6 +550,8 @@ impl App {
                 .with_decorations(true)
                 .with_resizable(false),
             move |ctx, _| {
+                #[cfg(target_os = "windows")]
+                crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
                 if ctx.input(|i| i.viewport().close_requested()) {
                     let _ = tx.send(());
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -690,37 +689,6 @@ impl eframe::App for App {
             .load(std::sync::atomic::Ordering::Relaxed);
         let should_sync_children = processed_any || ui_interacted || settings_sync_pending;
 
-        if let Some(receiver) = &self.region_capture {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.region_capture = None;
-                    match result {
-                        Ok(captured) if self.model.lock().slots.get(captured.slot_idx)
-                            .is_some_and(|slot| slot.display_id == captured.requested_display_id) => {
-                            *self.region_finish.lock() = None;
-                            self.region_session = Some(Arc::new(Mutex::new(RegionOverlayState::start(captured, ctx, None))));
-                            self.err_handler.clear_all();
-                        }
-                        Ok(_) => {}
-                        Err(error) => { self.err_handler.report_simple(format!("{error:#}")); }
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.region_capture = None;
-                    self.err_handler.report_simple("Screen capture worker stopped unexpectedly".to_string());
-                }
-                Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
-            }
-        }
-
-        if let Some(sess) = &self.region_session {
-            run_region_viewport(
-                ctx,
-                sess.clone(),
-                self.region_finish.clone(),
-                self.settings.ui_language,
-            );
-        }
         if let Some(out) = self.region_finish.lock().take() {
             match out {
                 RegionOutcome::Done { slot, rect } => {
@@ -729,6 +697,7 @@ impl eframe::App for App {
                     }
                 }
                 RegionOutcome::Cancelled => {}
+                RegionOutcome::Error(error) => { self.err_handler.report_simple(error); }
             }
             self.region_session = None;
         }
@@ -814,7 +783,6 @@ impl eframe::App for App {
                             visuals.widgets.active.corner_radius = 6.0.into();
                             visuals.widgets.open.corner_radius = 6.0.into();
                             ctx.set_visuals(visuals);
-                            ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
                             self.settings_sync_pending
                                 .store(true, std::sync::atomic::Ordering::Relaxed);
                             self.settings_save_pending = true;
@@ -872,33 +840,20 @@ impl eframe::App for App {
                     if resp.should_remove {
                         remove_idx = Some(i);
                     }
-                    if resp.do_crop && self.region_capture.is_none() {
+                    if resp.do_crop && self.region_session.is_none() {
                         let display_id = model.slots[i].display_id;
                         drop(model);
-                        // The frozen picker screenshot is separate from the live OCR
-                        // capture. A fresh Desktop Duplication session can produce a
-                        // black initial desktop frame, especially around fullscreen
-                        // transitions. Use GDI for the picker as before; the selected
-                        // backend is still used for all subsequent OCR captures.
-                        let capture = crate::adapters::capture::capture_adapter_factory::CaptureAdapterFactory::create(
-                            crate::infrastructure::settings::CaptureMethod::Gdi,
-                        );
-                        let (tx, rx) = mpsc::channel();
-                        let worker_ctx = ui.ctx().clone();
-                        self.region_capture = Some(rx);
-                        std::thread::spawn(move || {
-                            let result = capture_region_screen(i, display_id, capture.as_ref());
-                            drop(capture);
-                            let _ = tx.send(result);
-                            worker_ctx.request_repaint_of(egui::ViewportId::ROOT);
-                        });
+                        *self.region_finish.lock() = None;
+                        match RegionPicker::start(i, display_id, ui.ctx().clone(), self.region_finish.clone()) {
+                            Ok(picker) => {
+                                self.region_session = Some(picker);
+                            }
+                            Err(error) => { self.err_handler.report_simple(format!("{error:#}")); }
+                        }
                     }
                     ui.add_space(8.0);
                 }
 
-                if self.region_capture.is_some() {
-                    ui.label(i18n.capture_preparing);
-                }
                 ui.add_space(8.0);
                 if ui.button(format!("➕ {}", i18n.add_region)).clicked() {
                     let mut model = self.model.lock();
@@ -920,7 +875,8 @@ impl eframe::App for App {
             required_height += 40.0;
 
             if let Some(idx) = remove_idx {
-                self.region_capture = None;
+                self.region_session = None;
+                self.region_finish.lock().take();
                 let mut model = self.model.lock();
                 model.slots.remove(idx);
                 if idx < self.slots_runtime.len() {
@@ -937,6 +893,12 @@ impl eframe::App for App {
 
 
         let settings_changed = self.ui_settings(ctx);
+        // Only address the settings viewport after it has been declared for
+        // this frame. Waking a closed viewport from a worker can create a
+        // default, visible native window in egui while a sibling is rendering.
+        if self.show_settings {
+            ctx.request_repaint_of(egui::ViewportId::from_hash_of("settings_viewport"));
+        }
         self.ui_popups(ctx);
         self.ui_frames(ctx);
 
@@ -995,6 +957,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        #[cfg(target_os = "windows")]
+        crate::user_interface::alpha_overlay_presenter::shutdown(&self.overlay_context);
         if self.settings_save_state.needs_save() {
             let revision = self.settings_save_state.revision();
             if let Err(error) = self.settings_save_state.save_if_current(revision, || save_settings(&self.settings)) {

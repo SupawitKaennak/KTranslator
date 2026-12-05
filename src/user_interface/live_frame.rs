@@ -1,7 +1,7 @@
 //! Luna-style live frame: drag / resize on screen in real time (no fullscreen editor).
 //!
-//! Uses a hollow Win32 window region so the center is click-through while the border
-//! receives mouse events. Translation overlay stays a separate passthrough layer.
+//! The frame receives mouse input for dragging and resizing. The translation
+//! overlay stays a separate passthrough layer.
 
 use std::sync::Arc;
 
@@ -170,6 +170,8 @@ pub fn render_live_frame_viewport(
             ))
             .with_mouse_passthrough(false),
         move |ctx, class| {
+            #[cfg(target_os = "windows")]
+            crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             crate::user_interface::font_loader_setup::setup_fonts(ctx);
             if matches!(class, egui::ViewportClass::Embedded) {
                 return;
@@ -406,10 +408,6 @@ pub fn render_live_frame_viewport(
             ctx.data_mut(|d| d.insert_temp(last_rect_id, current_r));
 
             if let Some(raw) = platform_svc.find_window_by_title(&title) {
-                // Ensure the window region is solid so the entire frame catches mouse events.
-                // This removes any hollow region previously applied.
-                crate::infrastructure::win32::clear_window_region(raw);
-
                 let cached = hwnd_cache.load(std::sync::atomic::Ordering::Relaxed);
                 let current_hide = hide_capture;
                 let last_hide_id = egui::Id::new(("last_hide", slot_idx));
