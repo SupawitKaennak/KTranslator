@@ -3,8 +3,7 @@ use windows::core::HSTRING;
 #[cfg(target_os = "windows")]
 use windows::Data::Text::WordsSegmenter;
 
-/// Uses Windows.Globalization.WordsSegmenter to break Thai text into words.
-/// This ensures proper wrapping in the UI for Thai language which doesn't use spaces.
+/// Adds invisible break opportunities without inserting visible word spaces.
 pub fn segment_thai(
     text: &str,
     mode: crate::infrastructure::settings::ThaiSegmentationMode,
@@ -19,11 +18,7 @@ pub fn segment_thai(
     }
 
     match mode {
-        ThaiSegmentationMode::Standard => {
-            if text.contains(' ') {
-                return text.to_string();
-            }
-        }
+        ThaiSegmentationMode::Standard => return text.to_string(),
         ThaiSegmentationMode::SyllableLevel => {
             return syllable_segment_thai(text);
         }
@@ -61,7 +56,7 @@ fn insert_word_boundaries(text: &str, starts: &[u32]) -> String {
             && previous.is_some_and(is_word)
             && is_word(c)
         {
-            out.push(' ');
+            out.push('\u{200B}');
         }
         out.push(c);
         previous = Some(c);
@@ -77,8 +72,16 @@ mod tests {
     #[test]
     fn dictionary_boundaries_preserve_punctuation_whitespace_and_surrogates() {
         // UTF-16 offsets: emoji 0..2, ก 2, ข 3, comma 4, newline 5, ค 6.
-        assert_eq!(insert_word_boundaries("😀กข,\nค", &[2, 3, 6]), "😀ก ข,\nค");
+        assert_eq!(insert_word_boundaries("😀กข,\nค", &[2, 3, 6]), "😀ก\u{200B}ข,\nค");
         assert_eq!(insert_word_boundaries("ก ข!", &[0, 2]), "ก ข!");
+    }
+
+    #[test]
+    fn standard_preserves_natural_thai_spacing() {
+        use crate::infrastructure::settings::ThaiSegmentationMode;
+        for text in ["เบริลเซนเซก็อยู่ที่นี่แล้ว", "สวัสดี ครับ!"] {
+            assert_eq!(segment_thai(text, ThaiSegmentationMode::Standard), text);
+        }
     }
 }
 

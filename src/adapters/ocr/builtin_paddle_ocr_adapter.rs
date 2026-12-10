@@ -310,10 +310,15 @@ mod model_validation_tests {
     }
 
     #[test]
-    #[ignore = "requires target/ocr-model-check models and sample images"]
+    #[ignore = "requires target/ocr-model-check models"]
     fn compare_paddle_latin_and_japanese_inference() {
         let load = |name: &str| {
-            let image = image::open(format!("target/ocr-model-check/{name}.png")).unwrap().to_rgba8();
+            let path = if name == "english-bench" {
+                "target/ocr-model-check/english-bench.png".to_owned()
+            } else {
+                format!("tests/fixtures/ocr-{name}.png")
+            };
+            let image = image::open(path).unwrap().to_rgba8();
             FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) }
         };
         // An optional generated English sample takes priority over the existing
@@ -411,7 +416,7 @@ mod model_validation_tests {
     }
 
     #[test]
-    #[ignore = "requires target/ocr-model-check models and generated test images"]
+    #[ignore = "requires target/ocr-model-check models"]
     fn installed_language_models_read_their_scripts() {
         let root = "target/ocr-model-check";
         let models = format!("{root}/models");
@@ -423,7 +428,7 @@ mod model_validation_tests {
             (PpocrModelSuite::CnEnMobile, "japanese", "こんにちは"),
             (PpocrModelSuite::JapaneseMobile, "japanese", "こんにちは"),
         ] {
-            let image = image::open(format!("{root}/{image_name}.png")).unwrap().to_rgba8();
+            let image = image::open(format!("tests/fixtures/ocr-{image_name}.png")).unwrap().to_rgba8();
             let frame = FrameRgba {
                 width: image.width(),
                 height: image.height(),

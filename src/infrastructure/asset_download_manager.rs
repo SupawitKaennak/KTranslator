@@ -118,15 +118,18 @@ async fn download_asset_list(
     assets: &[ModelAsset<'_>],
     progress_tx: &tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
     force: bool,
+    destination_root: Option<&std::path::Path>,
 ) -> Result<()> {
     // 1. Load overrides if any
     let mut overrides = std::collections::HashMap::new();
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            let override_path = exe_dir.join("override_models.json");
-            if let Ok(content) = fs::read_to_string(override_path) {
-                if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
-                    overrides = map;
+    if destination_root.is_none() {
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(exe_dir) = exe_path.parent() {
+                let override_path = exe_dir.join("override_models.json");
+                if let Ok(content) = fs::read_to_string(override_path) {
+                    if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
+                        overrides = map;
+                    }
                 }
             }
         }
@@ -138,14 +141,17 @@ async fn download_asset_list(
 
     // Keep one model suite together. The OCR engines prefer a working-dir
     // installation, so complete/update that installation if any file exists.
-    let use_working_dir = assets.iter().any(|asset| std::path::Path::new(asset.path).exists());
+    let use_working_dir = destination_root.is_none()
+        && assets.iter().any(|asset| std::path::Path::new(asset.path).exists());
     let mut staged = Vec::new();
     for asset in assets {
         let mut dest_path = PathBuf::from(asset.path);
 
         // OCR resolves an existing working-directory model before the copy
         // beside the executable. Update that same file when it exists.
-        if !use_working_dir {
+        if let Some(root) = destination_root {
+            dest_path = root.join(asset.path);
+        } else if !use_working_dir {
             if let Ok(exe_path) = std::env::current_exe() {
                 if let Some(exe_dir) = exe_path.parent() {
                     dest_path = exe_dir.join(asset.path);
@@ -235,7 +241,7 @@ pub async fn download_models(
     progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
     force: bool,
 ) -> Result<()> {
-    download_asset_list(&MANGA_MODELS, &progress_tx, force).await?;
+    download_asset_list(&MANGA_MODELS, &progress_tx, force, None).await?;
 
     let _ = progress_tx
         .send(DownloadProgress {
@@ -255,6 +261,15 @@ pub async fn download_ppocr_models(
     progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
     force: bool,
     suite: crate::infrastructure::settings::PpocrModelSuite,
+) -> Result<()> {
+    download_ppocr_models_at(progress_tx, force, suite, None).await
+}
+
+async fn download_ppocr_models_at(
+    progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
+    force: bool,
+    suite: crate::infrastructure::settings::PpocrModelSuite,
+    destination_root: Option<&std::path::Path>,
 ) -> Result<()> {
     let det_url = PPOCR_MOBILE_MODELS[0].url;
     let (rec_url, dict_url) = suite.get_urls();
@@ -284,7 +299,7 @@ pub async fn download_ppocr_models(
         },
     ];
 
-    download_asset_list(&assets, &progress_tx, force).await?;
+    download_asset_list(&assets, &progress_tx, force, destination_root).await?;
 
     let _ = progress_tx
         .send(DownloadProgress {
@@ -301,7 +316,7 @@ pub async fn download_bubble_yolo_model(
     progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
     force: bool,
 ) -> Result<()> {
-    download_asset_list(&[BUBBLE_YOLO_MODEL], &progress_tx, force).await?;
+    download_asset_list(&[BUBBLE_YOLO_MODEL], &progress_tx, force, None).await?;
 
     let _ = progress_tx
         .send(DownloadProgress {
@@ -338,15 +353,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "downloads PP-OCR models into the test executable directory"]
+    #[ignore = "downloads PP-OCR models into a temporary test directory"]
     fn download_thai_suite_from_published_release() {
+        fs::create_dir_all("target").unwrap();
+        let temp = tempfile::tempdir_in("target").unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        runtime.block_on(download_ppocr_models(
-            tx, false, crate::infrastructure::settings::PpocrModelSuite::ThaiMobile,
+        runtime.block_on(download_ppocr_models_at(
+            tx, false, crate::infrastructure::settings::PpocrModelSuite::ThaiMobile, Some(temp.path()),
         )).unwrap();
-        let dir = std::env::current_exe().unwrap().parent().unwrap()
-            .join("models/ppocr/mobile_thai");
+        let dir = temp.path().join("models/ppocr/mobile_thai");
         assert!(fs::metadata(dir.join("det.onnx")).unwrap().len() > 1_000_000);
         assert!(fs::metadata(dir.join("rec.onnx")).unwrap().len() > 1_000_000);
         let dict = fs::read_to_string(dir.join("dict.txt")).unwrap();

@@ -71,7 +71,7 @@ mod tests {
     }
 
     fn run_engines(paddle_first: bool) {
-        let image = image::open("target/yolo-validation.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
         let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
         let paddle = BuiltinPaddleOcr::new("target/release/models/ppocr".into(), PpocrModelSuite::CnEnMobile, GpuBackend::Cpu, 0, 2);
         let manga = OnnxMangaRecognizer::new("target/release/models/manga-ocr", GpuBackend::Cpu, 0, 2);
@@ -86,13 +86,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires installed MangaOCR and PaddleOCR models and target/yolo-validation.png"]
+    #[ignore = "requires installed MangaOCR and PaddleOCR models"]
     fn manga_then_paddle_then_manga() {
         run_engines(false);
     }
 
     #[test]
-    #[ignore = "requires installed MangaOCR and PaddleOCR models and target/yolo-validation.png"]
+    #[ignore = "requires installed MangaOCR and PaddleOCR models"]
     fn paddle_then_manga_then_paddle() {
         run_engines(true);
     }
