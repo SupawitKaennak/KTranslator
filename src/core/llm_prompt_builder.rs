@@ -44,16 +44,19 @@ pub fn build_translation_prompt(
 ) -> TranslationPrompt {
     let target_name = lang_name(target);
     let source_name = lang_name_or_auto(source);
+    let thai_spacing = if target.0.eq_ignore_ascii_case("th")
+        || target.0.eq_ignore_ascii_case("thai")
+        || target.0.to_ascii_lowercase().starts_with("th-")
+    {
+        " Use natural Thai spacing; do not add spaces between every word."
+    } else {
+        ""
+    };
 
     if lines.len() <= 1 {
         // ── Single-line mode ─────────────────────────────────────────────
         // Use extremely compact instructions to save maximum input tokens per request.
-        let extra_rules = if target.0 == "th" {
-            " Space Thai words."
-        } else {
-            ""
-        };
-        let system = format!("Translate to {target_name}. Output translation ONLY.{extra_rules}");
+        let system = format!("Translate to {target_name}. Output translation ONLY.{thai_spacing}");
         let user = lines.first().unwrap_or(&"").to_string();
         TranslationPrompt {
             system,
@@ -65,11 +68,6 @@ pub fn build_translation_prompt(
         let mut joined_input = String::new();
         for (i, line) in lines.iter().enumerate() {
             joined_input.push_str(&format!("{}. {}\n", i + 1, line));
-        }
-
-        let mut extra_rules = String::new();
-        if target.0 == "th" {
-            extra_rules.push_str("             8. IMPORTANT: Add spaces between words in Thai to allow proper line wrapping (e.g., 'วัน นี้ ผม ไป ตลาด').\n");
         }
 
         let system = format!(
@@ -85,11 +83,10 @@ pub fn build_translation_prompt(
              5. If a segment is empty, output the number and an empty translation (e.g. \"5. \").\n\
              6. Prevent hallucinations: translate ONLY what is written.\n\
              7. Maintain professional grammar, correct capitalization, and punctuation.\n\
-             8. Output ONLY the numbered list in {target_name}.\n\
-{extra_rules}",
+             8. Output ONLY the numbered list in {target_name}.{thai_spacing}\n",
             count = lines.len(),
             target_name = target_name,
-            extra_rules = extra_rules,
+            thai_spacing = thai_spacing,
         );
 
         let user = if source.is_some() {
@@ -351,6 +348,19 @@ pub fn parse_aligned_translation(raw: &str, expected_count: usize) -> Option<Vec
 #[cfg(test)]
 mod response_tests {
     use super::parse_translation_response;
+
+    #[test]
+    fn thai_prompts_request_natural_spacing_for_single_and_multiple_segments() {
+        use super::build_translation_prompt;
+        use crate::core::types::LanguageTag;
+        for tag in ["th", "Thai", "th-TH"] {
+            for lines in [&["hello"][..], &["hello", "world"][..]] {
+                let prompt = build_translation_prompt(lines, None, &LanguageTag(tag.into()));
+                assert!(prompt.system.contains("natural Thai spacing"));
+                assert!(!prompt.system.contains("วัน นี้"));
+            }
+        }
+    }
 
     #[test]
     fn single_dialogue_keeps_every_translation_line() {

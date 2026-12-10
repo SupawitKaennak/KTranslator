@@ -103,104 +103,108 @@ mod native {
     }
 
     unsafe fn invalidate_border(hwnd: HWND, a: (i32, i32), b: (i32, i32), bounds: DisplayBounds) {
-        let left = a.0.min(b.0).clamp(0, bounds.width as i32);
-        let right = a.0.max(b.0).clamp(0, bounds.width as i32);
-        let top = a.1.min(b.1).clamp(0, bounds.height as i32);
-        let bottom = a.1.max(b.1).clamp(0, bounds.height as i32);
-        for edge in [
-            RECT { left: left - 4, top: top - 4, right: right + 4, bottom: top + 4 },
-            RECT { left: left - 4, top: bottom - 4, right: right + 4, bottom: bottom + 4 },
-            RECT { left: left - 4, top: top - 4, right: left + 4, bottom: bottom + 4 },
-            RECT { left: right - 4, top: top - 4, right: right + 4, bottom: bottom + 4 },
-        ] { let _ = InvalidateRect(Some(hwnd), Some(&edge), false); }
+        unsafe {
+            let left = a.0.min(b.0).clamp(0, bounds.width as i32);
+            let right = a.0.max(b.0).clamp(0, bounds.width as i32);
+            let top = a.1.min(b.1).clamp(0, bounds.height as i32);
+            let bottom = a.1.max(b.1).clamp(0, bounds.height as i32);
+            for edge in [
+                RECT { left: left - 4, top: top - 4, right: right + 4, bottom: top + 4 },
+                RECT { left: left - 4, top: bottom - 4, right: right + 4, bottom: bottom + 4 },
+                RECT { left: left - 4, top: top - 4, right: left + 4, bottom: bottom + 4 },
+                RECT { left: right - 4, top: top - 4, right: right + 4, bottom: bottom + 4 },
+            ] { let _ = InvalidateRect(Some(hwnd), Some(&edge), false); }
+        }
     }
 
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if msg == WM_NCCREATE {
-            let create = &*(lparam.0 as *const CREATESTRUCTW);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
-        }
-        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowData;
-        if ptr.is_null() { return DefWindowProcW(hwnd, msg, wparam, lparam); }
-        match msg {
-            WM_ERASEBKGND => LRESULT(1),
-            WM_PAINT => {
-                let data = &*ptr;
-                let mut paint = PAINTSTRUCT::default();
-                let dc = BeginPaint(hwnd, &mut paint);
-                let background = CreateSolidBrush(COLORREF(0));
-                FillRect(dc, &paint.rcPaint, background);
-                let _ = DeleteObject(HGDIOBJ(background.0));
-                if let (Some(a), Some(b)) = (data.start, data.current) {
-                    let left = a.0.min(b.0).clamp(0, data.bounds.width as i32);
-                    let right = a.0.max(b.0).clamp(0, data.bounds.width as i32);
-                    let top = a.1.min(b.1).clamp(0, data.bounds.height as i32);
-                    let bottom = a.1.max(b.1).clamp(0, data.bounds.height as i32);
-                    let brush = CreateSolidBrush(COLORREF(0x0080ff00));
-                    for edge in [
-                        RECT { left, top, right, bottom: top + 3 },
-                        RECT { left, top: bottom - 3, right, bottom },
-                        RECT { left, top, right: left + 3, bottom },
-                        RECT { left: right - 3, top, right, bottom },
-                    ] { FillRect(dc, &edge, brush); }
-                    let _ = DeleteObject(HGDIOBJ(brush.0));
-                }
-                let _ = EndPaint(hwnd, &paint);
-                LRESULT(0)
+        unsafe {
+            if msg == WM_NCCREATE {
+                let create = &*(lparam.0 as *const CREATESTRUCTW);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
             }
-            WM_LBUTTONDOWN => {
-                {
-                    let data = &mut *ptr;
-                    data.start = Some(point(lparam));
-                    data.current = data.start;
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowData;
+            if ptr.is_null() { return DefWindowProcW(hwnd, msg, wparam, lparam); }
+            match msg {
+                WM_ERASEBKGND => LRESULT(1),
+                WM_PAINT => {
+                    let data = &*ptr;
+                    let mut paint = PAINTSTRUCT::default();
+                    let dc = BeginPaint(hwnd, &mut paint);
+                    let background = CreateSolidBrush(COLORREF(0));
+                    FillRect(dc, &paint.rcPaint, background);
+                    let _ = DeleteObject(HGDIOBJ(background.0));
+                    if let (Some(a), Some(b)) = (data.start, data.current) {
+                        let left = a.0.min(b.0).clamp(0, data.bounds.width as i32);
+                        let right = a.0.max(b.0).clamp(0, data.bounds.width as i32);
+                        let top = a.1.min(b.1).clamp(0, data.bounds.height as i32);
+                        let bottom = a.1.max(b.1).clamp(0, data.bounds.height as i32);
+                        let brush = CreateSolidBrush(COLORREF(0x0080ff00));
+                        for edge in [
+                            RECT { left, top, right, bottom: top + 3 },
+                            RECT { left, top: bottom - 3, right, bottom },
+                            RECT { left, top, right: left + 3, bottom },
+                            RECT { left: right - 3, top, right, bottom },
+                        ] { FillRect(dc, &edge, brush); }
+                        let _ = DeleteObject(HGDIOBJ(brush.0));
+                    }
+                    let _ = EndPaint(hwnd, &paint);
+                    LRESULT(0)
                 }
-                let _ = SetCapture(hwnd);
-                LRESULT(0)
-            }
-            WM_MOUSEMOVE => {
-                let update = {
-                    let data = &mut *ptr;
-                    if let Some(start) = data.start {
-                        let old = data.current.unwrap_or(start);
-                        let new = point(lparam);
-                        data.current = Some(new);
-                        Some((start, old, new, data.bounds))
-                    } else { None }
-                };
-                if let Some((start, old, new, bounds)) = update {
-                    invalidate_border(hwnd, start, old, bounds);
-                    invalidate_border(hwnd, start, new, bounds);
+                WM_LBUTTONDOWN => {
+                    {
+                        let data = &mut *ptr;
+                        data.start = Some(point(lparam));
+                        data.current = data.start;
+                    }
+                    let _ = SetCapture(hwnd);
+                    LRESULT(0)
                 }
-                LRESULT(0)
-            }
-            WM_LBUTTONUP => {
-                let completed = {
-                    let data = &mut *ptr;
-                    let start = data.start.take();
-                    data.current = None;
-                    start.and_then(|start| selected_rect(data.bounds, start, point(lparam)))
-                };
-                let _ = ReleaseCapture();
-                if let Some(rect) = completed {
-                    { let data = &mut *ptr; data.finish(RegionOutcome::Done { slot: data.slot, rect }); }
+                WM_MOUSEMOVE => {
+                    let update = {
+                        let data = &mut *ptr;
+                        if let Some(start) = data.start {
+                            let old = data.current.unwrap_or(start);
+                            let new = point(lparam);
+                            data.current = Some(new);
+                            Some((start, old, new, data.bounds))
+                        } else { None }
+                    };
+                    if let Some((start, old, new, bounds)) = update {
+                        invalidate_border(hwnd, start, old, bounds);
+                        invalidate_border(hwnd, start, new, bounds);
+                    }
+                    LRESULT(0)
+                }
+                WM_LBUTTONUP => {
+                    let completed = {
+                        let data = &mut *ptr;
+                        let start = data.start.take();
+                        data.current = None;
+                        start.and_then(|start| selected_rect(data.bounds, start, point(lparam)))
+                    };
+                    let _ = ReleaseCapture();
+                    if let Some(rect) = completed {
+                        { let data = &mut *ptr; data.finish(RegionOutcome::Done { slot: data.slot, rect }); }
+                        let _ = DestroyWindow(hwnd);
+                    } else {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    LRESULT(0)
+                }
+                WM_KEYDOWN if wparam.0 == 0x1b => {
+                    { let data = &mut *ptr; data.finish(RegionOutcome::Cancelled); }
                     let _ = DestroyWindow(hwnd);
-                } else {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    LRESULT(0)
                 }
-                LRESULT(0)
+                WM_CLOSE => {
+                    { let data = &mut *ptr; data.finish(RegionOutcome::Cancelled); }
+                    let _ = DestroyWindow(hwnd);
+                    LRESULT(0)
+                }
+                WM_DESTROY => { (&*ptr).shared_hwnd.store(0, Ordering::Release); PostQuitMessage(0); LRESULT(0) }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
             }
-            WM_KEYDOWN if wparam.0 == 0x1b => {
-                { let data = &mut *ptr; data.finish(RegionOutcome::Cancelled); }
-                let _ = DestroyWindow(hwnd);
-                LRESULT(0)
-            }
-            WM_CLOSE => {
-                { let data = &mut *ptr; data.finish(RegionOutcome::Cancelled); }
-                let _ = DestroyWindow(hwnd);
-                LRESULT(0)
-            }
-            WM_DESTROY => { (&*ptr).shared_hwnd.store(0, Ordering::Release); PostQuitMessage(0); LRESULT(0) }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }
 

@@ -117,6 +117,23 @@ cargo build --release
 
 ไฟล์โปรแกรมอยู่ที่ `target/release/ktranslator.exe` หรือใช้ `cargo run --release` เพื่อสร้างและเปิดโปรแกรม การสร้างครั้งแรกอาจต้องเชื่อมต่ออินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
 
+### ทดสอบโปรแกรม
+
+รันชุดทดสอบทั่วไปด้วย `cargo test` การทดสอบเพิ่มเติม 24 รายการถูกกำหนดเป็น ignored เพราะต้องใช้ GPU, Windows desktop, โมเดล OCR หรือเครือข่าย หากต้องการรันให้เตรียมดังนี้:
+
+1. ติดตั้งโมเดล MangaOCR และ PaddleOCR ทุกชุดภาษาที่ต้องการทดสอบไว้ใต้ `target/release/models/manga-ocr` และ `target/release/models/ppocr` ตามลำดับ
+2. เตรียมสำเนาโมเดล PaddleOCR และดาวน์โหลดโมเดล YOLO สำหรับทดสอบ:
+
+```powershell
+New-Item -ItemType Directory -Force target/ocr-model-check | Out-Null
+if (-not (Test-Path target/ocr-model-check/models)) {
+    Copy-Item -Recurse target/release/models/ppocr target/ocr-model-check/models
+}
+Invoke-WebRequest 'https://huggingface.co/Kiuyha/Manga-Bubble-YOLO/resolve/main/onnx/yolo26n.onnx' -OutFile target/yolo-validation.onnx
+```
+
+3. รัน `cargo test -- --ignored --test-threads=1` บน Windows desktop ที่เปิดใช้งานอยู่ พร้อม English Windows OCR และ DirectML ชุดนี้จะเปิดหน้าต่างทดสอบชั่วคราว ดาวน์โหลดโมเดลภาษาไทยลงโฟลเดอร์ทดสอบชั่วคราว และส่งข้อความตัวอย่างไป Google Translate ภาพ OCR สังเคราะห์อยู่ใน `tests/fixtures` แล้ว
+
 ---
 
 <a name="english"></a>
@@ -201,7 +218,7 @@ The executable is written to `target/release/ktranslator.exe`. You can also use 
 ---
 
 ### Tech Stack
-- **Language:** Rust (edition 2021)
+- **Language:** Rust (edition 2024)
 - **UI Framework:** egui
 - **ML Runtime:** ONNX Runtime (ort) with CUDA, TensorRT, and DirectML support
 - **OCR:** Windows OCR, Manga-OCR, and PP-OCRv6 / PP-OCRv5

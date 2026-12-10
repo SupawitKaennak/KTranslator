@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires target/yolo-validation.onnx and target/yolo-validation.png"]
+    #[ignore = "requires target/yolo-validation.onnx"]
     fn real_model_runs_on_non_square_frame() {
         let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
             "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
@@ -281,7 +281,7 @@ mod tests {
         };
         let image = DynamicImage::new_rgb8(640, 360);
         assert!(detector.detect_bubbles(&image).is_ok());
-        let example = image::open("target/yolo-validation.png").unwrap();
+        let example = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap();
         let boxes = detector.detect_bubbles(&example).unwrap();
         assert!(!boxes.is_empty(), "speech bubbles should be detected in the example image");
         assert!(boxes.iter().all(|b| b.x1 >= 0.0 && b.y1 >= 0.0 && b.x2 <= example.width() as f32 && b.y2 <= example.height() as f32));
@@ -302,7 +302,7 @@ mod tests {
             vram_limit_mb: 0,
             worker_threads: 2,
         });
-        let image = image::open("target/yolo-validation.png").unwrap().to_rgba8();
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().to_rgba8();
         let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
         let engine: Arc<dyn OcrEngine> = Arc::new(super::super::windows_native_ocr_adapter::WindowsOcr::new());
         let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(

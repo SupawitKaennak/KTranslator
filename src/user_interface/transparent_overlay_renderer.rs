@@ -176,6 +176,32 @@ fn wrap_thai_for_width(text: &str, width: f32, mut char_width: impl FnMut(char) 
     result
 }
 
+/// Use the same Thai cluster wrapping and mark positioning in fixed-size and
+/// automatic overlays. The supplied text already contains cluster boundaries.
+fn layout_overlay_text(
+    ctx: &egui::Context,
+    text: &str,
+    font_size: f32,
+    color: egui::Color32,
+    width: f32,
+    align: egui::Align,
+) -> Arc<egui::Galley> {
+    let galley = ctx.fonts(|fonts| {
+        let font = egui::FontId::proportional(font_size);
+        let thai = text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+        let (text, wrap_width) = if thai {
+            (wrap_thai_for_width(text, width.max(1.0), |c| fonts.glyph_width(&font, c)), f32::INFINITY)
+        } else {
+            (text.to_owned(), width.max(1.0))
+        };
+        let mut job = egui::text::LayoutJob::simple(text, font, color, wrap_width);
+        job.wrap.break_anywhere = false;
+        job.halign = align;
+        fonts.layout_job(job)
+    });
+    super::thai_overlay_layout::position_marks(ctx, galley)
+}
+
 pub(super) fn fit_text(
     ctx: &egui::Context,
     text: &str,
@@ -185,7 +211,8 @@ pub(super) fn fit_text(
     align: egui::Align,
 ) -> Arc<egui::Galley> {
     let thai = text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
-    let layout = |size, max_rows| ctx.fonts(|fonts| {
+    let layout = |size, max_rows| {
+      let galley = ctx.fonts(|fonts| {
         let font = egui::FontId::proportional(size);
         let (display_text, wrap_width) = if thai {
             (wrap_thai_for_width(text, area.x.max(1.0), |c| fonts.glyph_width(&font, c)), f32::INFINITY)
@@ -197,7 +224,9 @@ pub(super) fn fit_text(
         job.wrap.max_rows = max_rows;
         job.halign = align;
         fonts.layout_job(job)
-    });
+      });
+      super::thai_overlay_layout::position_marks(ctx, galley)
+    };
     let mut low = 6.0_f32.min(max_font);
     let mut high = max_font.max(low);
     let mut best = layout(low, usize::MAX);
@@ -426,7 +455,8 @@ pub fn render_overlay_viewport(
                                     continue;
                                 }
 
-                                let full_text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text(&trans);
+                                let display_text = super::thai_overlay_layout::display_text(&trans);
+                                let full_text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text(&display_text);
 
                                 // Compute the tight bounding box of the OCR text characters
                                 let mut text_union_rect: Option<egui::Rect> = None;
@@ -564,21 +594,12 @@ pub fn render_overlay_viewport(
                                         let font_size = overlay_settings.overlay_font_size;
 
                                         // Pre-layout to check height
-                                        let galley = ctx.fonts(|f| {
-                                            let mut job = egui::text::LayoutJob::simple(
-                                                full_text.clone(),
-                                                egui::FontId::proportional(font_size),
-                                                block_text_color,
-                                                bg_w - (overlay_padding * 2.0)
-                                            );
-                                            job.wrap.break_anywhere = false;
-                                            job.halign = match overlay_settings.overlay_text_align {
-                                                crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
-                                                crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
-                                                crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
-                                            };
-                                            f.layout_job(job)
-                                        });
+                                        let align = match overlay_settings.overlay_text_align {
+                                            crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
+                                            crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
+                                            crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
+                                        };
+                                        let galley = layout_overlay_text(ctx, &full_text, font_size, block_text_color, bg_w - overlay_padding * 2.0, align);
 
                                         // If text is taller than the bubble, expand the bubble downwards
                                         let required_h = galley.size().y + (overlay_padding * 2.0);
@@ -613,21 +634,12 @@ pub fn render_overlay_viewport(
                                         let font_size = overlay_settings.overlay_font_size.min(line_h_points * 1.2).max(8.0);
                                         let wrap_width = (line.w / ppp).max(30.0);
 
-                                        let galley = ctx.fonts(|f| {
-                                            let mut job = egui::text::LayoutJob::simple(
-                                                full_text.clone(),
-                                                egui::FontId::proportional(font_size),
-                                                block_text_color,
-                                                wrap_width
-                                            );
-                                            job.wrap.break_anywhere = false;
-                                            job.halign = match overlay_settings.overlay_text_align {
-                                                crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
-                                                crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
-                                                crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
-                                            };
-                                            f.layout_job(job)
-                                        });
+                                        let align = match overlay_settings.overlay_text_align {
+                                            crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
+                                            crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
+                                            crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
+                                        };
+                                        let galley = layout_overlay_text(ctx, &full_text, font_size, block_text_color, wrap_width, align);
 
                                         let start_y = line.y / ppp;
                                         let bg_w = (line.w / ppp).max(galley.size().x + (overlay_padding * 2.0)).min(wrap_width + (overlay_padding * 2.0));
@@ -667,12 +679,13 @@ pub fn render_overlay_viewport(
                                     let wrap_width = (full_rect.width() - (last.x / ppp) + full_rect.left() - 8.0).max(100.0);
                                     let galley = ctx.fonts(|f| {
                                         f.layout(
-                                            extra.clone(),
+                                            super::thai_overlay_layout::display_text(extra),
                                             egui::FontId::proportional(overlay_settings.overlay_font_size),
                                             overlay_text_color,
                                             wrap_width,
                                         )
                                     });
+                                    let galley = super::thai_overlay_layout::position_marks(ctx, galley);
                                     let pos = egui::pos2(last.x / ppp, y);
                                     let bg = egui::Rect::from_min_size(
                                         pos - egui::vec2(overlay_padding, overlay_padding/2.0),
@@ -694,7 +707,7 @@ pub fn render_overlay_viewport(
                                 let wrap_width = full_rect.width() - 16.0;
                                 let galley = ctx.fonts(|f| {
                                     let mut job = egui::text::LayoutJob::simple(
-                                        line.to_string(),
+                                        super::thai_overlay_layout::display_text(line),
                                         egui::FontId::proportional(font_size),
                                         overlay_text_color,
                                         wrap_width
@@ -706,6 +719,7 @@ pub fn render_overlay_viewport(
                                     };
                                     f.layout_job(job)
                                 });
+                                let galley = super::thai_overlay_layout::position_marks(ctx, galley);
                                 let x = full_rect.left() + 8.0;
                                 let pos = egui::pos2(x, y);
                                 let bg = egui::Rect::from_min_size(
@@ -944,6 +958,25 @@ mod auto_layout_tests {
                 }
             }
             assert!(galley.size().x <= 38.5);
+        });
+    }
+
+    #[test]
+    fn fixed_size_overlay_wraps_thai_without_splitting_marks() {
+        let ctx = egui::Context::default();
+        crate::user_interface::font_loader_setup::setup_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let display = super::super::thai_overlay_layout::display_text("เบริลเซนเซก็อยู่ที่นี่แล้ว");
+            let text = crate::core::usecases::text_formatting_usecase::TextFormatter::wrap_thai_text(&display);
+            let galley = layout_overlay_text(ctx, &text, 16.0, egui::Color32::WHITE, 60.0, egui::Align::Center);
+            assert!(galley.rows.len() > 1);
+            for row in &galley.rows {
+                let visible: Vec<char> = row.text().chars().filter(|c| *c != '\u{2060}').collect();
+                if let Some(first) = visible.first() {
+                    assert!(!matches!(*first as u32, 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e));
+                }
+            }
+            assert!(!galley.job.text.contains(' '));
         });
     }
 }

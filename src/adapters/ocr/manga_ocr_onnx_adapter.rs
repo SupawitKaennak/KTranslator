@@ -462,13 +462,13 @@ mod model_path_tests {
     }
 
     #[test]
-    #[ignore = "requires the installed MangaOCR models and target/yolo-validation.png"]
+    #[ignore = "requires the installed MangaOCR models"]
     fn installed_manga_models_run_ocr() {
         let models = resolve_models_dir_from(Path::new("models/manga-ocr"), Some(Path::new("target/release"))).unwrap();
         assert_eq!(models, Path::new("target/release/models/manga-ocr"));
         let engine = OnnxMangaRecognizer::new(models, GpuBackend::Cpu, 0, 2);
         engine.ensure_sessions().unwrap();
-        let image = image::open("target/yolo-validation.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
         let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
         engine.recognize_lines(frame.clone(), None).unwrap();
         let image = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone()).unwrap();

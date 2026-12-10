@@ -50,17 +50,19 @@ pub fn prepare_alpha_overlay(hwnd_raw: isize, hide_from_capture: bool) -> anyhow
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
     unsafe extern "system" fn overlay_wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        match message {
-            // This HWND is painted exclusively by UpdateLayeredWindow. Never
-            // let the default control background flash during a resize/show.
-            WM_ERASEBKGND => LRESULT(1),
-            WM_PAINT => {
-                let mut paint = PAINTSTRUCT::default();
-                let _ = BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-                LRESULT(0)
+        unsafe {
+            match message {
+                // This HWND is painted exclusively by UpdateLayeredWindow. Never
+                // let the default control background flash during a resize/show.
+                WM_ERASEBKGND => LRESULT(1),
+                WM_PAINT => {
+                    let mut paint = PAINTSTRUCT::default();
+                    let _ = BeginPaint(hwnd, &mut paint);
+                    let _ = EndPaint(hwnd, &paint);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, message, wparam, lparam),
             }
-            _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
     }
     static CLASS_REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

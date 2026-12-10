@@ -26,7 +26,7 @@ pub trait PlatformServices: Send + Sync {
     /// Boost the current process priority for better responsiveness during gaming.
     fn boost_process_priority(&self);
 
-    /// Break Thai text into words with spaces for better rendering.
+    /// Add Thai line-break opportunities according to the selected mode.
     fn segment_thai(
         &self,
         text: &str,

@@ -561,10 +561,10 @@ mod preprocessing_tests {
     }
 
     #[test]
-    #[ignore = "requires target/ocr-model-check/latin.png and Windows English OCR"]
+    #[ignore = "requires Windows English OCR"]
     fn scaled_windows_ocr_keeps_text_and_source_bounds() {
         use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
-        let image = image::open("target/ocr-model-check/latin.png").unwrap().to_rgba8();
+        let image = image::open("tests/fixtures/ocr-latin.png").unwrap().to_rgba8();
         let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
         let engine: Arc<dyn OcrEngineTrait> = Arc::new(WindowsOcr::new());
         for scale in [1.0, 2.0, 4.0] {
