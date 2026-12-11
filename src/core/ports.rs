@@ -147,9 +147,20 @@ pub trait Translator: Send + Sync {
     /// provider that translates raw text without its own structured prompt.
     fn batch_segment_separator(&self) -> Option<&'static str> { None }
 
-    /// Maximum simultaneous requests when a failed batch must be retried by block.
+    /// Maximum simultaneous individual requests, including after a failed batch.
     /// Providers opt in explicitly; the default preserves sequential behavior.
     fn batch_retry_parallelism(&self) -> usize { 1 }
+
+    /// Whether this provider can translate separate inputs in one request and
+    /// return an ordered result for each, without embedding separators in text.
+    fn supports_separate_batch(&self) -> bool { false }
+
+    /// None means the response could not be mapped safely and should be retried
+    /// individually. Network errors must be returned instead of fanning out.
+    fn translate_separate_batch(
+        &self, _segments: &[&str], _source: Option<&LanguageTag>, _target: &LanguageTag,
+        _context_hint: Option<&str>, _guidance: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> { Ok(None) }
 
     /// Providers may return `None` when a batch produces a confirmed empty
     /// response and should be retried as individual blocks.

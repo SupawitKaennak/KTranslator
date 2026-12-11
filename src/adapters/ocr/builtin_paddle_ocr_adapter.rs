@@ -283,6 +283,49 @@ mod model_validation_tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires the reported screenshot in KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]
+    fn reported_screenshot_grouping_keeps_comments_separate() {
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode, TextLayoutSettings};
+        use crate::core::ports::OcrEngine;
+        let path = std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        let image = image::open(path).unwrap().to_rgba8();
+        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::DirectMl, 0, 4,
+        ));
+        let settings = ImageProcessingSettings { grayscale: true, resize_scale: 4.0, ..Default::default() };
+        let (groups, _, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+            &frame, &engine, None, None, TextDetectorMode::None, &settings, false,
+        ).unwrap();
+        let lines: Vec<_> = groups.into_iter().flatten().collect();
+        eprintln!("fixture={}x{} detected={}", frame.width, frame.height, lines.len());
+        for (index, line) in lines.iter().enumerate() {
+            eprintln!("LINE {index} x={:.0} y={:.0} w={:.0} h={:.0}: {}", line.x, line.y, line.w, line.h, line.text);
+        }
+        let blocks = crate::core::text_layout_analyzer::build_manga_blocks(lines, true, false, &TextLayoutSettings::default());
+        eprintln!("BLOCKS {}", blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            let x = block.lines.iter().map(|line| line.x).fold(f32::INFINITY, f32::min);
+            let y = block.lines.iter().map(|line| line.y).fold(f32::INFINITY, f32::min);
+            eprintln!("BLOCK {index} x={x:.0} y={y:.0} lines={}: {}", block.lines.len(), block.source_text);
+        }
+        let caption = blocks.iter().find(|block| block.lines.iter().any(|line| {
+            (540.0..690.0).contains(&line.x) && (285.0..315.0).contains(&line.y)
+        })).expect("caption was not detected");
+        assert!(caption.lines.len() >= 8, "caption lines should remain together");
+        assert!(caption.lines.iter().all(|line| line.y < 470.0), "caption must not absorb the comments below");
+        let comment_blocks = blocks.iter().filter(|block| block.lines.iter().any(|line| {
+            line.x > 590.0 && (475.0..805.0).contains(&line.y)
+        })).count();
+        assert!(comment_blocks >= 5, "nearby comments and controls should not become one paragraph");
+        let angled_dialogue = blocks.iter().find(|block| block.lines.iter().any(|line| {
+            (100.0..180.0).contains(&line.x) && (635.0..655.0).contains(&line.y)
+        })).expect("angled dialogue was not detected");
+        assert!(angled_dialogue.lines.len() >= 2, "adjacent angled dialogue should stay together");
+    }
+
+    #[test]
     #[ignore = "benchmark requires target/ocr-model-check models and DirectML"]
     fn benchmark_paddle_cpu_and_directml() {
         use crate::infrastructure::settings::GpuBackend;

@@ -186,6 +186,7 @@ impl App {
             || updated.overlay_font_size != self.settings.overlay_font_size
             || updated.overlay_auto_font_size != self.settings.overlay_auto_font_size
             || updated.overlay_follow_text_geometry != self.settings.overlay_follow_text_geometry
+            || updated.overlay_keep_source_position != self.settings.overlay_keep_source_position
             || updated.inpaint_mode != self.settings.inpaint_mode
             || updated.overlay_padding != self.settings.overlay_padding
             || updated.overlay_corner_radius != self.settings.overlay_corner_radius

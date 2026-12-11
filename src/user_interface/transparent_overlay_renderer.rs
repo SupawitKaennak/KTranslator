@@ -103,6 +103,7 @@ fn overlay_signature(
         value.to_bits().hash(&mut hash);
     }
     settings.overlay_auto_font_size.hash(&mut hash);
+    settings.overlay_keep_source_position.hash(&mut hash);
     settings.overlay_follow_text_geometry.hash(&mut hash);
     settings.smart_merge_enabled().hash(&mut hash);
     settings.show_yolo_debug_borders.hash(&mut hash);
@@ -122,6 +123,25 @@ fn available_text_area(base: egui::Rect, viewport: egui::Rect, others: &[egui::R
     for other in others {
         let overlap_y = other.top() < base.bottom() && other.bottom() > base.top();
         let overlap_x = other.left() < base.right() && other.right() > base.left();
+        if overlap_x && overlap_y {
+            // Separate OCR blocks can have overlapping bounding boxes (for
+            // example slanted comments). Partition by their centers instead
+            // of giving both translations the same unrestricted area.
+            let dx = other.center().x - base.center().x;
+            let dy = other.center().y - base.center().y;
+            let x_distance = dx.abs() / ((base.width() + other.width()) * 0.5).max(1.0);
+            let y_distance = dy.abs() / ((base.height() + other.height()) * 0.5).max(1.0);
+            if x_distance > y_distance && dx.abs() > 0.5 {
+                let middle = (base.center().x + other.center().x) * 0.5;
+                if dx > 0.0 { area.max.x = area.max.x.min(middle); }
+                else { area.min.x = area.min.x.max(middle); }
+            } else if dy.abs() > 0.5 {
+                let middle = (base.center().y + other.center().y) * 0.5;
+                if dy > 0.0 { area.max.y = area.max.y.min(middle); }
+                else { area.min.y = area.min.y.max(middle); }
+            }
+            continue;
+        }
         let separate_horizontally = if !overlap_x && !overlap_y {
             let dx = (other.center().x - base.center().x).abs() / (base.width() + other.width()).max(1.0);
             let dy = (other.center().y - base.center().y).abs() / (base.height() + other.height()).max(1.0);
@@ -158,6 +178,20 @@ fn fit_rect(center: egui::Pos2, size: egui::Vec2, bounds: egui::Rect) -> egui::R
         center.y.clamp(bounds.top() + half.y, bounds.bottom() - half.y),
     );
     egui::Rect::from_center_size(center, size)
+}
+
+/// Fit around the detected text without moving its center to a bubble center
+/// or away from a neighboring block. Fall back if the source is outside view.
+fn fit_rect_at_source(base: egui::Rect, size: egui::Vec2, bounds: egui::Rect) -> egui::Rect {
+    let center = base.center();
+    if !bounds.contains(center) {
+        return fit_rect(center, size, bounds);
+    }
+    let max_size = egui::vec2(
+        2.0 * (center.x - bounds.left()).min(bounds.right() - center.x),
+        2.0 * (center.y - bounds.top()).min(bounds.bottom() - center.y),
+    ).max(egui::Vec2::ZERO);
+    egui::Rect::from_center_size(center, size.min(max_size).max(egui::Vec2::ZERO))
 }
 
 /// Partition one detected bubble between independent OCR lines. The midpoint
@@ -296,6 +330,22 @@ pub(super) fn fit_text(
         return layout(low, max_rows);
     }
     best
+}
+
+/// If centering exactly on the source would truncate text, use a minimally
+/// shifted rectangle only when it can show the whole translation.
+#[allow(clippy::too_many_arguments)]
+fn fit_complete_near_source(
+    ctx: &egui::Context, text: &str, base: egui::Rect, available: egui::Rect,
+    size: egui::Vec2, overlay_padding: f32, max_font: f32,
+    color: egui::Color32, align: egui::Align,
+) -> Option<(egui::Rect, f32, Arc<egui::Galley>)> {
+    let rect = fit_rect(base.center(), size, available);
+    let padding = overlay_padding.min(rect.width().min(rect.height()).max(0.0) * 0.2);
+    let content = (rect.size() - egui::vec2(padding * 2.0, padding * 2.0)).max(egui::vec2(1.0, 1.0));
+    let galley = fit_text(ctx, text, content, max_font, color, align);
+    (!galley.elided && galley.size().x <= content.x + 0.5 && galley.size().y <= content.y + 0.5)
+        .then_some((rect, padding, galley))
 }
 
 /// Renders the transparent overlay window for a specific translation region.
@@ -466,7 +516,7 @@ pub fn render_overlay_viewport(
                     } else { vec![] };
                     let adaptive = if show_overlay && !legacy_color_key && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::Adaptive {
                         let frame = last_frame_arc.lock().clone();
-                        frame.filter(|f| super::adaptive_inpaint::frame_matches_translation(f, displayed_frame_hash))
+                        frame.filter(|f| super::adaptive_inpaint::frame_matches_translation_cached(&adaptive_state, f, displayed_frame_hash))
                             .and_then(|f| super::adaptive_inpaint::request(&adaptive_state, f, &ocr_lines, language_version, &overlay_settings.perf))
                     } else { None };
                     let repaired = adaptive.as_ref().map(|(_, patches)| repaired_lines(patches, &trans_lines)).unwrap_or_default();
@@ -634,6 +684,7 @@ pub fn render_overlay_viewport(
                                     };
 
                                     if overlay_settings.overlay_auto_font_size || separate_bubble_index.is_some() {
+                                        let keep_source_position = overlay_settings.overlay_auto_font_size && overlay_settings.overlay_keep_source_position;
                                         let other_rects: Vec<egui::Rect> = ocr_lines.iter().enumerate()
                                             .filter(|(index, _)| *index < idx || *index >= j)
                                             .map(|(_, line)| egui::Rect::from_min_size(
@@ -654,7 +705,10 @@ pub fn render_overlay_viewport(
                                                 )).collect();
                                             separate_bubble_line_area(base_rect, bounds, &siblings)
                                         } else {
-                                            available_text_area(base_rect, full_rect, &other_rects)
+                                            let bounds = if keep_source_position {
+                                                matched_bubble_rect.map_or(full_rect, |bubble| bubble.union(base_rect).intersect(full_rect))
+                                            } else { full_rect };
+                                            available_text_area(base_rect, bounds, &other_rects)
                                         };
                                         if !available.is_positive() {
                                             idx = j;
@@ -665,19 +719,45 @@ pub fn render_overlay_viewport(
                                         } else {
                                             overlay_settings.overlay_font_size.max(6.0)
                                         };
-                                        let desired_w = final_bg_rect.width().max(max_font * 5.0).min(available.width());
+                                        let source_bg = base_rect.expand(overlay_padding * 1.5);
+                                        let initial_w = if keep_source_position { source_bg.width() } else { final_bg_rect.width() };
+                                        let desired_w = initial_w.max(max_font * 5.0).min(available.width());
+                                        let requested_w = desired_w;
+                                        let desired_w = if keep_source_position {
+                                            fit_rect_at_source(base_rect, egui::vec2(desired_w, available.height()), available).width()
+                                        } else { desired_w };
                                         let estimate = fit_text(ctx, &full_text, egui::vec2((desired_w - overlay_padding * 2.0).max(1.0), 100_000.0), max_font, block_text_color, egui::Align::Min);
                                         let height_limit = (base_rect.height() * 1.5).max(max_font * 6.0 + overlay_padding * 2.0);
-                                        let desired_h = final_bg_rect.height().max(estimate.size().y + overlay_padding * 2.0).min(height_limit).min(available.height());
-                                        final_bg_rect = fit_rect(final_bg_rect.center(), egui::vec2(desired_w, desired_h), available);
-                                        let padding = overlay_padding.min(final_bg_rect.width().min(final_bg_rect.height()).max(0.0) * 0.2);
+                                        let initial_h = if keep_source_position { source_bg.height() } else { final_bg_rect.height() };
+                                        let height_limit = if keep_source_position { available.height() } else { height_limit };
+                                        let desired_h = initial_h.max(estimate.size().y + overlay_padding * 2.0).min(height_limit).min(available.height());
+                                        final_bg_rect = if keep_source_position {
+                                            fit_rect_at_source(base_rect, egui::vec2(desired_w, desired_h), available)
+                                        } else {
+                                            fit_rect(final_bg_rect.center(), egui::vec2(desired_w, desired_h), available)
+                                        };
+                                        if !final_bg_rect.is_positive() { idx = j; continue; }
+                                        let mut padding = overlay_padding.min(final_bg_rect.width().min(final_bg_rect.height()).max(0.0) * 0.2);
                                         let content = (final_bg_rect.size() - egui::vec2(padding * 2.0, padding * 2.0)).max(egui::vec2(1.0, 1.0));
                                         let align = match overlay_settings.overlay_text_align {
                                             crate::infrastructure::settings::TextAlign::Left => egui::Align::Min,
                                             crate::infrastructure::settings::TextAlign::Center => egui::Align::Center,
                                             crate::infrastructure::settings::TextAlign::Right => egui::Align::Max,
                                         };
-                                        let galley = fit_text(ctx, &full_text, content, max_font, block_text_color, align);
+                                        let mut galley = fit_text(ctx, &full_text, content, max_font, block_text_color, align);
+                                        if keep_source_position && (galley.elided || galley.size().x > content.x + 0.5 || galley.size().y > content.y + 0.5) {
+                                            // Near a viewport edge, preserving the exact center can make
+                                            // the symmetric area too small. Move only as much as needed
+                                            // when that lets the complete translation fit.
+                                            if let Some((fallback, fallback_padding, candidate)) = fit_complete_near_source(
+                                                ctx, &full_text, base_rect, available, egui::vec2(requested_w, desired_h),
+                                                overlay_padding, max_font, block_text_color, align,
+                                            ) {
+                                                final_bg_rect = fallback;
+                                                padding = fallback_padding;
+                                                galley = candidate;
+                                            }
+                                        }
                                         painter.rect_filled(final_bg_rect, overlay_corner_radius, block_bg_color);
                                         last_bottom_y = last_bottom_y.max(final_bg_rect.max.y);
                                         let x = match align {
@@ -1042,6 +1122,78 @@ mod auto_layout_tests {
         let a = fit_rect(base.center(), egui::vec2(200.0, 150.0), a);
         let b = fit_rect(diagonal.center(), egui::vec2(200.0, 150.0), b);
         assert!(!a.intersects(b) || a.intersect(b).area() == 0.0);
+    }
+
+    #[test]
+    fn overlapping_source_boxes_get_distinct_translation_areas() {
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(825.0, 1311.0));
+        let header = egui::Rect::from_min_size(egui::pos2(623.0, 768.0), egui::vec2(176.0, 28.0));
+        let comment = egui::Rect::from_min_size(egui::pos2(625.0, 790.0), egui::vec2(72.0, 18.0));
+        assert!(header.intersects(comment));
+        let header_area = available_text_area(header, viewport, &[comment]);
+        let comment_area = available_text_area(comment, viewport, &[header]);
+        assert!(header_area.bottom() <= comment_area.top());
+        assert!(header_area.contains(header.center()));
+        assert!(comment_area.contains(comment.center()));
+        let first = fit_rect_at_source(header, egui::vec2(120.0, 80.0), header_area);
+        let second = fit_rect_at_source(comment, egui::vec2(120.0, 80.0), comment_area);
+        assert!(first.bottom() <= second.top());
+    }
+
+    #[test]
+    fn source_position_remains_centered_inside_bubble_and_away_from_neighbors() {
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 300.0));
+        let bubble = egui::Rect::from_min_max(egui::pos2(40.0, 20.0), egui::pos2(280.0, 260.0));
+        let source = egui::Rect::from_min_max(egui::pos2(100.0, 45.0), egui::pos2(180.0, 75.0));
+        let neighbor = egui::Rect::from_min_max(egui::pos2(100.0, 125.0), egui::pos2(180.0, 155.0));
+        let available = available_text_area(source, bubble.intersect(viewport), &[neighbor]);
+        let placed = fit_rect_at_source(source, egui::vec2(140.0, 100.0), available);
+        assert_eq!(placed.center(), source.center());
+        assert!(bubble.contains_rect(placed));
+        assert!(viewport.contains_rect(placed));
+        assert!(placed.bottom() <= neighbor.top());
+        assert_ne!(placed.center(), bubble.center());
+    }
+
+    #[test]
+    fn source_position_handles_edges_and_sources_outside_the_viewport() {
+        let bounds = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 150.0));
+        let near_edge = egui::Rect::from_min_max(egui::pos2(3.0, 60.0), egui::pos2(23.0, 80.0));
+        let placed = fit_rect_at_source(near_edge, egui::vec2(100.0, 80.0), bounds);
+        assert_eq!(placed.center(), near_edge.center());
+        assert!(bounds.contains_rect(placed));
+        let outside = near_edge.translate(egui::vec2(-60.0, 0.0));
+        let fallback = fit_rect_at_source(outside, egui::vec2(30.0, 30.0), bounds);
+        assert!(bounds.contains_rect(fallback));
+    }
+
+    #[test]
+    fn source_position_can_shift_near_edge_to_fit_complete_translation() {
+        let ctx = egui::Context::default();
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 160.0));
+        let source = egui::Rect::from_min_max(egui::pos2(2.0, 60.0), egui::pos2(12.0, 75.0));
+        let text = "This translation should remain complete";
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let strict = fit_rect_at_source(source, egui::vec2(120.0, 25.0), viewport);
+            let original = fit_text(ctx, text, strict.size(), 12.0, egui::Color32::WHITE, egui::Align::Min);
+            assert!(original.elided || original.size().x > strict.width());
+            let (fallback, _, full) = fit_complete_near_source(ctx, text, source, viewport,
+                egui::vec2(120.0, 25.0), 0.0, 12.0, egui::Color32::WHITE, egui::Align::Min).unwrap();
+            assert!(!full.elided);
+            assert!(viewport.contains_rect(fallback));
+            assert!(fallback.center().x > source.center().x);
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn source_position_toggle_invalidates_overlay_signature() {
+        let mut settings = Settings::default();
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let before = overlay_signature(&[], &[], &[], "", true, &settings, viewport, 1.0, &[]);
+        settings.overlay_keep_source_position = !settings.overlay_keep_source_position;
+        let after = overlay_signature(&[], &[], &[], "", true, &settings, viewport, 1.0, &[]);
+        assert_ne!(before, after);
     }
 
     #[test]

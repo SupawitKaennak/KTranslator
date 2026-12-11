@@ -106,18 +106,10 @@ pub fn perform_ocr(
                 );
 
                 let processing_started = std::time::Instant::now();
-                let (proc_data, proc_w, proc_h, source_rotation) =
-                    crate::core::usecases::image_processing_usecase::process_image_for_ocr_with_transform(
-                        &cropped_frame.data,
-                        cropped_frame.width,
-                        cropped_frame.height,
-                        img_proc_cfg,
-                    );
+                let (processed_crop, source_rotation) =
+                    crate::core::usecases::image_processing_usecase::process_frame_for_ocr(&cropped_frame, img_proc_cfg);
+                let (proc_w, proc_h) = (processed_crop.width, processed_crop.height);
                 processing_time += processing_started.elapsed();
-                let mut processed_crop = cropped_frame.clone();
-                processed_crop.data = std::sync::Arc::new(proc_data);
-                processed_crop.width = proc_w;
-                processed_crop.height = proc_h;
 
                 let recognition_started = std::time::Instant::now();
                 let recognition = ocr_engine.recognize_lines_with_scale(processed_crop, source_lang, img_proc_cfg.resize_scale);
@@ -152,20 +144,11 @@ pub fn perform_ocr(
     if !detection_successful {
         crate::core::usecases::image_processing_usecase::validate_output_size(frame.width, frame.height, img_proc_cfg)
             .map_err(anyhow::Error::msg)?;
-        // Perform Image pre-processing IN-PLACE on frame
         let processing_started = std::time::Instant::now();
-        let (proc_data, proc_w, proc_h, source_rotation) =
-            crate::core::usecases::image_processing_usecase::process_image_for_ocr_with_transform(
-                &frame.data,
-                frame.width,
-                frame.height,
-                img_proc_cfg,
-            );
+        let (processed_frame, source_rotation) =
+            crate::core::usecases::image_processing_usecase::process_frame_for_ocr(frame, img_proc_cfg);
+        let (proc_w, proc_h) = (processed_frame.width, processed_frame.height);
         processing_time += processing_started.elapsed();
-        let mut processed_frame = frame.clone();
-        processed_frame.data = std::sync::Arc::new(proc_data);
-        processed_frame.width = proc_w;
-        processed_frame.height = proc_h;
 
         let recognition_started = std::time::Instant::now();
         let recognition = ocr_engine.recognize_lines_with_scale(processed_frame, source_lang, img_proc_cfg.resize_scale);

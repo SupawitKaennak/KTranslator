@@ -19,25 +19,31 @@ pub fn translate_segments(
     let mut calls = 0usize;
     let mut batch_retry = false;
     if enable_batching && segments.len() > 1 {
-        let separator = translator.batch_segment_separator().unwrap_or("\n");
         calls += 1;
-        let raw = match translator.translate_batch_with_guidance(&segments.join(separator), source, target, context_hint, guidance) {
-            Ok(raw) => raw,
+        let batch_result = if translator.supports_separate_batch() {
+            translator.translate_separate_batch(segments, source, target, context_hint, guidance)
+        } else {
+            let separator = translator.batch_segment_separator().unwrap_or("\n");
+            translator.translate_batch_with_guidance(&segments.join(separator), source, target, context_hint, guidance)
+                .map(|raw| raw.as_deref().and_then(|raw| crate::core::llm_prompt_builder::parse_aligned_translation(raw, segments.len())))
+        };
+        let aligned = match batch_result {
+            Ok(result) => result,
             Err(error) => {
-                tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = false, "Translation timing");
+                tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_operations = calls, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = false, "Translation timing");
                 return Err(error);
             }
         };
-        if let Some(aligned) = raw.as_deref().and_then(|raw| crate::core::llm_prompt_builder::parse_aligned_translation(raw, segments.len())) {
-            tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = true, "Translation timing");
+        if let Some(aligned) = aligned.filter(|items| items.len() == segments.len() && items.iter().all(|item| !item.trim().is_empty())) {
+            tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_operations = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = true, "Translation timing");
             return Ok(aligned);
         }
         batch_retry = true;
         tracing::warn!(segments = segments.len(), "Translation batch could not be aligned; retrying each block separately");
     }
     let parallelism = translator.batch_retry_parallelism().clamp(1, 3).min(segments.len());
-    let result = if batch_retry && parallelism > 1 {
-        let (result, retry_calls) = retry_blocks_in_parallel(
+    let result = if parallelism > 1 && segments.len() > 1 {
+        let (result, retry_calls) = translate_blocks_in_parallel(
             translator, segments, guidance, source, target, context_hint, parallelism,
         );
         calls += retry_calls;
@@ -48,7 +54,7 @@ pub fn translate_segments(
             translate_one(translator, segment, guidance, source, target, context_hint)
         }).collect::<anyhow::Result<Vec<_>>>()
     };
-    tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_calls = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = result.is_ok(), "Translation timing");
+    tracing::info!(elapsed_ms = started.elapsed().as_millis(), segments = segments.len(), provider_operations = calls, batch_retry, source = source.map(LanguageTag::as_str).unwrap_or("auto"), target = target.as_str(), success = result.is_ok(), "Translation timing");
     result
 }
 
@@ -61,9 +67,9 @@ fn translate_one(
     Ok(raw)
 }
 
-/// Only used for providers that explicitly opt in to a small parallel retry.
+/// Only used for providers that explicitly opt in to bounded parallel requests.
 /// Results retain their original indices; on error, unscheduled work is stopped.
-fn retry_blocks_in_parallel(
+fn translate_blocks_in_parallel(
     translator: &dyn Translator, segments: &[&str], guidance: &str,
     source: Option<&LanguageTag>, target: &LanguageTag, context_hint: Option<&str>,
     parallelism: usize,
@@ -250,6 +256,51 @@ mod tests {
         let result = translate_segments(&translator, &["first", "failure", "third"], "", None, &LanguageTag("th".into()), true, None);
         assert!(result.unwrap_err().to_string().contains("simulated failure"));
         assert!(translator.max_active.load(Ordering::SeqCst) <= 3);
+    }
+
+    #[test]
+    fn separate_batch_keeps_source_blocks_separate_and_ordered() {
+        struct Separate;
+        impl Translator for Separate {
+            fn supports_separate_batch(&self) -> bool { true }
+            fn translate_separate_batch(&self, segments: &[&str], _: Option<&LanguageTag>, _: &LanguageTag,
+                _: Option<&str>, _: &str) -> anyhow::Result<Option<Vec<String>>> {
+                assert_eq!(segments, ["first ||| phrase", "second"]);
+                Ok(Some(vec!["หนึ่ง".into(), "สอง".into()]))
+            }
+            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                panic!("should not need an individual retry")
+            }
+        }
+        let result = translate_segments(&Separate, &["first ||| phrase", "second"], "", None, &LanguageTag("th".into()), true, None).unwrap();
+        assert_eq!(result, ["หนึ่ง", "สอง"]);
+    }
+
+    #[test]
+    fn incomplete_separate_batch_is_retried_without_misplacing_text() {
+        struct Incomplete;
+        impl Translator for Incomplete {
+            fn supports_separate_batch(&self) -> bool { true }
+            fn batch_retry_parallelism(&self) -> usize { 3 }
+            fn translate_separate_batch(&self, _: &[&str], _: Option<&LanguageTag>, _: &LanguageTag,
+                _: Option<&str>, _: &str) -> anyhow::Result<Option<Vec<String>>> {
+                Ok(Some(vec!["wrong count".into()]))
+            }
+            fn translate(&self, text: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
+                Ok(format!("translated {text}"))
+            }
+        }
+        let result = translate_segments(&Incomplete, &["a", "b", "c"], "", None, &LanguageTag("th".into()), true, None).unwrap();
+        assert_eq!(result, ["translated a", "translated b", "translated c"]);
+    }
+
+    #[test]
+    fn opted_in_provider_translates_individually_in_parallel_when_batching_disabled() {
+        let translator = ParallelRetryTranslator { active: AtomicUsize::new(0), max_active: AtomicUsize::new(0), calls: Mutex::new(vec![]) };
+        let result = translate_segments(&translator, &["first", "second", "third"], "", None, &LanguageTag("th".into()), false, None).unwrap();
+        assert_eq!(result, ["หนึ่ง", "สอง", "สาม"]);
+        assert!((2..=3).contains(&translator.max_active.load(Ordering::SeqCst)));
+        assert_eq!(translator.calls.lock().unwrap().len(), 3);
     }
 
     #[test]

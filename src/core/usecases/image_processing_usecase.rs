@@ -60,6 +60,34 @@ pub fn process_image_for_ocr(
     (data, width, height)
 }
 
+fn needs_processing(config: &ImageProcessingSettings) -> bool {
+    config.grayscale
+        || config.invert
+        || (config.contrast - 1.0).abs() > 0.01
+        || config.brightness != 0
+        || (config.gamma - 1.0).abs() > 0.01
+        || config.binarize
+        || config.adaptive_threshold
+        || config.denoise
+        || config.sharpen
+        || config.morphology != MorphologyOp::None
+        || (config.resize_scale - 1.0).abs() > 0.01
+        || config.deskew
+        || config.anti_alias_removal
+}
+
+/// Share the immutable capture when preprocessing is disabled; filtered frames
+/// get their own buffer so neither OCR nor other consumers can alter the source.
+pub fn process_frame_for_ocr(frame: &FrameRgba, config: &ImageProcessingSettings) -> (FrameRgba, f32) {
+    if !needs_processing(config) || frame.data.is_empty() {
+        return (frame.clone(), 0.0);
+    }
+    let (data, width, height, rotation) = process_image_for_ocr_with_transform(
+        &frame.data, frame.width, frame.height, config,
+    );
+    (FrameRgba { data: std::sync::Arc::new(data), width, height }, rotation)
+}
+
 /// Also returns the rotation used to map deskewed pixels back to the source.
 pub fn process_image_for_ocr_with_transform(
     rgba_data: &[u8],
@@ -74,21 +102,7 @@ pub fn process_image_for_ocr_with_transform(
     }
 
     // Return pristine buffer instantly if all filters are deactivated
-    let is_active = config.grayscale
-        || config.invert
-        || (config.contrast - 1.0).abs() > 0.01
-        || config.brightness != 0
-        || (config.gamma - 1.0).abs() > 0.01
-        || config.binarize
-        || config.adaptive_threshold
-        || config.denoise
-        || config.sharpen
-        || config.morphology != MorphologyOp::None
-        || (config.resize_scale - 1.0).abs() > 0.01
-        || config.deskew
-        || config.anti_alias_removal;
-
-    if !is_active || rgba_data.is_empty() {
+    if !needs_processing(config) || rgba_data.is_empty() {
         return (rgba_data.to_vec(), width, height, 0.0);
     }
 
@@ -530,6 +544,19 @@ pub fn process_image_for_ocr_with_transform(
 #[cfg(test)]
 mod performance_tests {
     use super::*;
+
+    #[test]
+    fn unchanged_frame_shares_pixels_but_filters_create_a_new_buffer() {
+        let frame = FrameRgba { width: 2, height: 2, data: std::sync::Arc::new(vec![10; 16]) };
+        let (identity, angle) = process_frame_for_ocr(&frame, &ImageProcessingSettings::default());
+        assert!(std::sync::Arc::ptr_eq(&identity.data, &frame.data));
+        assert_eq!(angle, 0.0);
+        let config = ImageProcessingSettings { invert: true, ..Default::default() };
+        let (filtered, _) = process_frame_for_ocr(&frame, &config);
+        assert!(!std::sync::Arc::ptr_eq(&filtered.data, &frame.data));
+        assert_eq!(filtered.data[0], 245);
+        assert_eq!(frame.data[0], 10);
+    }
 
     #[test]
     fn rejects_unbounded_or_invalid_output_sizes() {
