@@ -131,8 +131,16 @@ impl HayaiInpainter {
             .min(1.0);
         let rw = ((region.width as f32 * scale).round() as u32).clamp(1, SIDE);
         let rh = ((region.height as f32 * scale).round() as u32).clamp(1, SIDE);
-        let resized = image::imageops::resize(&rgb, rw, rh, FilterType::Triangle);
-        let resized_mask = resize_mask_conservatively(&mask, rw, rh);
+        let resized = if (rw, rh) == rgb.dimensions() {
+            rgb
+        } else {
+            image::imageops::resize(&rgb, rw, rh, FilterType::Triangle)
+        };
+        let resized_mask = if (rw, rh) == mask.dimensions() {
+            mask
+        } else {
+            resize_mask_conservatively(&mask, rw, rh)
+        };
         let ox = (SIDE - rw) / 2;
         let oy = (SIDE - rh) / 2;
         let mut pixels = Array4::<f32>::zeros((1, 3, SIDE as usize, SIDE as usize));
@@ -181,8 +189,11 @@ impl HayaiInpainter {
                 repaired.put_pixel(x, y, Rgb(p));
             }
         }
-        let repaired =
-            image::imageops::resize(&repaired, region.width, region.height, FilterType::Triangle);
+        let repaired = if repaired.dimensions() == (region.width, region.height) {
+            repaired
+        } else {
+            image::imageops::resize(&repaired, region.width, region.height, FilterType::Triangle)
+        };
         let mut rgba = vec![0; region.width as usize * region.height as usize * 4];
         for (i, pixel) in repaired.pixels().enumerate() {
             if region.mask[i] != 0 {
@@ -203,6 +214,14 @@ impl HayaiInpainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_resize_can_be_skipped_without_changing_image_or_binary_mask() {
+        let rgb = ImageBuffer::from_fn(17, 19, |x, y| Rgb([(x * 11) as u8, (y * 13) as u8, (x + y) as u8]));
+        let mask = ImageBuffer::from_fn(17, 19, |x, y| Luma([if (x + y) % 3 == 0 { 255 } else { 0 }]));
+        assert_eq!(image::imageops::resize(&rgb, 17, 19, FilterType::Triangle), rgb);
+        assert_eq!(resize_mask_conservatively(&mask, 17, 19), mask);
+    }
 
     #[test]
     fn shrinking_mask_preserves_each_thin_stroke() {

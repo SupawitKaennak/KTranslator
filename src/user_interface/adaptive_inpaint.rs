@@ -261,6 +261,21 @@ pub(crate) fn frame_matches_translation(frame: &FrameRgba, displayed_hash: u64) 
     displayed_hash != 0 && crate::core::utils::smart_hash(&frame.data) == displayed_hash
 }
 
+pub(crate) fn frame_matches_translation_cached(state: &Arc<Mutex<State>>, frame: &FrameRgba, displayed_hash: u64) -> bool {
+    if displayed_hash == 0 { return false; }
+    let frame_ref = Arc::downgrade(&frame.data);
+    let mut current = state.lock();
+    let hash = match &current.frame_hash_memo {
+        Some(memo) if std::sync::Weak::ptr_eq(&memo.frame, &frame_ref) => memo.hash,
+        _ => {
+            let hash = crate::core::utils::smart_hash(&frame.data);
+            current.frame_hash_memo = Some(adaptive_inpaint::FrameHashMemo { frame: frame_ref, hash });
+            hash
+        }
+    };
+    hash == displayed_hash
+}
+
 /// Hash precisely the pixels each individual repair uses, including context.
 /// Changes elsewhere on a page should not restart all pending model work.
 fn hash_repair_pixels(frame: &FrameRgba, lines: &[OcrTextLine], hash: &mut impl Hasher) {
@@ -313,6 +328,38 @@ fn hash_repair_pixels(frame: &FrameRgba, lines: &[OcrTextLine], hash: &mut impl 
     }
 }
 
+fn repair_key(state: &Arc<Mutex<State>>, frame: &FrameRgba, lines: &[OcrTextLine], version: u32, model_key: &str) -> u64 {
+    let frame_ref = Arc::downgrade(&frame.data);
+    let geometry = |line: &OcrTextLine| [line.x.to_bits(), line.y.to_bits(), line.w.to_bits(), line.h.to_bits()];
+    {
+        let current = state.lock();
+        if let Some(memo) = &current.repair_hash_memo {
+            if std::sync::Weak::ptr_eq(&memo.frame, &frame_ref)
+                && memo.width == frame.width && memo.height == frame.height
+                && memo.version == version && memo.model_key == model_key
+                && memo.geometry.len() == lines.len()
+                && memo.geometry.iter().zip(lines).all(|(old, line)| *old == geometry(line))
+            {
+                return memo.key;
+            }
+        }
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    frame.width.hash(&mut hash);
+    frame.height.hash(&mut hash);
+    version.hash(&mut hash);
+    model_key.hash(&mut hash);
+    lines.len().hash(&mut hash);
+    for line in lines { for value in geometry(line) { value.hash(&mut hash); } }
+    hash_repair_pixels(frame, lines, &mut hash);
+    let key = hash.finish();
+    state.lock().repair_hash_memo = Some(adaptive_inpaint::RepairHashMemo {
+        frame: frame_ref, width: frame.width, height: frame.height, version,
+        model_key: model_key.to_owned(), geometry: lines.iter().map(geometry).collect(), key,
+    });
+    key
+}
+
 /// Returns a patch only for the exact captured frame and OCR positions requested.
 pub fn request(
     state: &Arc<Mutex<State>>,
@@ -338,19 +385,7 @@ fn request_with_paths(
         "{:?}:{:?}:{}:{}",
         model_path, perf.gpu_backend, perf.vram_limit_mb, perf.worker_threads
     );
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    frame.width.hash(&mut hash);
-    frame.height.hash(&mut hash);
-    version.hash(&mut hash);
-    model_key.hash(&mut hash);
-    lines.len().hash(&mut hash);
-    for line in lines {
-        for value in [line.x, line.y, line.w, line.h] {
-            value.to_bits().hash(&mut hash);
-        }
-    }
-    hash_repair_pixels(&frame, lines, &mut hash);
-    let key = hash.finish();
+    let key = repair_key(state, &frame, lines, version, &model_key);
     let mut current = state.lock();
     if current.key != key {
         current.key = key;
@@ -472,6 +507,154 @@ fn request_with_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memoized_hashes_invalidate_for_new_pixels_geometry_version_and_model() {
+        let state = Arc::new(Mutex::new(State::default()));
+        let frame = FrameRgba { width: 40, height: 40, data: Arc::new(vec![255; 40 * 40 * 4]) };
+        let lines = [OcrTextLine { x: 8.0, y: 8.0, w: 12.0, h: 12.0, ..Default::default() }];
+        let original = repair_key(&state, &frame, &lines, 1, "model-a");
+        assert_eq!(repair_key(&state, &frame, &lines, 1, "model-a"), original);
+        let displayed = crate::core::utils::smart_hash(&frame.data);
+        assert!(frame_matches_translation_cached(&state, &frame, displayed));
+        assert!(!frame_matches_translation_cached(&state, &frame, displayed.wrapping_add(1)));
+
+        let mut moved = lines.clone();
+        moved[0].x += 1.0;
+        assert_ne!(repair_key(&state, &frame, &moved, 1, "model-a"), original);
+        assert_ne!(repair_key(&state, &frame, &lines, 2, "model-a"), original);
+        assert_ne!(repair_key(&state, &frame, &lines, 1, "model-b"), original);
+        let mut changed = frame.data.as_ref().clone();
+        changed[0] = 0;
+        let changed_frame = FrameRgba { data: Arc::new(changed), ..frame.clone() };
+        assert_ne!(repair_key(&state, &changed_frame, &lines, 1, "model-a"), original);
+        assert!(!frame_matches_translation_cached(&state, &changed_frame, displayed));
+        let weak = Arc::downgrade(&changed_frame.data);
+        drop(changed_frame);
+        assert!(weak.upgrade().is_none(), "memoization must not retain full screenshot pixels");
+    }
+
+    /// Opt-in benchmark against local models. Uses synthetic project fixtures,
+    /// not the user's screen or network, and keeps the normal test suite fast.
+    #[test]
+    #[ignore = "requires local PaddleOCR and Hayai test models and DirectML"]
+    fn benchmark_translation_pipeline_components() {
+        use crate::core::ports::OcrEngine;
+        use crate::infrastructure::settings::{GpuBackend, PpocrModelSuite};
+        use std::time::Instant;
+
+        fn median(samples: &mut [f64]) -> f64 {
+            samples.sort_by(f64::total_cmp);
+            samples[samples.len() / 2]
+        }
+        fn ms(elapsed: std::time::Duration) -> f64 { elapsed.as_secs_f64() * 1000.0 }
+
+        let input = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let frame = FrameRgba { width: input.width(), height: input.height(), data: Arc::new(input.into_raw()) };
+        let mut detected = Vec::new();
+        eprintln!("BENCH fixture={}x{} pid={}", frame.width, frame.height, std::process::id());
+        for scale in [1.0, 2.0] {
+            let config = crate::infrastructure::settings::ImageProcessingSettings {
+                resize_scale: scale, ..Default::default()
+            };
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let start = Instant::now();
+                let (data, width, height) = crate::core::usecases::image_processing_usecase::process_image_for_ocr(
+                    &frame.data, frame.width, frame.height, &config,
+                );
+                samples.push(ms(start.elapsed()));
+                assert_eq!(data.len(), width as usize * height as usize * 4);
+                std::hint::black_box(data);
+            }
+            eprintln!("BENCH preprocess scale={scale} median_ms={:.2}", median(&mut samples));
+        }
+        let config = crate::infrastructure::settings::ImageProcessingSettings::default();
+        let mut shared_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let (processed, _) = crate::core::usecases::image_processing_usecase::process_frame_for_ocr(&frame, &config);
+            shared_samples.push(ms(start.elapsed()));
+            assert!(Arc::ptr_eq(&processed.data, &frame.data));
+        }
+        eprintln!("BENCH preprocess_shared scale=1 median_ms={:.4}", median(&mut shared_samples));
+        for backend in [GpuBackend::Cpu, GpuBackend::DirectMl] {
+            let engine = crate::adapters::ocr::builtin_paddle_ocr_adapter::BuiltinPaddleOcr::new(
+                "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile, backend, 0, 4,
+            );
+            let start = Instant::now();
+            let first = engine.recognize_lines(frame.clone(), None).unwrap();
+            let cold = ms(start.elapsed());
+            let mut samples = Vec::new();
+            for _ in 0..6 {
+                let start = Instant::now();
+                let lines = engine.recognize_lines(frame.clone(), None).unwrap();
+                samples.push(ms(start.elapsed()));
+                assert_eq!(lines.len(), first.len());
+            }
+            eprintln!("BENCH ocr backend={backend:?} cold_ms={cold:.2} median_ms={:.2} lines={}", median(&mut samples), first.len());
+            detected = first;
+        }
+        assert!(!detected.is_empty());
+
+        let mut hash_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            hash_repair_pixels(&frame, &detected, &mut hash);
+            std::hint::black_box(hash.finish());
+            hash_samples.push(ms(start.elapsed()));
+        }
+        let mut prep_samples = Vec::new();
+        let mut prepared = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let mut regions = Vec::new();
+            for line in &detected {
+                if let Some(mut region) = adaptive_inpaint::prepare(&frame, std::slice::from_ref(line)) {
+                    if fit_repair_mask(&mut region, line, &detected) != MaskFit::TooBroad {
+                        regions.push(region);
+                    }
+                }
+            }
+            prep_samples.push(ms(start.elapsed()));
+            prepared = regions;
+        }
+        assert!(!prepared.is_empty(), "fixture needs at least one suitable inpaint mask");
+        eprintln!("BENCH inpaint lines={} suitable={} hash_median_ms={:.2} prepare_all_median_ms={:.2}",
+            detected.len(), prepared.len(), median(&mut hash_samples), median(&mut prep_samples));
+        let state = Arc::new(Mutex::new(State::default()));
+        repair_key(&state, &frame, &detected, 0, "benchmark");
+        let mut memo_samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            std::hint::black_box(repair_key(&state, &frame, &detected, 0, "benchmark"));
+            memo_samples.push(ms(start.elapsed()));
+        }
+        eprintln!("BENCH inpaint_hash_cached lines={} median_ms={:.4}", detected.len(), median(&mut memo_samples));
+        let context_start = Instant::now();
+        let contexts: Vec<_> = prepared.iter().take(3).map(|region| adaptive_inpaint::hayai_context(&frame, region).unwrap()).collect();
+        eprintln!("BENCH hayai_context count={} total_ms={:.2}", contexts.len(), ms(context_start.elapsed()));
+        for backend in [GpuBackend::Cpu, GpuBackend::DirectMl] {
+            let start = Instant::now();
+            let mut model = crate::adapters::inpaint::HayaiInpainter::new(
+                std::path::Path::new("target/inpaint-check/hayai-inpaint-nano.onnx"), backend, 0, 4,
+            ).unwrap();
+            let load = ms(start.elapsed());
+            let start = Instant::now();
+            model.repair(&contexts[0]).unwrap();
+            let cold = ms(start.elapsed());
+            let mut samples = Vec::new();
+            for context in &contexts {
+                let start = Instant::now();
+                let patch = model.repair(context).unwrap();
+                assert!(patch.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0));
+                samples.push(ms(start.elapsed()));
+            }
+            eprintln!("BENCH hayai backend={backend:?} cpu_fallback={} load_ms={load:.2} cold_ms={cold:.2} median_ms={:.2} samples={}",
+                model.used_cpu_fallback(), median(&mut samples), samples.len());
+        }
+    }
 
     fn closely_spaced_strokes_on_textured_context() -> (FrameRgba, [OcrTextLine; 1]) {
         let mut data = vec![255u8; 100 * 60 * 4];

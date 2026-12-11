@@ -73,6 +73,7 @@ pub struct Settings {
     pub overlay_text_outline_width: f32,
     pub overlay_font_size: f32,
     pub overlay_auto_font_size: bool,
+    pub overlay_keep_source_position: bool,
     pub overlay_follow_text_geometry: bool,
     pub overlay_padding: f32,
     pub overlay_corner_radius: f32,
@@ -142,6 +143,7 @@ impl Default for Settings {
             overlay_text_outline_width: 1.0,
             overlay_font_size: 14.0,
             overlay_auto_font_size: true,
+            overlay_keep_source_position: true,
             overlay_follow_text_geometry: false,
             overlay_padding: 4.0,
             overlay_corner_radius: 4.0,
@@ -321,6 +323,16 @@ fn save_secrets(settings: &Settings) -> Result<()> {
 #[cfg(test)]
 mod reset_tests {
     use super::*;
+
+    #[test]
+    fn source_position_setting_defaults_on_for_existing_configs_and_can_be_saved_off() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.overlay_keep_source_position);
+        let changed = Settings { overlay_keep_source_position: false, ..old };
+        let saved = serde_json::to_string(&changed).unwrap();
+        let reloaded: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(!reloaded.overlay_keep_source_position);
+    }
 
     #[test]
     fn translator_changes_include_every_provider_input() {

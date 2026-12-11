@@ -209,6 +209,13 @@ pub(super) fn render_tab_overlay(
             ui.checkbox(&mut settings.overlay_auto_font_size, "").on_hover_text(i18n.auto_font_size_hint);
             ui.end_row();
 
+            ui.label(tr(thai, "ยึดตำแหน่งข้อความต้นฉบับ", "Keep source text position"));
+            ui.add_enabled(settings.overlay_auto_font_size, egui::Checkbox::new(&mut settings.overlay_keep_source_position, ""))
+                .on_hover_text(tr(thai,
+                    "จัดคำแปลรอบตำแหน่งข้อความที่ OCR ตรวจพบ และหลีกเลี่ยงข้อความข้างเคียง ใช้ร่วมกับปรับขนาดตัวอักษรอัตโนมัติ",
+                    "Center translations on detected source text and avoid neighboring text. Requires auto-fit font size."));
+            ui.end_row();
+
             ui.label("Follow source text angle");
             ui.add_enabled(!settings.img_proc.deskew, egui::Checkbox::new(&mut settings.overlay_follow_text_geometry, "")).on_hover_text(
                 "Experimental: follows angled text detected by Built-in PaddleOCR or Windows OCR. Windows uses one angle per image. Use Full Frame and disable Deskew."

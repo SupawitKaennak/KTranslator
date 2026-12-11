@@ -170,6 +170,59 @@ fn merge_text(lines: &[OcrTextLine]) -> String {
     result
 }
 
+/// Full-page OCR has no bubble boundary. Avoid extending a dialogue into a
+/// nearby comment or a new paragraph merely because one pair of boxes is close.
+fn is_standalone_comment_metadata(text: &str) -> bool {
+    let text = text.trim();
+    if text.starts_with('@') { return true; }
+    let remainder = text.trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '▼' | '▲' | ',' | '.'));
+    if remainder.len() == text.len() { return false; }
+    let lower = remainder.to_ascii_lowercase();
+    lower.starts_with("reply") || lower.starts_with("replies")
+}
+
+fn compatible_manga_paragraph(block: &OcrTextBlock, line: &OcrTextLine, jp_merge_vertical: bool) -> bool {
+    if is_standalone_comment_metadata(&line.text)
+        || block.lines.iter().any(|old| is_standalone_comment_metadata(&old.text))
+    {
+        return false;
+    }
+    // Preserve the separate column/line rules for vertical Japanese text.
+    if jp_merge_vertical && (line.h > line.w * 1.2 || block.lines.iter().any(|old| old.h > old.w * 1.2)) {
+        return true;
+    }
+    let mut sizes: Vec<f32> = block.lines.iter().map(get_char_size).collect();
+    sizes.sort_by(f32::total_cmp);
+    let typical_size = sizes[sizes.len() / 2];
+    let candidate_size = get_char_size(line);
+    // Rotated text can have a much taller axis-aligned box even when it is
+    // part of the same dialogue. Keep overlapping text fragments together.
+    let overlaps_existing_row = block.lines.iter().any(|old| {
+        let overlap_y = (old.y + old.h).min(line.y + line.h) - old.y.max(line.y);
+        let overlap_x = (old.x + old.w).min(line.x + line.w) - old.x.max(line.x);
+        overlap_x > 0.0 && overlap_y > old.h.min(line.h) * 0.35
+    });
+    if typical_size.max(candidate_size) > typical_size.min(candidate_size) * 1.4 && !overlaps_existing_row {
+        return false;
+    }
+
+    // Compare baseline spacing with the already-established rhythm. Same-row
+    // word fragments do not count as separate baselines.
+    let mut rows: Vec<f32> = block.lines.iter().map(|old| old.y).filter(|y| y.is_finite()).collect();
+    rows.sort_by(f32::total_cmp);
+    let mut intervals: Vec<f32> = rows.windows(2).map(|pair| pair[1] - pair[0])
+        .filter(|gap| *gap >= typical_size * 0.3).collect();
+    if !intervals.is_empty() {
+        intervals.sort_by(f32::total_cmp);
+        let typical_interval = intervals[intervals.len() / 2];
+        let nearest = rows.iter().map(|y| (line.y - y).abs()).fold(f32::INFINITY, f32::min);
+        if nearest > (typical_interval * 1.5).max(typical_size * 0.8) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn build_blocks(
     lines: Vec<OcrTextLine>,
     smart_merge: bool,
@@ -233,7 +286,8 @@ fn build_blocks_inner(
             let max_x = block.lines.iter().map(|l| l.x + l.w).fold(line.x + line.w, f32::max);
             let max_y = block.lines.iter().map(|l| l.y + l.h).fold(line.y + line.h, f32::max);
             let compact = max_x - min_x <= char_size * 12.0 && max_y - min_y <= char_size * 24.0;
-            if (!manga || (compatible_scale && compact)) && block
+            let compatible_paragraph = !manga || compatible_manga_paragraph(block, &line, jp_merge_vertical);
+            if (!manga || (compatible_scale && compact && compatible_paragraph)) && block
                 .lines
                 .iter()
                 .any(|existing_line| is_close(&line, existing_line, jp_merge_vertical, layout, manga))
@@ -452,6 +506,54 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         assert!(blocks.iter().any(|b| b.source_text == "これです"));
         assert!(blocks.iter().any(|b| b.source_text == "別です"));
+    }
+
+    #[test]
+    fn full_frame_manga_keeps_caption_separate_from_nearby_different_sized_comments() {
+        let lines = vec![
+            create_line("The", 570.0, 422.0, 74.0, 16.0),
+            create_line("story", 550.0, 435.0, 113.0, 17.0),
+            create_line("continues.", 568.0, 449.0, 90.0, 18.0),
+            create_line("first comment", 600.0, 478.0, 140.0, 26.0),
+            create_line("second line", 602.0, 491.0, 126.0, 28.0),
+        ];
+        let blocks = build_manga_blocks(lines, true, false, &Default::default());
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].source_text, "The story continues.");
+        assert_eq!(blocks[1].source_text, "first comment second line");
+    }
+
+    #[test]
+    fn full_frame_manga_splits_new_paragraphs_and_comment_headers() {
+        let lines = vec![
+            create_line("first line", 600.0, 478.0, 140.0, 26.0),
+            create_line("second line", 602.0, 491.0, 126.0, 28.0),
+            create_line("68 Reply", 600.0, 523.0, 122.0, 28.0),
+            create_line("@next_user", 605.0, 552.0, 173.0, 28.0),
+            create_line("next comment", 607.0, 570.0, 111.0, 27.0),
+            create_line("1456 Reply", 606.0, 599.0, 123.0, 28.0),
+        ];
+        let blocks = build_manga_blocks(lines, true, false, &Default::default());
+        assert_eq!(blocks.len(), 5);
+        assert_eq!(blocks[0].source_text, "first line second line");
+        assert_eq!(blocks[1].source_text, "68 Reply");
+        assert_eq!(blocks[2].source_text, "@next_user");
+        assert_eq!(blocks[3].source_text, "next comment");
+        assert_eq!(blocks[4].source_text, "1456 Reply");
+        assert!(is_standalone_comment_metadata("▼22 replies"));
+        assert!(!is_standalone_comment_metadata("1.38 MILLION"));
+        assert!(!is_standalone_comment_metadata("Please reply"));
+    }
+
+    #[test]
+    fn manga_keeps_overlapping_angled_dialogue_with_different_box_heights() {
+        let lines = vec![
+            create_line("Wow...", 136.0, 644.0, 39.0, 14.0),
+            create_line("Amazing.", 109.0, 652.0, 98.0, 27.0),
+        ];
+        let blocks = build_manga_blocks(lines, true, false, &Default::default());
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].source_text, "Wow... Amazing.");
     }
 
     #[test]

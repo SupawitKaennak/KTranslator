@@ -146,6 +146,24 @@ pub struct AdaptiveState {
     pub(crate) patches: Vec<Option<std::sync::Arc<RepairPatch>>>,
     pub(crate) progress: AdaptiveProgress,
     pub(crate) transparency_unavailable: bool,
+    pub(crate) repair_hash_memo: Option<RepairHashMemo>,
+    pub(crate) frame_hash_memo: Option<FrameHashMemo>,
+}
+
+/// Weak references avoid retaining a full screenshot merely for memoization.
+pub(crate) struct RepairHashMemo {
+    pub(crate) frame: std::sync::Weak<Vec<u8>>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) version: u32,
+    pub(crate) model_key: String,
+    pub(crate) geometry: Vec<[u32; 4]>,
+    pub(crate) key: u64,
+}
+
+pub(crate) struct FrameHashMemo {
+    pub(crate) frame: std::sync::Weak<Vec<u8>>,
+    pub(crate) hash: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
