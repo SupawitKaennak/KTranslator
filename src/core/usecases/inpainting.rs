@@ -22,105 +22,63 @@ pub fn sample_bg_colors(
 ) -> Vec<[u8; 4]> {
     ocr_lines
         .iter()
-        .map(|line| sample_single(frame, line, fallback))
+        .map(|line| sample_single(frame, line, ocr_lines, fallback))
         .collect()
 }
 
-fn sample_single(frame: &FrameRgba, line: &OcrTextLine, fallback: [u8; 4]) -> [u8; 4] {
-    let fw = frame.width as i32;
-    let fh = frame.height as i32;
-
-    // Box in pixel coordinates
+fn sample_single(frame: &FrameRgba, line: &OcrTextLine, lines: &[OcrTextLine], fallback: [u8; 4]) -> [u8; 4] {
+    if ![line.x, line.y, line.w, line.h].iter().all(|v| v.is_finite()) || line.w <= 0.0 || line.h <= 0.0 {
+        return fallback;
+    }
+    let fw = frame.width.min(i32::MAX as u32) as i32;
+    let fh = frame.height.min(i32::MAX as u32) as i32;
     let bx = line.x.round() as i32;
     let by = line.y.round() as i32;
     let bw = line.w.round() as i32;
     let bh = line.h.round() as i32;
-
-    if bw <= 0 || bh <= 0 {
-        return fallback;
-    }
-
-    let mut r_sum: u64 = 0;
-    let mut g_sum: u64 = 0;
-    let mut b_sum: u64 = 0;
-    let mut count: u64 = 0;
-
-    // Sample pixels along all 4 outer borders (BORDER_MARGIN pixels outside the box)
-    // Top edge strip
-    let strip_y = by - BORDER_MARGIN;
-    if strip_y >= 0 && strip_y < fh {
-        let step = (bw as f32 / SAMPLES_PER_EDGE as f32).max(1.0) as i32;
-        let mut sx = bx;
-        while sx < bx + bw {
-            if let Some(px) = get_pixel(frame, sx, strip_y, fw, fh) {
-                r_sum += px[0] as u64;
-                g_sum += px[1] as u64;
-                b_sum += px[2] as u64;
-                count += 1;
-            }
-            sx += step;
+    if bw <= 0 || bh <= 0 { return fallback; }
+    let mut samples = Vec::new();
+    let mut unoccluded = Vec::new();
+    let nearby: Vec<_> = lines.iter().filter(|other| {
+        other.x.is_finite() && other.y.is_finite() && other.w.is_finite() && other.h.is_finite() &&
+        other.w > 0.0 && other.h > 0.0 &&
+        other.x <= line.x + line.w + 6.0 && other.x + other.w >= line.x - 6.0 &&
+        other.y <= line.y + line.h + 6.0 && other.y + other.h >= line.y - 6.0
+    }).collect();
+    let mut add = |x: i32, y: i32| {
+        if let Some(px) = get_pixel(frame, x, y, fw, fh) {
+            samples.push(px);
+            let over_text = nearby.iter().any(|other| {
+                other.w > 0.0 && other.h > 0.0 &&
+                (x as f32) >= other.x - 1.0 && (x as f32) < other.x + other.w + 1.0 &&
+                (y as f32) >= other.y - 1.0 && (y as f32) < other.y + other.h + 1.0
+            });
+            if !over_text { unoccluded.push(px); }
         }
+    };
+    for i in 0..SAMPLES_PER_EDGE {
+        let sx = bx.saturating_add(((i as i64 * bw as i64) / SAMPLES_PER_EDGE as i64) as i32);
+        let sy = by.saturating_add(((i as i64 * bh as i64) / SAMPLES_PER_EDGE as i64) as i32);
+        add(sx, by.saturating_sub(BORDER_MARGIN));
+        add(sx, by.saturating_add(bh).saturating_add(BORDER_MARGIN));
+        add(bx.saturating_sub(BORDER_MARGIN), sy);
+        add(bx.saturating_add(bw).saturating_add(BORDER_MARGIN), sy);
     }
-
-    // Bottom edge strip
-    let strip_y = by + bh + BORDER_MARGIN;
-    if strip_y >= 0 && strip_y < fh {
-        let step = (bw as f32 / SAMPLES_PER_EDGE as f32).max(1.0) as i32;
-        let mut sx = bx;
-        while sx < bx + bw {
-            if let Some(px) = get_pixel(frame, sx, strip_y, fw, fh) {
-                r_sum += px[0] as u64;
-                g_sum += px[1] as u64;
-                b_sum += px[2] as u64;
-                count += 1;
-            }
-            sx += step;
-        }
+    // Neighboring OCR lines often overlap the sampling ring. Avoid their
+    // letters; if too few samples remain, use the robust median of the ring.
+    let candidates = if unoccluded.len() >= 8 { &unoccluded } else { &samples };
+    if candidates.is_empty() { return fallback; }
+    let mut median = [0u8; 3];
+    for channel in 0..3 {
+        let mut values: Vec<_> = candidates.iter().map(|p| p[channel]).collect();
+        values.sort_unstable();
+        median[channel] = values[values.len() / 2];
     }
-
-    // Left edge strip
-    let strip_x = bx - BORDER_MARGIN;
-    if strip_x >= 0 && strip_x < fw {
-        let step = (bh as f32 / SAMPLES_PER_EDGE as f32).max(1.0) as i32;
-        let mut sy = by;
-        while sy < by + bh {
-            if let Some(px) = get_pixel(frame, strip_x, sy, fw, fh) {
-                r_sum += px[0] as u64;
-                g_sum += px[1] as u64;
-                b_sum += px[2] as u64;
-                count += 1;
-            }
-            sy += step;
-        }
-    }
-
-    // Right edge strip
-    let strip_x = bx + bw + BORDER_MARGIN;
-    if strip_x >= 0 && strip_x < fw {
-        let step = (bh as f32 / SAMPLES_PER_EDGE as f32).max(1.0) as i32;
-        let mut sy = by;
-        while sy < by + bh {
-            if let Some(px) = get_pixel(frame, strip_x, sy, fw, fh) {
-                r_sum += px[0] as u64;
-                g_sum += px[1] as u64;
-                b_sum += px[2] as u64;
-                count += 1;
-            }
-            sy += step;
-        }
-    }
-
-    if count == 0 {
-        return fallback;
-    }
-
-    let r = (r_sum / count) as u8;
-    let g = (g_sum / count) as u8;
-    let b = (b_sum / count) as u8;
-
-    // Compute luminance of sampled background to pick readable text color
-    // Returned as alpha=255 (opaque, since we're replacing the background)
-    [r, g, b, 255]
+    // Pick an observed pixel to avoid inventing an averaged grey or color.
+    let closest = candidates.iter().min_by_key(|p| {
+        (0..3).map(|c| (i32::from(p[c]) - i32::from(median[c])).abs()).sum::<i32>()
+    }).unwrap();
+    [closest[0], closest[1], closest[2], 255]
 }
 
 /// Compute a contrasting text color (black or white) based on background luminance.
@@ -144,4 +102,42 @@ fn get_pixel(frame: &FrameRgba, x: i32, y: i32, fw: i32, fh: i32) -> Option<[u8;
         return None;
     }
     Some([frame.data[idx], frame.data[idx + 1], frame.data[idx + 2], frame.data[idx + 3]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn neighboring_text_does_not_turn_white_bubble_fallback_grey() {
+        let mut pixels = vec![255u8; 100 * 70 * 4];
+        for y in 23..28 {
+            for x in 30..70 {
+                let i = (y * 100 + x) * 4;
+                pixels[i..i + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba { width: 100, height: 70, data: Arc::new(pixels) };
+        let lines = [
+            OcrTextLine { x: 30.0, y: 30.0, w: 40.0, h: 12.0, ..Default::default() },
+            OcrTextLine { x: 30.0, y: 23.0, w: 40.0, h: 5.0, ..Default::default() },
+        ];
+        assert_eq!(sample_bg_colors(&frame, &lines, [20, 20, 20, 255])[0], [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn fallback_color_is_an_observed_pixel_not_an_average() {
+        let mut pixels = vec![255u8; 50 * 40 * 4];
+        for y in 0..40 {
+            for x in 0..25 {
+                let i = (y * 50 + x) * 4;
+                pixels[i..i + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba { width: 50, height: 40, data: Arc::new(pixels) };
+        let line = OcrTextLine { x: 15.0, y: 12.0, w: 20.0, h: 12.0, ..Default::default() };
+        let color = sample_bg_colors(&frame, &[line], [127, 127, 127, 255])[0];
+        assert!(color == [0, 0, 0, 255] || color == [255, 255, 255, 255]);
+    }
 }

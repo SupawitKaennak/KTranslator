@@ -1,6 +1,7 @@
 pub mod application;
 pub mod application_initializer;
 pub mod application_services;
+mod adaptive_inpaint;
 #[cfg(target_os = "windows")]
 mod alpha_overlay_presenter;
 pub mod components;

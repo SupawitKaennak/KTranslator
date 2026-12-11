@@ -110,6 +110,8 @@ pub enum InpaintMode {
     /// Sample background color from surrounding pixels — great for manga.
     /// Text color is chosen automatically for maximum contrast.
     AutoSample,
+    /// Color-based text masking followed by Hayai inpainting.
+    Adaptive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -68,6 +68,9 @@ pub struct Settings {
     // Overlay Customization
     pub overlay_bg_color: [u8; 4],
     pub overlay_text_color: [u8; 4],
+    pub overlay_text_outline_enabled: bool,
+    pub overlay_text_outline_color: [u8; 4],
+    pub overlay_text_outline_width: f32,
     pub overlay_font_size: f32,
     pub overlay_auto_font_size: bool,
     pub overlay_follow_text_geometry: bool,
@@ -134,6 +137,9 @@ impl Default for Settings {
             enable_llm_ocr_correction: false,
             overlay_bg_color: [0, 0, 0, 180], // Semi-transparent black
             overlay_text_color: [255, 255, 255, 255], // White
+            overlay_text_outline_enabled: false,
+            overlay_text_outline_color: [255, 255, 255, 255],
+            overlay_text_outline_width: 1.0,
             overlay_font_size: 14.0,
             overlay_auto_font_size: true,
             overlay_follow_text_geometry: false,
@@ -354,6 +360,9 @@ mod reset_tests {
             text_detector: TextDetectorMode::YoloBubble,
             overlay_follow_text_geometry: true,
             show_yolo_debug_borders: true,
+            overlay_text_outline_enabled: true,
+            overlay_text_outline_color: [16, 32, 64, 255],
+            overlay_text_outline_width: 2.5,
             ..Default::default()
         };
         settings.perf.worker_threads = 3;
@@ -364,6 +373,19 @@ mod reset_tests {
         settings.regex_rules.push(RegexRule { enabled: true, pattern: "foo".into(), replacement: "bar".into(), rule_type: RegexRuleType::PreTranslation });
         let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(restored, settings);
+    }
+
+    #[test]
+    fn legacy_inpaint_settings_preserve_other_values() {
+        for old in ["BigLama", "LamaManga", "HayaiNano"] {
+            let json = format!(r#"{{"inpaint_mode":"Adaptive","inpaint_model":"{old}","inpaint_mask_mode":"ComicTextMask","overlay_font_size":22.0}}"#);
+            let settings: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(settings.inpaint_mode, InpaintMode::Adaptive);
+            assert_eq!(settings.overlay_font_size, 22.0);
+            let saved = serde_json::to_value(&settings).unwrap();
+            assert!(saved.get("inpaint_model").is_none());
+            assert!(saved.get("inpaint_mask_mode").is_none());
+        }
     }
 
     #[test]

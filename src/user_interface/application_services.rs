@@ -73,4 +73,5 @@ pub enum ModelDownloadRequest {
     MangaOcr,
     Paddle(PpocrModelSuite),
     BubbleYolo,
+    Inpaint,
 }

@@ -40,6 +40,24 @@ pub(crate) fn request_child_viewport_repaints(ctx: &egui::Context, model: &AppMo
     }
 }
 
+/// Capture settings change the pixels a pending worker can return.
+fn invalidate_capture_work(model: &mut AppModel, runtimes: &mut [SlotRuntimeState]) {
+    for (index, slot) in model.slots.iter_mut().enumerate() {
+        slot.language_version = slot.language_version.wrapping_add(1);
+        slot.pending_text.clear();
+        slot.pending_translation = false;
+        slot.next_tick_at_ms = 0;
+        slot.stable_hash = 0;
+        slot.stable_since_ms = 0;
+        if let Some(runtime) = runtimes.get_mut(index) {
+            runtime.last_hash = 0;
+            runtime.pending_result = None;
+            runtime.last_stable_ocr_text.clear();
+            runtime.identical_frames_count = 0;
+        }
+    }
+}
+
 pub struct App {
     #[cfg(target_os = "windows")]
     pub(crate) overlay_context: egui::Context,
@@ -97,6 +115,7 @@ impl App {
             slot.last_ocr_text.clear();
             slot.last_translation.clear();
             slot.last_ocr_lines.clear();
+            slot.displayed_frame_hash = 0;
             slot.last_trans_lines.clear();
             slot.last_yolo_bubbles.clear();
             slot.stable_hash = 0;
@@ -161,6 +180,9 @@ impl App {
             || updated.manga_smart_merge != self.settings.manga_smart_merge;
         let overlay_display_changed = updated.overlay_bg_color != self.settings.overlay_bg_color
             || updated.overlay_text_color != self.settings.overlay_text_color
+            || updated.overlay_text_outline_enabled != self.settings.overlay_text_outline_enabled
+            || updated.overlay_text_outline_color != self.settings.overlay_text_outline_color
+            || updated.overlay_text_outline_width != self.settings.overlay_text_outline_width
             || updated.overlay_font_size != self.settings.overlay_font_size
             || updated.overlay_auto_font_size != self.settings.overlay_auto_font_size
             || updated.overlay_follow_text_geometry != self.settings.overlay_follow_text_geometry
@@ -201,6 +223,8 @@ impl App {
                     data.remove::<u8>(egui::Id::new(("last_alpha", index)));
                 });
             }
+            // Re-capture promptly and reject work started before the visibility change.
+            if !rebuild_capture { invalidate_capture_work(&mut self.model.lock(), &mut self.slots_runtime); }
         }
         self.settings_save_pending = true;
         self.settings_save_state.mark_changed();
@@ -218,11 +242,7 @@ impl App {
             self.services.capture = crate::adapters::capture::capture_adapter_factory::CaptureAdapterFactory::create(self.settings.capture_method);
             // In-flight work belongs to the previous source. Ignore its late
             // results while allowing the existing worker to finish safely.
-            for slot in &mut self.model.lock().slots {
-                slot.language_version = slot.language_version.wrapping_add(1);
-                slot.pending_text.clear();
-                slot.pending_translation = false;
-            }
+            invalidate_capture_work(&mut self.model.lock(), &mut self.slots_runtime);
             self.reprocess_pending = true;
             self.last_reprocess_update_ms = crate::core::utils::now_ms();
         }
@@ -388,6 +408,9 @@ impl App {
                         }
                         crate::user_interface::application_services::ModelDownloadRequest::BubbleYolo => {
                             crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true).await
+                        }
+                        crate::user_interface::application_services::ModelDownloadRequest::Inpaint => {
+                            crate::infrastructure::asset_download_manager::download_inpaint_model(proxy_tx.clone()).await
                         }
                     };
                     if let Err(err) = result {
@@ -972,6 +995,33 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use crate::user_interface::application_services::AppCaches;
+
+    #[test]
+    fn capture_setting_change_invalidates_pending_work_and_schedules_capture() {
+        let mut model = AppModel::new_default();
+        model.slots[0].next_tick_at_ms = u64::MAX;
+        model.slots[0].pending_text = "old".into();
+        model.slots[0].pending_translation = true;
+        model.slots[0].stable_hash = 42;
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].last_hash = 42;
+        runtime[0].last_stable_ocr_text = "old".into();
+        runtime[0].identical_frames_count = 4;
+        runtime[0].pending_result = Some(crate::core::region_slot_state::PendingStableResult {
+            ocr_text: "old".into(), translated: "old".into(), frame_hash: 42,
+            ocr_lines: Vec::new(), trans_lines: Vec::new(), yolo_bubbles: Vec::new(), detected_source_lang: None,
+        });
+        invalidate_capture_work(&mut model, &mut runtime);
+        assert_eq!(model.slots[0].language_version, 1);
+        assert_eq!(model.slots[0].next_tick_at_ms, 0);
+        assert!(model.slots[0].pending_text.is_empty());
+        assert!(!model.slots[0].pending_translation);
+        assert_eq!(model.slots[0].stable_hash, 0);
+        assert_eq!(runtime[0].last_hash, 0);
+        assert!(runtime[0].last_stable_ocr_text.is_empty());
+        assert_eq!(runtime[0].identical_frames_count, 0);
+        assert!(runtime[0].pending_result.is_none());
+    }
 
     #[test]
     fn reprocess_invalidates_old_work_and_detaches_its_caches() {
