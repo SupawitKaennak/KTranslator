@@ -54,14 +54,65 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 <a id="english"></a>
 ## English
 
-### Features
+KTranslator is a Windows screen translation application written in Rust. It uses egui for its interface and Windows OCR or ONNX models to recognize text before sending it to the selected translation provider.
 
-- **Screen regions:** Capture text from games, manga, documents, and other applications; read translations in an overlay or popup.
-- **OCR engines:** Choose Windows OCR, Built-in PaddleOCR, or MangaOCR independently for Game, Manga, and Document modes.
-- **Customizable overlay:** Adjust text size, color, outline, alignment, and placement, with Thai text layout support.
-- **Text removal:** Choose a manual background color, sample the surrounding image, or use Adaptive Inpaint with Hayai and Classic.
-- **Translation providers:** Use Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, an OpenAI-compatible API, Ollama, or LM Studio.
-- **Capture and acceleration:** Select GDI, DXGI, or Windows Graphics Capture, and use CPU, DirectML, CUDA, or TensorRT when supported by your system.
+### Capabilities
+- **Region-Based Capture**: Users can draw bounding boxes on the screen to specify the capture area. These boxes can be resized and moved in real time. The software includes an Overlay Mode to render translated text directly over the original screen contents.
+- **OCR engines**: Select Windows OCR, Built-in PaddleOCR, or MangaOCR separately for Game, Manga/Comic, and Document modes.
+  - **Windows OCR** uses the Windows recognition API and the OCR language packs installed on the device.
+  - **Built-in PaddleOCR** runs PP-OCRv6 detection with either PP-OCRv6 multilingual recognition or language-specific PP-OCRv5 recognition through ONNX Runtime.
+  - **MangaOCR** uses ONNX models for Japanese text, including vertical writing.
+- **Text detection and layout**: Settings > OCR System > Advanced Text Detection offers **None (Full Frame)** and **YOLO Speech Bubble**. If YOLO finds no regions, OCR runs on the full area. Enable **Smart Text Grouping** in Text Cleaning to group OCR lines before translation, or disable it to translate individual OCR lines. Layout heuristics are disabled while grouping is off, but their values are retained. Manga has a separate grouping toggle from Game/Document. With Manga + YOLO, detected bubbles define groups and distance settings apply when no bubble is found. Results depend on OCR and detection quality.
+- **Source-language detection**: When Auto Detect is selected, the application tries to identify the language from the OCR text and engine hints. Windows OCR considers the installed OCR language packs. If the language remains uncertain, detection is left to the translation provider.
+- **Hardware acceleration**: Performance Tuning offers CPU, DirectML, CUDA, and TensorRT backends, subject to compatible hardware and runtime libraries.
+- **Capture methods**: Select GDI, DXGI Desktop Duplication, or Windows Graphics Capture (WGC) in Settings > General for translation. The area picker uses a separate GDI snapshot. DXGI and WGC require a supported Windows environment and report errors when unavailable. Windows may show a capture border or indicator while WGC is active. With Allow Snip enabled, DXGI/WGC may capture the visible overlay and translate it again; disable Allow Snip to exclude the overlay from capture.
+- **Image processing and performance**: The preview runs in the background and updates when the image or settings change. Start with x1 or x2 upscale and use x4 for very small text. OCR source and processed images are limited to 32 million pixels; reduce the region size or upscale if necessary.
+- **Text Processing**:
+  - Garbage Filtering: Removes repeating characters, empty lines, and excessive symbolic characters before passing text to the translator.
+  - Japanese Normalization: Optionally converts half-width kana to full width. Furigana removal only removes parenthesized kana; it does not detect separate reading glyphs.
+  - Simplified/Traditional Chinese conversion uses an internal character mapping, so unmapped or context-dependent conversions may be incomplete.
+  - Thai Word Wrap: Adds line-break opportunities while attempting to keep vowels and tone marks with the relevant characters in the overlay.
+  - English Word Segmentation: Uses the wordninja algorithm to split combined character sequences into distinct words.
+- **Translation Providers**:
+  - Google Translate: Sends HTTP requests to the Google Translate service.
+  - Gemini API: Connects using API keys from Google AI Studio.
+  - Groq API: Connects to Llama or Gemma inference endpoints via Groq.
+  - Claude (Anthropic): Leverages the Claude models for translation.
+  - DeepSeek API: Integrates with DeepSeek's high-performance LLMs.
+  - DeepL API: Directly uses Neural Machine Translation for swift, straightforward translations.
+  - Ollama / LM Studio: Target locally hosted servers for offline language model execution.
+  - Azure OpenAI: Enterprise-grade translation endpoint integration via Microsoft Azure.
+  - OpenAI / Custom: Sends requests to APIs implementing the OpenAI interface format, such as OpenRouter.
+- **Management and configuration**:
+  - Changing a provider, model, or translation style invalidates old results and reprocesses the region. Google Translate and DeepL do not support AI prompts or LLM OCR correction.
+  - OCR pauses while models are installed. New files are staged before replacing installed files, so a failed download preserves the existing models.
+  - In-memory frame, text, and block caches reuse matching translations. Cache counts and a clear action are available in Performance Tuning.
+  - Configure overlay colors, font size, padding, and alignment, or use Auto Inpaint to sample background colors around the text.
+  - The experimental **Follow source text angle** option in Display Settings aligns translations with tilted text detected by Built-in PaddleOCR or Windows OCR. Full Frame with Deskew disabled is recommended. Windows OCR reports one angle per image; MangaOCR does not provide angle data. Perspective is approximated from OCR geometry; uncertain regions and text that will not fit use the regular layout.
+  - **Auto-fit font size** uses the OCR text size and available area; the Font Size slider sets the maximum. Text that cannot fit may be shown with `…`; the full translation remains available in the popup.
+
+### Installation and Setup
+1. **Choose OCR and install models**:
+   - Go to Settings > OCR System, select Game, Manga/Comic, or Document mode, and choose an OCR engine for that mode.
+   - Windows OCR uses the OCR language packs installed in Windows. MangaOCR and Built-in PaddleOCR require models downloaded from the settings page; select the PaddleOCR language suite first.
+   - The multilingual PP-OCRv6 Small model supports Chinese, Japanese, English, and 46 Latin-script languages. For Thai, Korean, and Cyrillic text, select the corresponding PP-OCRv5 recognition model.
+   - To use YOLO Speech Bubble, select it under Advanced Text Detection and use Download if the model is missing.
+   - The application downloads model files directly into `models/` next to the executable, for example `models/manga-ocr/`, `models/ppocr/<model-suite>/`, and `models/bubble-yolo/`. No manual ZIP extraction is required.
+2. **GPU Execution**:
+   - To utilize an NVIDIA GPU, install the latest graphics drivers and the [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads).
+   - Using TensorRT requires additional dependency configurations in the ONNX environment.
+   - Select CPU or DirectML in Performance Tuning when not using CUDA or TensorRT.
+3. **API Credentials Setup**:
+   - Select a provider and enter API credentials in Settings > AI Provider & API:
+     - Google Translate: Operates without a key.
+     - Gemini: Obtain an API key from [Google AI Studio](https://aistudio.google.com/).
+     - Groq: Obtain an API key from [Groq Console](https://console.groq.com/).
+     - Claude: Obtain an API key from [Anthropic Console](https://console.anthropic.com/).
+     - DeepSeek: Obtain an API key from [DeepSeek Platform](https://platform.deepseek.com/).
+     - DeepL: Obtain an API key from [DeepL Pro API](https://www.deepl.com/pro-api).
+     - Ollama / LM Studio: Download and run locally, then point to the local URL.
+     - Azure OpenAI: Configure the Deployment Name, API Version, and Endpoint via Azure Portal.
+     - OpenAI / Custom: Obtain an API key from [OpenAI Platform](https://platform.openai.com/) or [OpenRouter](https://openrouter.ai/).
 
 ### Getting started
 
@@ -118,32 +169,40 @@ Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. The f
 
 ~~~powershell
 cargo build --release
-~~~
+```
 
-Executable / ไฟล์โปรแกรม: `target/release/ktranslator.exe`
+The executable is written to `target/release/ktranslator.exe`. You can also use `cargo run --release` to build and launch it. The first build may need an internet connection to download dependencies and ONNX Runtime.
 
-Run the regular tests / รันชุดทดสอบทั่วไป:
+---
 
-~~~powershell
-cargo test
-~~~
+### Tech Stack
+- **Language:** Rust (edition 2024)
+- **UI Framework:** egui
+- **ML Runtime:** ONNX Runtime (ort) with CUDA, TensorRT, and DirectML support
+- **OCR:** Windows OCR, Manga-OCR, and PP-OCRv6 / PP-OCRv5
+- **NLP:** wordninja, Thai word segmentation logic
 
-Additional ignored tests have individual requirements such as local models, an interactive Windows desktop, DirectML, or network access.
+### โครงการและข้อมูลอ้างอิงที่ใช้งาน (References)
+โปรแกรม KTranslator มีการเรียกใช้ชุดข้อมูล เครื่องมือ และโมเดลจากโครงการต่อไปนี้:
+- **egui / eframe**: เฟรมเวิร์กสำหรับสร้างอินเตอร์เฟซผู้ใช้เขียนด้วยภาษา Rust พัฒนาโดย Emil Ernerfeldt
+- **ONNX Runtime (ort crate)**: รันไทม์ข้ามแพลตฟอร์มสำหรับรันโมเดลปัญญาประดิษฐ์ พัฒนาโดย Microsoft
+- **PaddleOCR**: ชุดโมเดลตรวจจับและจำแนกอักษร พัฒนาโดย PaddlePaddle (Baidu)
+- **oar-ocr**: ไลบรารี Rust สำหรับรันกระบวนการ PaddleOCR ด้วย ONNX Runtime
+- **Manga-OCR**: โมเดลสแกนตัวหนังสือภาษาญี่ปุ่น พัฒนาโดย **kha-white** (แปลงเป็นเวอร์ชัน ONNX โดย **l0wgear**) อ้างอิงชุดข้อมูลโครงสร้างจากโครงการ Manga109
+- **wordninja**: โค้ดสำหรับแยกคำภาษาอังกฤษประมวลผลจากความถี่คำใน Wikipedia พัฒนาโดย Derek Anderson
+- **screenshots**: ไลบรารีสำหรับตรวจสอบจอและจับภาพด้วย GDI
+- **windows-capture**: ไลบรารีสำหรับ Windows Graphics Capture
 
-การทดสอบที่กำหนดเป็น ignored มีข้อกำหนดแตกต่างกัน เช่น โมเดลในเครื่อง หน้าจอ Windows ที่ใช้งานอยู่ DirectML หรือเครือข่าย
+### References and Acknowledgements
+KTranslator utilizes tools, models, and libraries from the following projects:
+- **egui / eframe**: Graphical user interface framework for Rust, created by Emil Ernerfeldt.
+- **ONNX Runtime (ort crate)**: A cross-platform machine learning accelerator developed by Microsoft.
+- **PaddleOCR**: Deep learning optical character recognition toolkits developed by PaddlePaddle (Baidu).
+- **oar-ocr**: A Rust library used to run the PaddleOCR pipeline with ONNX Runtime.
+- **Manga-OCR**: A Japanese OCR model developed by **kha-white** (converted to ONNX by **l0wgear**), utilizing datasets from the Manga109 project.
+- **wordninja**: An English text segmenter based on Wikipedia unigram frequencies, developed by Derek Anderson.
+- **screenshots**: Display enumeration and GDI capture.
+- **windows-capture**: Windows Graphics Capture integration.
 
-## Screenshots / ภาพตัวอย่าง
-
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" alt="KTranslator light theme" width="49%">
-  <img src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" alt="KTranslator dark theme" width="49%">
-</p>
-
-## Acknowledgements / โครงการที่เกี่ยวข้อง
-
-KTranslator uses [egui](https://github.com/emilk/egui), [ONNX Runtime](https://onnxruntime.ai/), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [oar-ocr](https://github.com/GreatV/oar-ocr), [Manga-OCR](https://github.com/kha-white/manga-ocr), and [Hayai Inpaint Nano](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano), among other open-source projects.
-
-<a id="license"></a>
-## License / สัญญาอนุญาต
-
-Copyright © 2026 Supawit Kaennak. Licensed under the [GNU General Public License v3.0](LICENSE).
+### License
+Copyright (c) 2026 Supawit Kaennak [GPL v3.0](LICENSE). All rights reserved.
