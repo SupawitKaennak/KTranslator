@@ -28,10 +28,12 @@ fn cache_signature(ctx: &egui::Context, lines: &[OcrTextLine], text: &str,
         if let Some(quad) = line.quad { for point in quad { for value in point { value.to_bits().hash(&mut h); } } }
     }
     text.hash(&mut h);
-    for value in [ppp, settings.overlay_padding, settings.overlay_font_size, settings.overlay_corner_radius] {
+    for value in [ppp, settings.overlay_padding, settings.overlay_font_size, settings.overlay_corner_radius, settings.overlay_text_outline_width] {
         value.to_bits().hash(&mut h);
     }
     settings.overlay_auto_font_size.hash(&mut h);
+    settings.overlay_text_outline_enabled.hash(&mut h);
+    settings.overlay_text_outline_color.hash(&mut h);
     (settings.overlay_text_align as u8).hash(&mut h);
     bg.to_array().hash(&mut h);
     fg.to_array().hash(&mut h);
@@ -116,11 +118,12 @@ impl Warp {
 /// Returns false for ambiguous geometry so the normal renderer remains in use.
 pub(super) fn render(
     ctx: &egui::Context, painter: &egui::Painter, lines: &[OcrTextLine], text: &str,
-    settings: &Settings, ppp: f32, bg: Color32, fg: Color32, clip: Rect, block_index: usize,
+    settings: &Settings, ppp: f32, bg: Color32, fg: Color32, clip: Rect, block_index: usize, legacy_color_key: bool,
 ) -> bool {
     if lines.is_empty() || ppp <= 0.0 || settings.img_proc.deskew { return false; }
     let id = cache_id(ctx, block_index);
-    let signature = cache_signature(ctx, lines, text, settings, ppp, bg, fg);
+    let mut signature = cache_signature(ctx, lines, text, settings, ppp, bg, fg);
+    if legacy_color_key { signature ^= u64::MAX; }
     if block_index < MAX_CACHED_BLOCKS {
         if let Some(cached) = ctx.data(|data| data.get_temp::<CachedBlock>(id)) {
             if cached.signature == signature {
@@ -132,7 +135,7 @@ pub(super) fn render(
             }
         }
     }
-    let meshes = build_meshes(ctx, lines, text, settings, ppp, bg, fg);
+    let meshes = build_meshes(ctx, lines, text, settings, ppp, bg, fg, legacy_color_key);
     if block_index < MAX_CACHED_BLOCKS {
         let bytes = meshes.as_ref().map_or(0, |meshes| meshes.iter().map(|mesh| {
             mesh.vertices.len() * std::mem::size_of::<egui::epaint::Vertex>()
@@ -140,7 +143,8 @@ pub(super) fn render(
         }).sum::<usize>());
         if bytes <= MAX_CACHED_BYTES {
             // Laying out glyphs can grow or replace the atlas, so fingerprint it again.
-            let signature = cache_signature(ctx, lines, text, settings, ppp, bg, fg);
+            let mut signature = cache_signature(ctx, lines, text, settings, ppp, bg, fg);
+            if legacy_color_key { signature ^= u64::MAX; }
             ctx.data_mut(|data| data.insert_temp(id, CachedBlock { signature, meshes: meshes.clone() }));
         } else {
             ctx.data_mut(|data| data.remove::<CachedBlock>(id));
@@ -153,7 +157,7 @@ pub(super) fn render(
 
 fn build_meshes(
     ctx: &egui::Context, lines: &[OcrTextLine], text: &str,
-    settings: &Settings, ppp: f32, bg: Color32, fg: Color32,
+    settings: &Settings, ppp: f32, bg: Color32, fg: Color32, legacy_color_key: bool,
 ) -> Option<Vec<Arc<egui::Mesh>>> {
     let Some(reference) = lines.iter().filter_map(|line| line.quad)
         .max_by(|a, b| {
@@ -188,10 +192,10 @@ fn build_meshes(
     if galley.elided { return None; }
     let x = match align { egui::Align::Min => bounds.left() + pad, egui::Align::Center => bounds.center().x, egui::Align::Max => bounds.right() - pad };
     let y = bounds.center().y - galley.size().y / 2.0;
-    let shapes = vec![
-        ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::rect_filled(bounds, settings.overlay_corner_radius, bg) },
-        ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::galley(egui::pos2(x, y), galley, fg) },
-    ];
+    let mut shapes = vec![ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::rect_filled(bounds, settings.overlay_corner_radius, bg) }];
+    let outline = super::transparent_overlay_renderer::outline_style(settings, legacy_color_key);
+    shapes.extend(super::transparent_overlay_renderer::outlined_text_shapes(egui::pos2(x, y), galley, fg, outline)
+        .into_iter().map(|shape| ClippedShape { clip_rect: Rect::EVERYTHING, shape }));
     let mut meshes = Vec::new();
     for primitive in ctx.tessellate(shapes, ppp) {
         let Primitive::Mesh(mut mesh) = primitive.primitive else { return None; };
@@ -236,12 +240,30 @@ mod tests {
         let out = ctx.run(egui::RawInput::default(), |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
             assert!(render(ctx, &painter, std::slice::from_ref(&line), "ข้อความภาษาไทย", &Settings::default(),
-                1.0, Color32::BLACK, Color32::WHITE, Rect::EVERYTHING, 0));
+                1.0, Color32::BLACK, Color32::WHITE, Rect::EVERYTHING, 0, false));
             assert!(!render(ctx, &painter, std::slice::from_ref(&line), &"very long translation ".repeat(100),
-                &Settings::default(), 1.0, Color32::BLACK, Color32::WHITE, Rect::EVERYTHING, 1));
+                &Settings::default(), 1.0, Color32::BLACK, Color32::WHITE, Rect::EVERYTHING, 1, false));
         });
         assert!(!out.shapes.is_empty());
         assert!(out.shapes.iter().all(|s| matches!(s.shape, egui::Shape::Mesh(_))));
+    }
+
+    #[test]
+    fn outlined_angled_text_updates_warped_mesh_and_cache_signature() {
+        let ctx = egui::Context::default();
+        crate::user_interface::font_loader_setup::setup_fonts(&ctx);
+        let line = OcrTextLine { quad: Some([[20.0, 20.0], [220.0, 60.0], [218.0, 80.0], [18.0, 40.0]]), ..Default::default() };
+        let base = Settings::default();
+        let mut outlined = base.clone();
+        outlined.overlay_text_outline_enabled = true;
+        outlined.overlay_text_outline_width = 1.5;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let lines = std::slice::from_ref(&line);
+            assert_ne!(cache_signature(ctx, lines, "text", &base, 1.0, Color32::TRANSPARENT, Color32::WHITE), cache_signature(ctx, lines, "text", &outlined, 1.0, Color32::TRANSPARENT, Color32::WHITE));
+            let plain = build_meshes(ctx, lines, "ข้อความไทย", &base, 1.0, Color32::TRANSPARENT, Color32::WHITE, false).unwrap();
+            let bordered = build_meshes(ctx, lines, "ข้อความไทย", &outlined, 1.0, Color32::TRANSPARENT, Color32::WHITE, false).unwrap();
+            assert!(bordered.iter().map(|mesh| mesh.vertices.len()).sum::<usize>() > plain.iter().map(|mesh| mesh.vertices.len()).sum::<usize>());
+        });
     }
 
     #[test]
@@ -251,7 +273,7 @@ mod tests {
         let draw = |ctx: &egui::Context, bg| {
             let painter = ctx.layer_painter(egui::LayerId::background());
             assert!(render(ctx, &painter, std::slice::from_ref(&line), "Short text", &Settings::default(),
-                1.0, bg, Color32::WHITE, Rect::EVERYTHING, 0));
+                1.0, bg, Color32::WHITE, Rect::EVERYTHING, 0, false));
         };
         let _ = ctx.run(egui::RawInput::default(), |ctx| draw(ctx, Color32::BLACK));
         let cached = ctx.data(|data| data.get_temp::<CachedBlock>(cache_id(&ctx, 0))).unwrap();
@@ -276,7 +298,7 @@ mod tests {
                 for index in 0..30 {
                     assert!(render(ctx, &painter, std::slice::from_ref(&line), "ข้อความภาษาไทย", &Settings::default(),
                         1.0, Color32::BLACK, Color32::WHITE, Rect::EVERYTHING,
-                        index + if cached { 0 } else { MAX_CACHED_BLOCKS }));
+                        index + if cached { 0 } else { MAX_CACHED_BLOCKS }, false));
                 }
             });
         };

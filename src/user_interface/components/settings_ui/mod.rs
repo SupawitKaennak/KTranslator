@@ -106,6 +106,12 @@ pub struct SettingsViewportData<'a> {
     pub cache_counts: (usize, usize),
 }
 
+#[derive(Clone)]
+struct InpaintSlotHandles {
+    state: Arc<Mutex<crate::core::usecases::adaptive_inpaint::AdaptiveState>>,
+    frame: Arc<Mutex<Option<crate::core::ports::FrameRgba>>>,
+}
+
 /// Renders the settings viewport with vertical tabs.
 /// Returns a response indicating if save or close was requested.
 pub fn show_settings_window(
@@ -146,6 +152,10 @@ pub fn show_settings_window(
         })
         .collect();
     let cache_counts = viewport_data.cache_counts;
+    let inpaint_slots: Vec<InpaintSlotHandles> = viewport_data.slots_runtime.iter().map(|runtime| InpaintSlotHandles {
+        state: runtime.adaptive_inpaint.clone(),
+        frame: runtime.last_frame.clone(),
+    }).collect();
 
     let viewport_id = egui::ViewportId::from_hash_of("settings_viewport");
 
@@ -261,7 +271,7 @@ pub fn show_settings_window(
                     SettingsTab::CustomRules => {
                         render_tab_custom_rules(ui, &mut settings, i18n)
                     }
-                    SettingsTab::Overlay => render_tab_overlay(ui, &mut settings, i18n),
+                    SettingsTab::Overlay => render_tab_overlay(ui, &mut settings, i18n, &download_progress, &download_trigger_tx, &model_inner, &inpaint_slots),
                     SettingsTab::Debugging => render_tab_debugging(ui, &mut settings, &debug_infos, i18n),
                 });
 
@@ -279,7 +289,7 @@ pub fn show_settings_window(
 
                 // Downloads and preview workers request their own repaint. Debugging
                 // contains live counters and needs an occasional refresh while open.
-                if active_tab == SettingsTab::Debugging {
+                if matches!(active_tab, SettingsTab::Debugging | SettingsTab::Overlay) {
                     ctx.request_repaint_after(std::time::Duration::from_millis(500));
                 }
             });

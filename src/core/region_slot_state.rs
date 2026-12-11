@@ -28,6 +28,8 @@ pub struct RegionSlot {
     /// Used by the positional overlay to place translated text at the right position.
     #[serde(skip)]
     pub last_ocr_lines: Vec<OcrTextLine>,
+    #[serde(skip)]
+    pub displayed_frame_hash: u64,
     /// Translation split by newline, matched index-for-index with last_ocr_lines.
     #[serde(skip)]
     pub last_trans_lines: Vec<String>,
@@ -72,6 +74,7 @@ impl Default for RegionSlot {
             last_ocr_text: String::new(),
             last_translation: String::new(),
             last_ocr_lines: Vec::new(),
+            displayed_frame_hash: 0,
             last_trans_lines: Vec::new(),
             last_yolo_bubbles: Vec::new(),
             pending_text: String::new(),
@@ -152,6 +155,7 @@ pub struct SlotRuntimeState {
     pub first_unstable_at: u64,
     /// Pristine copy of the last captured frame buffer stored locally in RAM for real-time Preview rendering
     pub last_frame: Arc<Mutex<Option<crate::core::ports::FrameRgba>>>,
+    pub adaptive_inpaint: Arc<Mutex<crate::core::usecases::adaptive_inpaint::AdaptiveState>>,
 
     // ── Realtime Stability Trackers ──
     pub last_stable_ocr_text: String,
@@ -188,6 +192,7 @@ impl SlotRuntimeState {
             last_ppocr_model: None,
             first_unstable_at: 0,
             last_frame: Arc::new(Mutex::new(None)),
+            adaptive_inpaint: Arc::new(Mutex::new(crate::core::usecases::adaptive_inpaint::AdaptiveState::default())),
             last_stable_ocr_text: String::new(),
             identical_frames_count: 0,
             pending_result: None,

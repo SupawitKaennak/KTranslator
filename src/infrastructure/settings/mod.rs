@@ -68,6 +68,9 @@ pub struct Settings {
     // Overlay Customization
     pub overlay_bg_color: [u8; 4],
     pub overlay_text_color: [u8; 4],
+    pub overlay_text_outline_enabled: bool,
+    pub overlay_text_outline_color: [u8; 4],
+    pub overlay_text_outline_width: f32,
     pub overlay_font_size: f32,
     pub overlay_auto_font_size: bool,
     pub overlay_follow_text_geometry: bool,
@@ -75,6 +78,8 @@ pub struct Settings {
     pub overlay_corner_radius: f32,
     pub overlay_text_align: TextAlign,
     pub inpaint_mode: InpaintMode,
+    pub inpaint_model: InpaintModel,
+    pub inpaint_mask_mode: InpaintMaskMode,
 
     pub use_yolo_bubble: bool,
     pub show_yolo_debug_borders: bool,
@@ -134,6 +139,9 @@ impl Default for Settings {
             enable_llm_ocr_correction: false,
             overlay_bg_color: [0, 0, 0, 180], // Semi-transparent black
             overlay_text_color: [255, 255, 255, 255], // White
+            overlay_text_outline_enabled: false,
+            overlay_text_outline_color: [255, 255, 255, 255],
+            overlay_text_outline_width: 1.0,
             overlay_font_size: 14.0,
             overlay_auto_font_size: true,
             overlay_follow_text_geometry: false,
@@ -141,6 +149,8 @@ impl Default for Settings {
             overlay_corner_radius: 4.0,
             overlay_text_align: TextAlign::Center,
             inpaint_mode: InpaintMode::Manual,
+            inpaint_model: InpaintModel::default(),
+            inpaint_mask_mode: InpaintMaskMode::default(),
             use_yolo_bubble: false,
             show_yolo_debug_borders: false,
             text_detector: TextDetectorMode::None,
@@ -354,6 +364,11 @@ mod reset_tests {
             text_detector: TextDetectorMode::YoloBubble,
             overlay_follow_text_geometry: true,
             show_yolo_debug_borders: true,
+            inpaint_model: InpaintModel::LamaManga,
+            inpaint_mask_mode: InpaintMaskMode::Classic,
+            overlay_text_outline_enabled: true,
+            overlay_text_outline_color: [16, 32, 64, 255],
+            overlay_text_outline_width: 2.5,
             ..Default::default()
         };
         settings.perf.worker_threads = 3;
@@ -364,6 +379,14 @@ mod reset_tests {
         settings.regex_rules.push(RegexRule { enabled: true, pattern: "foo".into(), replacement: "bar".into(), rule_type: RegexRuleType::PreTranslation });
         let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert_eq!(restored, settings);
+    }
+
+    #[test]
+    fn old_settings_keep_the_original_inpaint_model() {
+        let settings: Settings = serde_json::from_str(r#"{"inpaint_mode":"Adaptive"}"#).unwrap();
+        assert_eq!(settings.inpaint_model, InpaintModel::BigLama);
+        assert_eq!(settings.inpaint_mask_mode, InpaintMaskMode::ComicTextMask);
+        assert!(!settings.overlay_text_outline_enabled);
     }
 
     #[test]

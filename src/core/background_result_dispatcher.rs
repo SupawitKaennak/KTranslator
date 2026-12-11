@@ -252,6 +252,7 @@ impl ResultDispatcher {
         );
         let new_ocr = ocr_text.trim();
         let old_ocr = slot.last_ocr_text.trim();
+        slot.displayed_frame_hash = frame_hash;
 
         if new_ocr != old_ocr {
             slot.last_ocr_text = ocr_text.clone();
@@ -579,6 +580,7 @@ impl ResultDispatcher {
             runtime.pending_result = None;
             runtime.last_hash = frame_hash;
             runtime.last_stable_ocr_text = ocr_text.trim().to_string();
+            slot.displayed_frame_hash = frame_hash;
             slot.pending_text.clear();
             slot.pending_translation = false;
             runtime.identical_frames_count = settings.realtime.stability_threshold_frames.max(1);

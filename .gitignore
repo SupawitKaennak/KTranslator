@@ -10,6 +10,8 @@ settings.json
 !/models/manga-ocr/.gitkeep
 /models/ppocr/*
 !/models/ppocr/.gitkeep
+/models/lama/*
+/models/inpaint-text-mask/*
 
 # Agent instructions and rules
 .agents/

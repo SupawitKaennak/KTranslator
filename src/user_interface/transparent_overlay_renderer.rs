@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// `rgba` is the unmultiplied color selected by the user. Color-key avoidance
 /// is only needed if the per-pixel alpha path cannot be initialized.
-fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
+pub(super) fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
     let [mut r, mut g, mut b, a] = rgba;
     let alpha = a as f32 / 255.0;
     if legacy_color_key && a > 0 {
@@ -22,6 +22,54 @@ fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
         (b as f32 * alpha).round() as u8,
         a,
     )
+}
+
+/// Use the same shaped galley for the outline and the foreground, including
+/// Thai mark positioning. Override glyph colors only for outline copies.
+pub(super) fn outlined_text_shapes(
+    pos: egui::Pos2,
+    galley: Arc<egui::Galley>,
+    color: egui::Color32,
+    outline: Option<(f32, egui::Color32)>,
+) -> Vec<egui::Shape> {
+    let mut shapes = Vec::new();
+    if let Some((width, border)) = outline.filter(|(width, color)| width.is_finite() && *width > 0.0 && color.a() > 0) {
+        let width = width.clamp(0.0, 3.0);
+        let rings = width.ceil() as usize;
+        for ring in 1..=rings {
+            let radius = width * ring as f32 / rings as f32;
+            for direction in 0..12 {
+                let angle = direction as f32 * std::f32::consts::TAU / 12.0;
+                let offset = egui::vec2(angle.cos() * radius, angle.sin() * radius);
+                shapes.push(egui::Shape::galley_with_override_text_color(pos + offset, galley.clone(), border));
+            }
+        }
+    }
+    shapes.push(egui::Shape::galley(pos, galley, color));
+    shapes
+}
+
+pub(super) fn outline_style(settings: &Settings, legacy_color_key: bool) -> Option<(f32, egui::Color32)> {
+    settings.overlay_text_outline_enabled.then(|| (settings.overlay_text_outline_width, overlay_color(settings.overlay_text_outline_color, legacy_color_key)))
+}
+
+fn paint_outlined_text(painter: &egui::Painter, pos: egui::Pos2, galley: Arc<egui::Galley>, color: egui::Color32, outline: Option<(f32, egui::Color32)>) {
+    for shape in outlined_text_shapes(pos, galley, color, outline) { painter.add(shape); }
+}
+
+/// Keep successful repairs visible even when another line in the block fails.
+fn repaired_lines(patches: &[Option<Arc<crate::core::usecases::adaptive_inpaint::RepairPatch>>], translations: &[String]) -> Vec<bool> {
+    let mut repaired = vec![false; patches.len()];
+    let mut i = 0;
+    while i < patches.len() {
+        let mut end = i + 1;
+        while end < patches.len() && translations.get(end).is_none_or(|t| t.trim().is_empty()) { end += 1; }
+        if translations.get(i).is_some_and(|t| !t.trim().is_empty()) && patches[i..end].iter().any(Option::is_some) {
+            repaired[i..end].fill(true);
+        }
+        i = end;
+    }
+    repaired
 }
 
 #[cfg(target_os = "windows")]
@@ -49,7 +97,9 @@ fn overlay_signature(
     show_overlay.hash(&mut hash);
     settings.overlay_bg_color.hash(&mut hash);
     settings.overlay_text_color.hash(&mut hash);
-    for value in [settings.overlay_font_size, settings.overlay_padding, settings.overlay_corner_radius, full_rect.width(), full_rect.height(), ppp] {
+    settings.overlay_text_outline_enabled.hash(&mut hash);
+    settings.overlay_text_outline_color.hash(&mut hash);
+    for value in [settings.overlay_font_size, settings.overlay_padding, settings.overlay_corner_radius, settings.overlay_text_outline_width, full_rect.width(), full_rect.height(), ppp] {
         value.to_bits().hash(&mut hash);
     }
     settings.overlay_auto_font_size.hash(&mut hash);
@@ -58,6 +108,8 @@ fn overlay_signature(
     settings.show_yolo_debug_borders.hash(&mut hash);
     (settings.overlay_text_align as u8).hash(&mut hash);
     (settings.inpaint_mode as u8).hash(&mut hash);
+    settings.inpaint_model.hash(&mut hash);
+    settings.inpaint_mask_mode.hash(&mut hash);
     sampled_bg_colors.hash(&mut hash);
     hash.finish()
 }
@@ -284,6 +336,7 @@ pub fn render_overlay_viewport(
             // Clear cached state so it can become visible again if re-opened
             ctx.data_mut(|d| {
                 d.remove::<bool>(egui::Id::new(("overlay_first_frame", slot_idx)));
+                d.remove::<Vec<Option<(Arc<crate::core::usecases::adaptive_inpaint::RepairPatch>, egui::TextureHandle)>>>(egui::Id::new(("adaptive_inpaint_texture", slot_idx)));
             });
         }
         return;
@@ -299,6 +352,7 @@ pub fn render_overlay_viewport(
     let overlay_settings = settings.clone();
     let platform_svc = platform.clone();
     let last_frame_arc = runtime.last_frame.clone();
+    let adaptive_state = runtime.adaptive_inpaint.clone();
 
     ctx.show_viewport_deferred(
         viewport_id,
@@ -349,6 +403,9 @@ pub fn render_overlay_viewport(
             };
             #[cfg(not(target_os = "windows"))]
             let legacy_color_key = false;
+            if overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::Adaptive {
+                adaptive_state.lock().transparency_unavailable = legacy_color_key;
+            }
             if first_frame {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new(("overlay_first_frame", slot_idx)), false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -397,25 +454,69 @@ pub fn render_overlay_viewport(
                     let trans_lines  = slot.last_trans_lines.clone();
                     let fallback_text = slot.last_translation.clone();
                     let yolo_bubbles = slot.last_yolo_bubbles.clone();
+                    let displayed_frame_hash = slot.displayed_frame_hash;
+                    let language_version = slot.language_version;
                     drop(m);
 
                     let fallback_bg_array = overlay_settings.overlay_bg_color;
-                    let sampled_bg_colors = if show_overlay && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
+                    let sampled_bg_colors = if show_overlay && overlay_settings.inpaint_mode != crate::infrastructure::settings::InpaintMode::Manual {
                         if let Some(frame) = last_frame_arc.lock().as_ref() {
                             crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
                         } else {
                             vec![]
                         }
                     } else { vec![] };
+                    let adaptive = if show_overlay && !legacy_color_key && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::Adaptive {
+                        let frame = last_frame_arc.lock().clone();
+                        frame.filter(|f| super::adaptive_inpaint::frame_matches_translation(f, displayed_frame_hash))
+                            .and_then(|f| super::adaptive_inpaint::request(&adaptive_state, f, &ocr_lines, language_version, &overlay_settings.perf, overlay_settings.inpaint_model, overlay_settings.inpaint_mask_mode))
+                    } else { None };
+                    let repaired = adaptive.as_ref().map(|(_, patches)| repaired_lines(patches, &trans_lines)).unwrap_or_default();
                     #[cfg(target_os = "windows")]
                     let content_signature = overlay_signature(
                         &ocr_lines, &trans_lines, &yolo_bubbles, &fallback_text, show_overlay,
                         &overlay_settings, full_rect, ppp, &sampled_bg_colors,
-                    );
+                    ) ^ adaptive.as_ref().map_or(0, |(revision, _)| revision.wrapping_mul(0x9e3779b97f4a7c15));
 
                     if show_overlay {
+                        if let Some((_, patches)) = adaptive.as_ref() {
+                            let cache_id = egui::Id::new(("adaptive_inpaint_texture", slot_idx));
+                            let mut cached = ctx.data(|d| d.get_temp::<Vec<Option<(Arc<crate::core::usecases::adaptive_inpaint::RepairPatch>, egui::TextureHandle)>>>(cache_id)).unwrap_or_default();
+                            cached.resize_with(patches.len(), || None);
+                            cached.truncate(patches.len());
+                            // Cover only the missing source lines while other repairs in this
+                            // translation block are available. Draw these before patches.
+                            for (index, patch) in patches.iter().enumerate() {
+                                if patch.is_some() || !repaired[index] { continue; }
+                                let Some(line) = ocr_lines.get(index) else { continue; };
+                                if ![line.x, line.y, line.w, line.h].iter().all(|v| v.is_finite()) || line.w <= 0.0 || line.h <= 0.0 { continue; }
+                                let rect = egui::Rect::from_min_size(
+                                    full_rect.min + egui::vec2((line.x - 2.0) / ppp, (line.y - 2.0) / ppp),
+                                    egui::vec2((line.w + 4.0) / ppp, (line.h + 4.0) / ppp),
+                                ).intersect(full_rect);
+                                if rect.is_positive() {
+                                    let bg = sampled_bg_colors.get(index).copied().unwrap_or(fallback_bg_array);
+                                    painter.rect_filled(rect, 0.0, overlay_color(bg, legacy_color_key));
+                                }
+                            }
+                            for (index, patch) in patches.iter().enumerate() {
+                                let Some(patch) = patch.as_ref().filter(|_| repaired[index]) else { cached[index] = None; continue; };
+                                let texture = if let Some((_, texture)) = cached[index].as_ref().filter(|(old_patch, _)| Arc::ptr_eq(old_patch, patch)) {
+                                    texture.clone()
+                                } else {
+                                    let image = egui::ColorImage::from_rgba_unmultiplied([patch.width as usize, patch.height as usize], &patch.rgba);
+                                    let texture = ctx.load_texture(format!("adaptive-inpaint-{slot_idx}-{index}"), image, egui::TextureOptions::LINEAR);
+                                    cached[index] = Some((patch.clone(), texture.clone()));
+                                    texture
+                                };
+                                let rect = egui::Rect::from_min_size(full_rect.min + egui::vec2(patch.x as f32 / ppp, patch.y as f32 / ppp), egui::vec2(patch.width as f32 / ppp, patch.height as f32 / ppp));
+                                painter.image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                            }
+                            ctx.data_mut(|d| d.insert_temp(cache_id, cached));
+                        }
                         let overlay_bg_color = overlay_color(overlay_settings.overlay_bg_color, legacy_color_key);
                         let overlay_text_color = overlay_color(overlay_settings.overlay_text_color, legacy_color_key);
+                        let text_outline = outline_style(&overlay_settings, legacy_color_key);
                         let overlay_padding = overlay_settings.overlay_padding;
                         let overlay_corner_radius = overlay_settings.overlay_corner_radius;
 
@@ -429,11 +530,11 @@ pub fn render_overlay_viewport(
                                 let mut block_lines = vec![ocr_lines[idx].clone()];
                                 let trans = trans_lines.get(idx).map(|s| s.as_str()).unwrap_or("").trim().to_string();
 
-                                let (block_bg_color, block_text_color) = if overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::AutoSample {
+                                let (block_bg_color, block_text_color) = if overlay_settings.inpaint_mode != crate::infrastructure::settings::InpaintMode::Manual {
                                     let bg = sampled_bg_colors.get(idx).copied().unwrap_or(fallback_bg_array);
                                     let tc = crate::core::usecases::inpainting::contrast_text_color(bg);
                                     (
-                                        overlay_color(bg, legacy_color_key),
+                                        if repaired.get(idx).copied().unwrap_or(false) { egui::Color32::TRANSPARENT } else { overlay_color(bg, legacy_color_key) },
                                         overlay_color(tc, legacy_color_key),
                                     )
                                 } else {
@@ -509,7 +610,7 @@ pub fn render_overlay_viewport(
                                     if overlay_settings.overlay_follow_text_geometry && matched_bubble_rect.is_none()
                                         && crate::user_interface::oriented_overlay::render(
                                             ctx, &painter, &block_lines, &full_text, &overlay_settings,
-                                            ppp, block_bg_color, block_text_color, full_rect, idx,
+                                            ppp, block_bg_color, block_text_color, full_rect, idx, legacy_color_key,
                                         ) {
                                         last_bottom_y = last_bottom_y.max(base_rect.bottom());
                                         idx = j;
@@ -587,7 +688,9 @@ pub fn render_overlay_viewport(
                                             egui::Align::Max => final_bg_rect.right() - padding,
                                         };
                                         let y = final_bg_rect.center().y - galley.size().y / 2.0;
-                                        painter.with_clip_rect(final_bg_rect).galley(egui::pos2(x, y), galley, block_text_color);
+                                        let outline_margin = text_outline.map_or(0.0, |(width, _)| if width.is_finite() { width.clamp(0.0, 3.0) } else { 0.0 });
+                                        let text_clip = final_bg_rect.expand(outline_margin).intersect(full_rect);
+                                        paint_outlined_text(&painter.with_clip_rect(text_clip), egui::pos2(x, y), galley, block_text_color, text_outline);
                                     } else if is_bubble_mode {
                                         // --- Unified / Bubble Mode ---
                                         let bg_w = final_bg_rect.width().max(50.0);
@@ -625,7 +728,7 @@ pub fn render_overlay_viewport(
                                         };
 
                                         let text_pos = egui::pos2(text_x, text_y);
-                                        painter.galley(text_pos, galley, block_text_color);
+                                        paint_outlined_text(&painter, text_pos, galley, block_text_color, text_outline);
 
                                     } else {
                                         // --- Individual Strip Mode (Single Line, No Bubble) ---
@@ -662,7 +765,7 @@ pub fn render_overlay_viewport(
                                             };
 
                                             let text_pos = egui::pos2(text_x, text_y);
-                                            painter.galley(text_pos, galley, block_text_color);
+                                            paint_outlined_text(&painter, text_pos, galley, block_text_color, text_outline);
                                         }
                                     }
                                 }
@@ -693,7 +796,7 @@ pub fn render_overlay_viewport(
                                     );
                                     painter.rect_filled(bg, overlay_corner_radius, overlay_bg_color);
                                     let line_h = galley.size().y;
-                                    painter.galley(pos, galley, overlay_text_color);
+                                    paint_outlined_text(&painter, pos, galley, overlay_text_color, text_outline);
                                     y += line_h + 4.0;
                                 }
                             }
@@ -729,7 +832,7 @@ pub fn render_overlay_viewport(
                                 tracing::debug!("Drawing fallback line at pos: {:?} with bg: {:?}", pos, bg);
                                 painter.rect_filled(bg, overlay_corner_radius, overlay_bg_color);
                                 let line_h = galley.size().y;
-                                painter.galley(pos, galley, overlay_text_color);
+                                paint_outlined_text(&painter, pos, galley, overlay_text_color, text_outline);
                                 y += line_h + 4.0;
                             }
                         }
@@ -856,6 +959,37 @@ pub fn render_popup_viewport(
 #[cfg(test)]
 mod auto_layout_tests {
     use super::*;
+
+    #[test]
+    fn outline_uses_the_same_shaped_text_and_keeps_foreground_color() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let galley = layout_overlay_text(ctx, "ข้อความไทย", 18.0, egui::Color32::WHITE, 200.0, egui::Align::Min);
+            let pos = egui::pos2(20.0, 30.0);
+            let no_outline = outlined_text_shapes(pos, galley.clone(), egui::Color32::WHITE, None);
+            assert_eq!(no_outline.len(), 1);
+            let outlined = outlined_text_shapes(pos, galley.clone(), egui::Color32::WHITE, Some((1.0, egui::Color32::BLACK)));
+            assert_eq!(outlined.len(), 13);
+            for shape in &outlined[..12] {
+                let egui::Shape::Text(text) = shape else { panic!("expected text") };
+                assert!(Arc::ptr_eq(&text.galley, &galley));
+                assert_eq!(text.override_text_color, Some(egui::Color32::BLACK));
+            }
+            let egui::Shape::Text(text) = outlined.last().unwrap() else { panic!("expected foreground text") };
+            assert_eq!(text.override_text_color, None);
+            assert_eq!(text.pos, pos);
+        });
+    }
+
+    #[test]
+    fn partially_repaired_block_keeps_successful_lines_visible() {
+        let patch = Arc::new(crate::core::usecases::adaptive_inpaint::RepairPatch { x: 0, y: 0, width: 1, height: 1, rgba: vec![255; 4] });
+        let patches = vec![Some(patch.clone()), None, Some(patch.clone()), Some(patch)];
+        let translations = vec!["first".into(), "".into(), "second".into(), "third".into()];
+        assert_eq!(repaired_lines(&patches, &translations), vec![true, true, true, true]);
+        let empty = vec![None, None];
+        assert_eq!(repaired_lines(&empty, &["first".into(), "".into()]), vec![false, false]);
+    }
 
     #[test]
     fn alpha_overlay_preserves_black_and_does_not_reserve_a_color() {

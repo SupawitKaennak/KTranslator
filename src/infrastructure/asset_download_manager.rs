@@ -92,6 +92,51 @@ pub const BUBBLE_YOLO_MODEL: ModelAsset<'static> = ModelAsset {
     path: "models/bubble-yolo/yolo26n.onnx",
 };
 
+pub const LAMA_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "LaMa Inpainting",
+    url: "https://huggingface.co/sapienkit/LaMa-ONNX/resolve/main/lama_fp32.onnx",
+    path: "models/lama/lama_fp32.onnx",
+};
+
+pub const LAMA_MANGA_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "LaMa Manga Inpainting",
+    url: "https://huggingface.co/mayocream/lama-manga-onnx/resolve/b55497aadbfcb9740e1ed16f008268d71b4f3f79/lama-manga.onnx",
+    path: "models/lama/lama-manga.onnx",
+};
+
+pub const TEXT_MASK_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "Comic Text Mask",
+    url: "https://huggingface.co/DeWoke/comic-text-mask-onnx/resolve/main/model.onnx",
+    path: "models/inpaint-text-mask/model.onnx",
+};
+
+pub fn check_text_mask_exists() -> bool { check_model_exists(&TEXT_MASK_MODEL, 50 * 1024 * 1024) }
+
+pub async fn download_text_mask_model(progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
+    download_asset_list(std::slice::from_ref(&TEXT_MASK_MODEL), &progress_tx, true, None).await?;
+    anyhow::ensure!(check_text_mask_exists(), "Downloaded text-mask model is incomplete");
+    let _ = progress_tx.send(DownloadProgress { current_file: "Comic Text Mask downloaded successfully!".into(), progress: 1.0, is_downloading: false, error: None });
+    Ok(())
+}
+
+pub fn inpaint_asset(model: crate::infrastructure::settings::InpaintModel) -> &'static ModelAsset<'static> {
+    match model {
+        crate::infrastructure::settings::InpaintModel::BigLama => &LAMA_MODEL,
+        crate::infrastructure::settings::InpaintModel::LamaManga => &LAMA_MANGA_MODEL,
+    }
+}
+
+pub fn check_inpaint_model_exists(model: crate::infrastructure::settings::InpaintModel) -> bool {
+    check_model_exists(inpaint_asset(model), 190 * 1024 * 1024)
+}
+
+pub async fn download_inpaint_model(model: crate::infrastructure::settings::InpaintModel, progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
+    download_asset_list(std::slice::from_ref(inpaint_asset(model)), &progress_tx, true, None).await?;
+    anyhow::ensure!(check_inpaint_model_exists(model), "Downloaded inpainting model is incomplete");
+    let _ = progress_tx.send(DownloadProgress { current_file: format!("{} downloaded successfully!", model.label()), progress: 1.0, is_downloading: false, error: None });
+    Ok(())
+}
+
 /// Generic helper to check if a model file exists and is large enough to be valid.
 pub fn check_model_exists(asset: &ModelAsset<'_>, min_bytes: u64) -> bool {
     let p = PathBuf::from(asset.path);
@@ -215,7 +260,9 @@ async fn download_asset_list(
             }
         }
         let is_onnx = dest_path.extension().and_then(|s| s.to_str()) == Some("onnx");
-        let min_bytes = if is_onnx { 1024 * 1024 } else { 0 };
+        let min_bytes = if asset.path == LAMA_MODEL.path || asset.path == LAMA_MANGA_MODEL.path {
+            190 * 1024 * 1024
+        } else if asset.path == TEXT_MASK_MODEL.path { 50 * 1024 * 1024 } else if is_onnx { 1024 * 1024 } else { 0 };
         if downloaded <= min_bytes || (total_size > 0 && downloaded != total_size) {
             anyhow::bail!("Downloaded model file is incomplete or too small: {}", asset.name);
         }
