@@ -1,152 +1,57 @@
 # KTranslator
-[ภาษาไทย (Thai)](#thai) | [English](#english)
+
+โปรแกรมแปลข้อความบนหน้าจอสำหรับ Windows จับภาพพื้นที่ที่เลือก อ่านข้อความด้วย OCR และแสดงคำแปลใน overlay หรือหน้าต่างแยก
+
+A Windows screen translator that captures a selected region, recognizes text with OCR, and displays translations in an overlay or a separate window.
+
+[ภาษาไทย](#thai) · [English](#english) · [Build from source](#build) · [License](#license)
 
 <p align="center">
-  <img width="1870" height="700" alt="Untitled-1" src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" />
+  <img src="https://github.com/user-attachments/assets/1c98df65-9ddb-4c00-9d6d-74b20c826134" alt="KTranslator application banner" width="100%">
 </p>
 
----
+<a id="thai"></a>
+## ภาษาไทย
 
-### Light and dark mode.<br>
+### ความสามารถ
 
-<img width="49.5%" alt="{50DD82E5-88C4-4AE2-A873-C01D32746ED7}" src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" />
-<img width="49.5%" alt="{40518114-CC17-4295-B4BC-0EDA9472AE67}" src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" />
+- **แปลพื้นที่บนหน้าจอ:** เลือกพื้นที่จากเกม มังงะ เอกสาร หรือโปรแกรมอื่น แล้วแสดงคำแปลทับภาพหรืออ่านใน Popup
+- **เลือก OCR ตามการใช้งาน:** รองรับ Windows OCR, Built-in PaddleOCR และ MangaOCR โดยตั้งค่าแยกสำหรับโหมด Game, Manga และ Document
+- **ปรับแต่ง overlay:** ตั้งค่าขนาด สี ขอบตัวอักษร การจัดแนว และตำแหน่งคำแปล พร้อมการจัดรูปภาษาไทย
+- **ลบข้อความต้นฉบับ:** เลือกสีพื้นเอง ใช้สีจากภาพ หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
+- **เลือกบริการแปล:** รองรับ Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, OpenAI-compatible API, Ollama และ LM Studio
+- **ปรับประสิทธิภาพ:** เลือกวิธีจับภาพ GDI, DXGI หรือ Windows Graphics Capture และเลือก CPU, DirectML, CUDA หรือ TensorRT ตามอุปกรณ์ที่รองรับ
 
----
+### เริ่มต้นใช้งาน
 
-### Full Custom.
+1. เปิด KTranslator บน Windows หากมีไฟล์ที่เผยแพร่ สามารถดาวน์โหลดได้จากหน้า [Releases](https://github.com/SupawitKaennak/KTranslator/releases) หรือ [สร้างจากซอร์ส](#build)
+2. ไปที่ **Settings → AI Provider & API** เลือกบริการแปลและใส่ข้อมูลที่จำเป็น Google Translate ใช้ได้โดยไม่ต้องใส่ API key
+3. ไปที่ **Settings → OCR System** เลือกโหมดและเอนจิน OCR ดาวน์โหลดโมเดลหากโปรแกรมแจ้งว่ายังไม่มี สำหรับมังงะให้เริ่มจาก **Manga/Comic**
+4. ในหน้าหลัก เลือกจอและพื้นที่ด้วย **Select Area** ตั้งค่าภาษาต้นฉบับและปลายทาง แล้วกด **Start Translate**
+5. เปิด **Overlay Mode** เพื่อแสดงคำแปลบนภาพ หรือเลือก **Open Popup** เพื่อดูข้อความแยก
 
-<img width="49.5%" alt="{04C0F398-557C-4EA1-9B76-6C58B7C5D91F}" src="https://github.com/user-attachments/assets/6f67d345-32ab-42c2-9c1b-25afd24b7173" />
-<img width="49.5%" alt="{AEA44F49-F7B2-4065-9D8E-32E28D7597BE}" src="https://github.com/user-attachments/assets/acccc704-069c-4f1c-9b13-cf0463883c67" />
-<img width="49.5%" alt="{5F6F21DA-B8AC-4AEB-BB24-B9D29430664E}" src="https://github.com/user-attachments/assets/5cd73a27-950f-4dcd-a0a7-6f7989807cf7" />
-<img width="49.5%" alt="{901F3599-786F-4BBB-B0E0-B69C0B0652DC}" src="https://github.com/user-attachments/assets/f9628e45-f031-449b-ac97-5fdc7337e9b0" />
-<img width="49.5%" alt="{8AA0AA33-E4F3-4D7B-8951-5BBFAB3E0842}" src="https://github.com/user-attachments/assets/3e8a6eea-833c-479b-b9ae-ee0ba65628d4" />
-<img width="49.5%" alt="{C014C7AC-EA9F-4E16-BE99-91A376E420EF}" src="https://github.com/user-attachments/assets/f0411586-0846-4839-857d-c8ada109edd6" />
-<img width="49.5%" alt="{8D71A7AB-DFC4-4474-AE78-8EEB3AE8DDA0}" src="https://github.com/user-attachments/assets/49d0bf91-049a-4d27-b9ff-9af47d95df4b" />
-<img width="49.5%" alt="{1F3F1B98-EBEE-4FA2-A5AD-63D75CD76515}" src="https://github.com/user-attachments/assets/49cb6571-17da-4e34-b25b-93996deb3a4a" />
-<img width="49.5%" alt="{D500958C-B98B-4583-B1DE-3017A5F92F18}" src="https://github.com/user-attachments/assets/8963eea6-70cf-4a78-813a-c98ed4a6200a" />
-<img width="49.5%" alt="{66638E49-92EA-4CA6-A96E-F3D23FC67965}" src="https://github.com/user-attachments/assets/d5bc8f31-5574-4a9d-80da-eaba94540c18" />
+### OCR และการจัดวางข้อความ
 
----
+Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน PaddleOCR และ MangaOCR ดาวน์โหลดโมเดลได้จากหน้า OCR System โดย PaddleOCR มีชุดหลายภาษาและชุดเฉพาะภาษาให้เลือก
 
-### Result.
+เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
-<img width="1434" height="1133" alt="{4A8257A1-E0E3-47E2-8E8B-85D1CDD238F9}" src="https://github.com/user-attachments/assets/d7e3a3aa-20ed-4ece-8f37-c57f1c94295a" />
-<img width="1403" height="1091" alt="{85091599-8311-4E04-8F6E-8856210EAEC2}" src="https://github.com/user-attachments/assets/0dc92acd-550c-4fef-a4fc-02f7ca9e6f0f" />
-<img width="1753" height="1027" alt="{F36B25EC-F345-4E78-90BF-19ED41236C54}" src="https://github.com/user-attachments/assets/090f86fe-37e2-4c67-9a74-f9b5b8d1c287" />
+ใน **Display Settings** เปิด **Auto-fit font size** และ **Keep source text position** เพื่อจัดคำแปลใกล้ตำแหน่งที่ OCR ตรวจพบ หากคำแปลยาวเกินพื้นที่ อาจแสดงไม่ครบใน overlay; สามารถดูคำแปลเต็มใน Popup ได้
 
+### Adaptive Inpaint
 
----
+เลือก **Adaptive Inpaint (Hayai + Classic)** ใน **Display Settings** และกด **Download Hayai** หากยังไม่มีโมเดล โปรแกรมใช้ mask จากสีของข้อความ แสดงผลซ่อมแบบเร็วเมื่อพื้นเหมาะสม และใช้ Hayai ซ่อมพื้นที่ที่รองรับ
 
-<a name="thai"></a>
-## ภาษาไทย (Thai)
+คุณภาพขึ้นอยู่กับ OCR, mask และภาพต้นฉบับ โดยข้อความอาจเหลือบางส่วนหรือเส้นภาพใกล้เคียงอาจได้รับผลกระทบได้ หน้า Display Settings แสดงสถานะ ข้อผิดพลาด และปุ่ม **Retry inpainting**
 
-### Adaptive Inpaint (ทดลอง)
+### เคล็ดลับและข้อจำกัด
 
-ใน Settings → Display Settings เลือก **Adaptive Inpaint (Hayai + Classic)** ระบบใช้ [Hayai Inpaint Nano](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano) ร่วมกับการสร้าง mask จากสี ถ้ายังไม่มีโมเดลให้กด **Download Hayai** (ประมาณ 9 MiB) หรือวางไฟล์ไว้ที่ `models/hayai/hayai-inpaint-nano.onnx` โมเดลนี้มีใบอนุญาต Apache-2.0 ตามหน้าผู้เผยแพร่ หากติดตั้ง Hayai ไว้ในโฟลเดอร์เดิม โปรแกรมจะคัดลอกไปโฟลเดอร์ใหม่ให้อัตโนมัติ
+- ถ้า OCR อ่านไม่ครบ ให้ลองเลือกพื้นที่เล็กลง ซูมข้อความต้นฉบับ หรือเลือกชุดภาษา OCR ให้ตรงกับภาพ ตรวจข้อความที่อ่านได้ใน **Settings → Debugging**
+- สำหรับ PaddleOCR ภาพขนาดใหญ่จะถูกย่อในขั้นตรวจตำแหน่งข้อความ การเพิ่ม upscale จึงไม่ได้ช่วยเสมอไป และภาพก่อนหรือหลังประมวลผลต้องไม่เกิน 32 ล้านพิกเซล
+- หาก overlay ถูกจับกลับเข้าไปแปลซ้ำเมื่อใช้ DXGI หรือ WGC ให้ตรวจ **Screenshot Mode (Allow Snip)** ในหน้า General
+- การใช้บริการแปลออนไลน์จะส่งข้อความที่ OCR อ่านได้ไปยังผู้ให้บริการที่เลือก การใช้ OCR และโมเดลในเครื่องร่วมกับ Ollama หรือ LM Studio ต้องติดตั้งและตั้งค่าบริการในเครื่องก่อน
 
-ระบบซ่อมแยกแต่ละบรรทัด OCR โดยแสดงผลซ่อมแบบเร็วเมื่อพื้นรอบข้อความเกือบเป็นสีเดียว จากนั้นส่งบริเวณที่ mask เหมาะสมให้ Hayai โดยใช้ภาพรอบข้อความขนาดสูงสุด 512 × 512 พิกเซลที่สเกลต้นฉบับเมื่อพื้นที่เอื้ออำนวย ผลที่ซ่อมสำเร็จจะแสดงทันที ส่วนบรรทัดที่ยังซ่อมไม่ได้จะใช้สีพื้นหลังสำรอง
-
-คุณภาพขึ้นอยู่กับกรอบ OCR สีและลวดลายของภาพ ระบบตรวจสีตัวอักษรที่ต่างจากพื้นเพียงเล็กน้อยได้ไวขึ้นเมื่อพื้นเรียบ และรองรับ mask หนาแน่นมากขึ้นเมื่อบริเวณรอบข้อความเรียบจริง หาก mask กว้างเกินไป ระบบจะลองลดขอบที่ขยายโดยเก็บพิกเซลที่ตรวจพบทั้งหมดก่อนข้ามบรรทัดนั้น สำหรับภาพที่มีลวดลายยังจำกัดขนาด mask เพื่อช่วยรักษาเส้นภาพ วิธีสร้าง mask จากสียังอาจลบเส้นภาพใกล้ข้อความหรือเหลือตัวอักษรบางส่วนได้ บริเวณที่ใหญ่กว่า 2048 พิกเซลด้านใดด้านหนึ่งจะกลับไปใช้สีพื้นหลังอัตโนมัติ และความเร็วขึ้นอยู่กับเครื่องและจำนวนข้อความ
-
-หน้า Display Settings แสดงสถานะและข้อผิดพลาดของแต่ละพื้นที่ รวมถึงจำนวน mask กว้างเกินไปหรือ mask/พื้นที่ที่สร้างไม่ได้ และมีปุ่มลอง Inpaint อีกครั้ง หาก GPU ประมวลผลไม่ได้ ระบบจะลอง CPU อัตโนมัติ หากเลือก WGC หรือ DXGI และเปิดโหมดอนุญาตให้จับภาพหน้าต่างโปรแกรม ภาพที่จับอาจติด overlay และเริ่มงานใหม่ซ้ำ สามารถปรับโหมดแคปจอได้ในหน้า General
-
-โปรแกรมแปลข้อความจากภาพหน้าจอบน Windows เขียนด้วย Rust ใช้ egui สำหรับหน้าจอติดต่อผู้ใช้ และใช้ Windows OCR หรือโมเดล ONNX ในการอ่านข้อความ ก่อนส่งข้อความไปยังผู้ให้บริการแปลที่เลือก
-
-### ความสามารถของโปรแกรม
-- **การเลือกพื้นที่เพื่อจับภาพหน้าจอ**: ผู้ใช้สามารถกำหนดขอบเขตพื้นที่หน้าจอเพื่อจับภาพข้อความ โดยสามารถย้ายตำแหน่ง ปรับขนาดกล่องเลือกได้แบบเรียลไทม์ และมีโหมดแสดงคำแปลทับตำแหน่งข้อความเดิม (Overlay Mode)
-- **เอนจิน OCR**: เลือก Windows OCR, Built-in PaddleOCR หรือ MangaOCR แยกสำหรับโหมด Game, Manga/Comic และ Document ได้
-  - **Windows OCR** ใช้ระบบรู้จำข้อความของ Windows และชุดภาษา OCR ที่ติดตั้งในเครื่อง
-  - **Built-in PaddleOCR** ใช้โมเดลตรวจข้อความ PP-OCRv6 ร่วมกับโมเดลอ่านหลายภาษา PP-OCRv6 หรือโมเดลอ่านเฉพาะภาษา PP-OCRv5 ผ่าน ONNX Runtime
-  - **MangaOCR** ใช้โมเดล ONNX สำหรับข้อความภาษาญี่ปุ่น รวมถึงข้อความแนวตั้ง
-- **การตรวจจับข้อความและการจัดหน้า**: ใน Settings > OCR System > Advanced Text Detection เลือกได้ระหว่าง **None (Full Frame)** และ **YOLO Speech Bubble** หาก YOLO ไม่พบกรอบ โปรแกรมจะใช้ภาพเต็มพื้นที่ เปิด **Smart Text Grouping** ใน Text Cleaning เพื่อจัดกลุ่มบรรทัด OCR ก่อนแปล หรือปิดเพื่อแปลแยกตามบรรทัด เมื่อปิดจะปรับค่า Text Layout Analysis Heuristics ไม่ได้ แต่ค่าเดิมยังคงอยู่ Manga Mode มีค่าการเปิด–ปิดแยกจาก Game/Document; ใน Manga + YOLO โปรแกรมจัดกลุ่มตามกรอบที่พบ และใช้ค่าระยะเมื่อไม่พบกรอบ ผลการจัดกลุ่มขึ้นอยู่กับ OCR และการตรวจจับ
-- **การตรวจจับภาษาต้นฉบับ**: เมื่อเลือก Auto Detect โปรแกรมพยายามระบุภาษาจากข้อความ OCR และข้อมูลจากเอนจิน สำหรับ Windows OCR จะพิจารณาชุดภาษา OCR ที่ติดตั้งอยู่ หากระบุภาษาไม่ได้จะส่งต่อให้บริการแปลตรวจจับเอง
-- **การประมวลผลด้วย GPU**: ตั้งค่า CPU, DirectML, CUDA หรือ TensorRT ได้ใน Performance Tuning โดยต้องมีฮาร์ดแวร์และไลบรารีที่รองรับ
-- **วิธีจับภาพ**: เลือก GDI, DXGI Desktop Duplication หรือ Windows Graphics Capture (WGC) ได้ใน Settings > General สำหรับการแปล ส่วนภาพนิ่งในหน้าต่างเลือกพื้นที่ใช้ GDI DXGI และ WGC ต้องอาศัย Windows และอุปกรณ์ที่รองรับ หากเริ่มไม่ได้โปรแกรมจะแสดงข้อผิดพลาดให้เลือกวิธีอื่น Windows อาจแสดงขอบหรือสัญลักษณ์ขณะ WGC ทำงาน เมื่อเปิด Allow Snip, DXGI/WGC อาจจับ overlay ของโปรแกรมไปแปลซ้ำได้ จึงควรปิด Allow Snip หากต้องการซ่อน overlay จากภาพที่จับ
-- **Image Processing และประสิทธิภาพ**: ภาพตัวอย่างประมวลผลเบื้องหลังและอัปเดตเมื่อภาพหรือค่าปรับเปลี่ยน เริ่มที่ Upscale x1 หรือ x2 และใช้ x4 เมื่อข้อความเล็กมาก ภาพสำหรับ OCR และภาพหลังประมวลผลแต่ละภาพจำกัดที่ 32 ล้านพิกเซล หากเกินให้ลดขนาดพื้นที่หรือค่า Upscale
-- **การประมวลผลข้อความ (Text Processing)**:
-  - ระบบคัดกรองขยะ (Garbage Filtering): ลบตัวอักษรที่ซ้ำซ้อน บรรทัดว่าง หรือกลุ่มสัญลักษณ์พิเศษก่อนส่งคำแปล
-  - การแปลงภาษาญี่ปุ่น: เลือกแปลงคานะครึ่งความกว้างเป็นเต็มความกว้างได้ ตัวเลือกลบฟูริกานะลบเฉพาะคานะในวงเล็บ ไม่ได้ตรวจตัวอ่านที่อยู่แยกจากข้อความหลัก
-  - การแปลงจีนตัวย่อ/ตัวเต็มใช้ตารางอักขระภายใน อาจไม่ครอบคลุมทุกคำหรือความหมายตามบริบท
-  - การตัดบรรทัดภาษาไทย: เพิ่มตำแหน่งแบ่งบรรทัดและพยายามรักษาสระและวรรณยุกต์ให้อยู่กับตัวอักษรที่เกี่ยวข้องใน Overlay
-  - การแยกคำภาษาอังกฤษ: ใช้อัลกอริทึม wordninja ในการแยกตัวอักษรภาษาอังกฤษที่ติดกันออกเป็นคำ
-- **ระบบแปลภาษา (Translation Providers)**:
-  - Google Translate: ส่งคำขอไปยังบริการ Google Translate ผ่าน HTTP
-  - Gemini API: เชื่อมต่อผ่านรหัส API Key จาก Google AI Studio
-  - Groq API: เชื่อมต่อผ่าน API ไปยังโมเดลเช่น Llama หรือ Gemma
-  - Claude (Anthropic): ประมวลผลภาษาด้วยโมเดลตระกูล Claude (เช่น Sonnet/Opus)
-  - DeepSeek API: เข้าถึงโมเดลในราคาประหยัดจากค่าย DeepSeek
-  - DeepL: ระบบ Neural Machine Translation สำหรับการแปลแบบรวดเร็วตรงไปตรงมา
-  - Ollama / LM Studio: รองรับการรันโมเดลภาษา (Local LLM) ในเครื่องแบบออฟไลน์
-  - Azure OpenAI: ระบบแปลภาษาสำหรับองค์กรผ่านเซิร์ฟเวอร์คลาวด์ของ Microsoft
-  - OpenAI / Custom: ส่งคำขอไปยัง API ที่มีโครงสร้างแบบ OpenAI เช่น OpenRouter
-- **การจัดการและการตั้งค่าโปรแกรม**:
-  - การเปลี่ยนผู้ให้บริการ โมเดล หรือรูปแบบการแปลจะล้างผลเก่าและประมวลผลพื้นที่ใหม่ Google Translate และ DeepL ไม่รองรับ prompt รูปแบบ AI หรือการแก้ OCR ด้วย LLM
-  - ขณะติดตั้งโมเดล โปรแกรมหยุด OCR ชั่วคราว และดาวน์โหลดไฟล์ชุดใหม่ก่อนแทนที่ไฟล์เดิม หากดาวน์โหลดไม่สำเร็จจะเก็บโมเดลเดิมไว้
-  - แคชในหน่วยความจำระดับภาพ ข้อความ และบล็อก ช่วยนำผลการแปลที่ตรงกันกลับมาใช้ซ้ำ โดยสามารถตรวจสอบจำนวนและล้างแคชได้ใน Performance Tuning
-  - ตั้งค่าสี ขนาดฟอนต์ ระยะขอบ และการจัดวาง Overlay ได้ รวมถึงเลือก Auto Inpaint เพื่อสุ่มสีพื้นหลังจากภาพรอบข้อความ
-  - ตัวเลือกทดลอง **Follow source text angle** ใน Display Settings จัดคำแปลตามข้อความเอียงที่ Built-in PaddleOCR หรือ Windows OCR ตรวจพบ แนะนำใช้ Full Frame และปิด Deskew; Windows OCR ใช้มุมเดียวต่อภาพ ส่วน MangaOCR ยังไม่มีข้อมูลมุม การบิด perspective เป็นการประมาณตามกรอบ OCR และอาจกลับไปใช้การวางแบบปกติเมื่อข้อมูลไม่ชัดเจนหรือข้อความยาวเกินพื้นที่
-  - **ปรับขนาดตัวอักษรอัตโนมัติ** ใช้ขนาด OCR และพื้นที่ที่มีเป็นเกณฑ์ โดยแถบขนาดตัวอักษรกำหนดค่าสูงสุด หากคำแปลยาวเกินพื้นที่อาจแสดง `…` และสามารถดูคำแปลเต็มใน Popup
-
-### การติดตั้งและการเตรียมความพร้อม
-1. **เลือก OCR และติดตั้งโมเดล**:
-   - ไปที่ Settings > OCR System เลือกโหมด Game, Manga/Comic หรือ Document แล้วเลือกเอนจิน OCR สำหรับโหมดนั้น
-   - Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน MangaOCR และ Built-in PaddleOCR ต้องดาวน์โหลดโมเดลจากปุ่มในหน้าตั้งค่า โดย PaddleOCR ต้องเลือกชุดภาษาที่ต้องการก่อน
-   - โมเดล PaddleOCR แบบหลายภาษา PP-OCRv6 Small รองรับจีน ญี่ปุ่น อังกฤษ และ 46 ภาษาในกลุ่มอักษรละติน ส่วนภาษาไทย เกาหลี และอักษรซิริลลิกต้องเลือกโมเดลเฉพาะภาษา PP-OCRv5
-   - หากใช้ YOLO Speech Bubble ให้เลือกใน Advanced Text Detection แล้วกด Download เมื่อยังไม่มีโมเดล
-   - โปรแกรมดาวน์โหลดไฟล์โมเดลโดยตรงไปยัง `models/` ข้างไฟล์โปรแกรม เช่น `models/manga-ocr/`, `models/ppocr/<ชุดโมเดล>/` และ `models/bubble-yolo/` โดยไม่ต้องแตก ZIP เอง
-2. **การรันด้วย GPU**:
-   - หากต้องการรันผ่านการ์ดจอ NVIDIA ให้ติดตั้งไดรเวอร์กราฟิกล่าสุด และ [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) 
-   - หากเลือกใช้ TensorRT จำเป็นต้องตั้งค่าความเข้ากันได้ของระบบในส่วน ONNX เพิ่มเติม
-   - เลือก CPU หรือ DirectML ได้ใน Performance Tuning หากไม่ใช้ CUDA หรือ TensorRT
-3. **การรับคีย์เชื่อมต่อบริการแปลภาษา (API Setup)**:
-   - เลือกผู้ให้บริการและใส่คีย์ API ในหน้า Settings > AI Provider & API:
-     - Google Translate: ใช้งานได้ทันทีโดยไม่ต้องใส่คีย์
-     - Gemini: ขอคีย์ที่ [Google AI Studio](https://aistudio.google.com/)
-     - Groq: ขอคีย์ที่ [Groq Console](https://console.groq.com/)
-     - Claude: ขอคีย์ที่ [Anthropic Console](https://console.anthropic.com/)
-     - DeepSeek: ขอคีย์ที่ [DeepSeek Platform](https://platform.deepseek.com/)
-     - DeepL: ขอคีย์ที่ [DeepL Pro API](https://www.deepl.com/pro-api)
-     - Ollama / LM Studio: ดาวน์โหลดโปรแกรมมารันในเครื่อง และชี้ URL ตามที่ระบบกำหนด
-     - Azure OpenAI: ตั้งค่า Deployment Name และเชื่อมต่อคีย์ตามนโยบายองค์กร
-     - OpenAI / Custom: ขอคีย์จาก [OpenAI Platform](https://platform.openai.com/) หรือ [OpenRouter](https://openrouter.ai/)
-
-### การเริ่มต้นใช้งาน
-1. เปิดโปรแกรมและตั้งค่าผู้ให้บริการแปลใน Settings > AI Provider & API
-2. ใน Settings > OCR System เลือกโหมดและเอนจิน OCR ที่ต้องการ แล้วดาวน์โหลดโมเดลหากจำเป็น สำหรับหน้ามังงะให้เลือก Manga/Comic Mode
-3. เลือกหน้าจอและพื้นที่ที่ต้องการแปลใน Region ตั้งค่าภาษาต้นฉบับและภาษาปลายทาง แล้วเริ่มแปล
-4. เปิด Overlay Mode เพื่อแสดงคำแปลทับภาพ หรือเปิด Popup เพื่อดูข้อความแยกจากภาพ ตั้งค่าฟอนต์และสีได้ที่ Settings > Display Settings
-5. Popup จะแสดงข้อความ OCR ก่อนระหว่างรอคำแปล หากต้องการเริ่ม OCR ทันทีที่จับภาพเปลี่ยน ให้ตั้ง Trigger Delay ใน Performance Tuning เป็น 0 ms และปรับ Capture Rate ของ Region ตามต้องการ ค่านี้อาจทำให้ OCR และบริการแปลถูกเรียกบ่อยขึ้น
-
-### สร้างโปรแกรมจากซอร์ส
-ติดตั้ง Rust พร้อม Windows MSVC toolchain และเครื่องมือ C++ สำหรับ MSVC จากนั้นรันในโฟลเดอร์โปรเจกต์:
-
-```powershell
-cargo build --release
-```
-
-ไฟล์โปรแกรมอยู่ที่ `target/release/ktranslator.exe` หรือใช้ `cargo run --release` เพื่อสร้างและเปิดโปรแกรม การสร้างครั้งแรกอาจต้องเชื่อมต่ออินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
-
-### ทดสอบโปรแกรม
-
-รันชุดทดสอบทั่วไปด้วย `cargo test` การทดสอบเพิ่มเติม 24 รายการถูกกำหนดเป็น ignored เพราะต้องใช้ GPU, Windows desktop, โมเดล OCR หรือเครือข่าย หากต้องการรันให้เตรียมดังนี้:
-
-1. ติดตั้งโมเดล MangaOCR และ PaddleOCR ทุกชุดภาษาที่ต้องการทดสอบไว้ใต้ `target/release/models/manga-ocr` และ `target/release/models/ppocr` ตามลำดับ
-2. เตรียมสำเนาโมเดล PaddleOCR และดาวน์โหลดโมเดล YOLO สำหรับทดสอบ:
-
-```powershell
-New-Item -ItemType Directory -Force target/ocr-model-check | Out-Null
-if (-not (Test-Path target/ocr-model-check/models)) {
-    Copy-Item -Recurse target/release/models/ppocr target/ocr-model-check/models
-}
-Invoke-WebRequest 'https://huggingface.co/Kiuyha/Manga-Bubble-YOLO/resolve/main/onnx/yolo26n.onnx' -OutFile target/yolo-validation.onnx
-```
-
-3. รัน `cargo test -- --ignored --test-threads=1` บน Windows desktop ที่เปิดใช้งานอยู่ พร้อม English Windows OCR และ DirectML ชุดนี้จะเปิดหน้าต่างทดสอบชั่วคราว ดาวน์โหลดโมเดลภาษาไทยลงโฟลเดอร์ทดสอบชั่วคราว และส่งข้อความตัวอย่างไป Google Translate ภาพ OCR สังเคราะห์อยู่ใน `tests/fixtures` แล้ว
-
----
-
-<a name="english"></a>
+<a id="english"></a>
 ## English
 
 KTranslator is a Windows screen translation application written in Rust. It uses egui for its interface and Windows OCR or ONNX models to recognize text before sending it to the selected translation provider.
@@ -210,16 +115,59 @@ KTranslator is a Windows screen translation application written in Rust. It uses
      - OpenAI / Custom: Obtain an API key from [OpenAI Platform](https://platform.openai.com/) or [OpenRouter](https://openrouter.ai/).
 
 ### Getting started
-1. Launch the application and configure a translation provider in Settings > AI Provider & API.
-2. In Settings > OCR System, select a mode and OCR engine, then download its models if needed. Choose Manga/Comic Mode for manga pages.
-3. In a Region, select the screen and capture area, set the source and target languages, and start translation.
-4. Enable Overlay Mode to place the translation over the image, or open the popup to read it separately. Configure fonts and colors in Settings > Display Settings.
-5. The popup displays recognized text while translation is pending. To start OCR immediately after a capture changes, set Trigger Delay to 0 ms in Performance Tuning and adjust the region's Capture Rate. This can increase OCR and translation requests.
 
-### Build from source
-Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools, then run this from the project directory:
+1. Launch KTranslator on Windows. If a packaged build is available, download it from [Releases](https://github.com/SupawitKaennak/KTranslator/releases), or [build from source](#build).
+2. Open **Settings → AI Provider & API**, select a translation provider, and enter any required credentials. Google Translate does not require an API key.
+3. In **Settings → OCR System**, select a mode and OCR engine, then download its models if prompted. For manga, start with **Manga/Comic**.
+4. On the main window, select a display and capture region with **Select Area**, choose source and target languages, and click **Start Translate**.
+5. Enable **Overlay Mode** to place translations over the image, or choose **Open Popup** to read them separately.
 
-```powershell
+### OCR and text placement
+
+Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
+
+Enable **Smart Text Grouping** in **Text Cleaning** to combine related OCR lines before translation, or disable it to translate lines individually. Text Layout Analysis Heuristics controls merging distances when grouping is enabled.
+
+In **Display Settings**, enable **Auto-fit font size** and **Keep source text position** to place translations near the detected text. A translation that does not fit may be truncated in the overlay; its full text remains available in the popup.
+
+### Adaptive Inpaint
+
+Select **Adaptive Inpaint (Hayai + Classic)** in **Display Settings**, then use **Download Hayai** if the model is missing. The application builds a color-based text mask, provides a fast repair on suitable backgrounds, and uses Hayai for supported regions.
+
+Results depend on OCR, masks, and the source image. Some original text may remain, or nearby artwork may be affected. Display Settings shows progress and errors and provides **Retry inpainting**.
+
+### Tips and limitations
+
+- If OCR misses text, try a smaller capture region, zoom in on the source, or select the appropriate OCR language suite. Inspect recognized text in **Settings → Debugging**.
+- PaddleOCR downsizes large images for text detection, so increasing upscale does not always improve detection. Source and processed OCR images are each limited to 32 million pixels.
+- If the overlay is captured and translated again with DXGI or WGC, check **Screenshot Mode (Allow Snip)** in General.
+- Online translation providers receive the text recognized by OCR. Using local OCR and inpainting with Ollama or LM Studio requires a configured local service and models.
+
+<a id="models"></a>
+## Models / โมเดล
+
+Models can be downloaded from the application. They are stored in a `models/` directory beside the executable, or in an existing working-directory model folder when applicable.
+
+ดาวน์โหลดโมเดลได้จากในโปรแกรม โดยปกติจะอยู่ในโฟลเดอร์ `models/` ข้างไฟล์โปรแกรม หรือใช้โฟลเดอร์โมเดลที่มีอยู่ใน working directory
+
+~~~text
+models/
+├── ppocr/<model-suite>/     PaddleOCR
+├── manga-ocr/               MangaOCR
+├── bubble-yolo/             YOLO Speech Bubble
+└── hayai/                   Hayai Inpaint Nano
+~~~
+
+The Hayai model file is `models/hayai/hayai-inpaint-nano.onnx`.
+
+<a id="build"></a>
+## Build from source / สร้างจากซอร์ส
+
+Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. The first build may require internet access to download dependencies and ONNX Runtime.
+
+ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+
+~~~powershell
 cargo build --release
 ```
 
