@@ -111,9 +111,54 @@ fn extract_translation(v: &Value) -> Option<String> {
     None
 }
 
+/// The `t` endpoint returns one string per query for a specified source, or
+/// [translation, detected language] per query for automatic detection.
+fn extract_separate_translations(v: &Value, count: usize, auto_source: bool) -> Option<Vec<String>> {
+    let entries = v.as_array()?;
+    if entries.len() != count { return None; }
+    entries.iter().map(|entry| {
+        let translated = if auto_source {
+            let pair = entry.as_array()?;
+            if pair.len() != 2 || !pair[1].is_string() { return None; }
+            pair[0].as_str()?
+        } else {
+            entry.as_str()?
+        };
+        (!translated.trim().is_empty()).then(|| translated.to_owned())
+    }).collect()
+}
+
 impl Translator for GoogleTranslator {
     fn batch_segment_separator(&self) -> Option<&'static str> { Some(" ||| ") }
     fn batch_retry_parallelism(&self) -> usize { MAX_GOOGLE_REQUESTS }
+    fn supports_separate_batch(&self) -> bool { true }
+
+    fn translate_separate_batch(
+        &self, segments: &[&str], source: Option<&LanguageTag>, target: &LanguageTag,
+        _context_hint: Option<&str>, _guidance: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        // Bound GET URL length even for CJK (percent encoding can triple bytes).
+        // An oversized single block is left to the ordinary request/error path.
+        let mut output = Vec::with_capacity(segments.len());
+        let mut start = 0;
+        while start < segments.len() {
+            let mut end = start;
+            let mut bytes = 0;
+            while end < segments.len() && end - start < 30 {
+                let next = segments[end].len() + 3;
+                if end > start && bytes + next > 2000 { break; }
+                bytes += next;
+                end += 1;
+            }
+            let batch = &segments[start..end];
+            let Some(mut translated) = self.translate_many_inner(batch, source, target, batch.len() > 1)? else {
+                return Ok(None);
+            };
+            output.append(&mut translated);
+            start = end;
+        }
+        Ok(Some(output))
+    }
 
     fn translate(
         &self,
@@ -122,7 +167,8 @@ impl Translator for GoogleTranslator {
         target: &LanguageTag,
         _context_hint: Option<&str>,
     ) -> anyhow::Result<String> {
-        self.translate_inner(text, source, target, false)?
+        self.translate_many_inner(&[text], source, target, false)?
+            .and_then(|mut values| values.pop())
             .ok_or_else(|| anyhow::anyhow!("Google Translate returned an empty translation"))
     }
 
@@ -130,15 +176,15 @@ impl Translator for GoogleTranslator {
         &self, text: &str, source: Option<&LanguageTag>, target: &LanguageTag,
         _context_hint: Option<&str>, _guidance: &str,
     ) -> anyhow::Result<Option<String>> {
-        self.translate_inner(text, source, target, true)
+        Ok(self.translate_many_inner(&[text], source, target, true)?.and_then(|mut values| values.pop()))
     }
 }
 
 impl GoogleTranslator {
-    fn translate_inner(
-        &self, text: &str, source: Option<&LanguageTag>, target: &LanguageTag,
+    fn translate_many_inner(
+        &self, texts: &[&str], source: Option<&LanguageTag>, target: &LanguageTag,
         empty_batch_is_retryable: bool,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> anyhow::Result<Option<Vec<String>>> {
         let queued_at = std::time::Instant::now();
         let _permit = self.limiter.acquire();
         let queue_ms = queued_at.elapsed().as_millis();
@@ -147,6 +193,7 @@ impl GoogleTranslator {
 
         let mut last_err = None;
         for attempt in 0..3 {
+            let queries: Vec<(&str, &str)> = texts.iter().map(|text| ("q", *text)).collect();
             let req = self
                 .client
                 .get("https://translate.googleapis.com/translate_a/t")
@@ -158,11 +205,11 @@ impl GoogleTranslator {
                     ("client", "dict-chrome-ex"),
                     ("sl", sl),
                     ("tl", tl),
-                    ("q", text),
-                ]);
+                ])
+                .query(&queries);
 
             let request_started = std::time::Instant::now();
-            tracing::info!(attempt = attempt + 1, queue_ms, source = sl, target = tl, "Google Translate HTTP request started");
+            tracing::info!(attempt = attempt + 1, queue_ms, segments = texts.len(), source = sl, target = tl, "Google Translate HTTP request started");
             match req.send() {
                 Ok(resp) => {
                     tracing::info!(attempt = attempt + 1, response_ms = request_started.elapsed().as_millis(), status = resp.status().as_u16(), "Google Translate HTTP response");
@@ -181,18 +228,23 @@ impl GoogleTranslator {
                                 last_err = Some(format!(
                                     "JSON parse error: {} | raw: {}",
                                     e,
-                                    &resp_text[..resp_text.len().min(200)]
+                                    resp_text.chars().take(200).collect::<String>()
                                 ));
                                 continue;
                             }
                         };
 
-                        match extract_translation(&v) {
-                            Some(translated) if !translated.trim().is_empty() => {
+                        let translated = if texts.len() > 1 {
+                            extract_separate_translations(&v, texts.len(), sl == "auto")
+                        } else {
+                            extract_translation(&v).filter(|text| !text.trim().is_empty()).map(|text| vec![text])
+                        };
+                        match translated {
+                            Some(translated) => {
                                 return Ok(Some(translated));
                             }
-                            Some(_) if empty_batch_is_retryable => {
-                                tracing::warn!("Google Translate returned an empty batch; retrying blocks separately");
+                            None if empty_batch_is_retryable => {
+                                tracing::warn!("Google Translate returned an unaligned batch; retrying blocks separately");
                                 return Ok(None);
                             }
                             _ => {
@@ -200,18 +252,20 @@ impl GoogleTranslator {
                                     sl = sl,
                                     tl = tl,
                                     "Google Translate: could not extract translation. Response: {}",
-                                    &resp_text[..resp_text.len().min(300)]
+                                    resp_text.chars().take(300).collect::<String>()
                                 );
                                 last_err = Some(format!(
                                     "Empty translation returned. Response snippet: {}",
-                                    &resp_text[..resp_text.len().min(200)]
+                                    resp_text.chars().take(200).collect::<String>()
                                 ));
                             }
                         }
                     } else if resp.status().as_u16() == 429 {
                         // Rate limit hit, backoff heavily
                         last_err = Some("Rate limit (429)".to_string());
-                        std::thread::sleep(std::time::Duration::from_millis(1000 * (attempt + 1)));
+                        if attempt < 2 {
+                            std::thread::sleep(std::time::Duration::from_millis(1000 * (attempt + 1)));
+                        }
                         continue;
                     } else {
                         last_err = Some(format!("HTTP error: {}", resp.status()));
@@ -246,6 +300,18 @@ mod tests {
         assert_eq!(extract_translation(&serde_json::json!([""])), Some(String::new()));
         assert_eq!(extract_translation(&serde_json::json!(["สวัสดี ||| ขอบคุณ"])), Some("สวัสดี ||| ขอบคุณ".into()));
         assert!(extract_translation(&serde_json::json!({"unexpected": true})).is_none());
+    }
+
+    #[test]
+    fn separate_google_batch_requires_one_unambiguous_nonempty_result_per_input() {
+        let explicit = serde_json::json!(["สวัสดี", "ขอบคุณ"]);
+        let auto = serde_json::json!([["สวัสดี", "en"], ["ขอบคุณ", "ja"]]);
+        assert_eq!(extract_separate_translations(&explicit, 2, false), Some(vec!["สวัสดี".into(), "ขอบคุณ".into()]));
+        assert_eq!(extract_separate_translations(&auto, 2, true), Some(vec!["สวัสดี".into(), "ขอบคุณ".into()]));
+        assert!(extract_separate_translations(&explicit, 3, false).is_none());
+        assert!(extract_separate_translations(&serde_json::json!(["one", ""]), 2, false).is_none());
+        assert!(extract_separate_translations(&auto, 2, false).is_none());
+        assert!(extract_separate_translations(&serde_json::json!([["one"], ["two", "en"]]), 2, true).is_none());
     }
 
     #[test]
@@ -307,5 +373,9 @@ mod tests {
             outputs.push(result);
         }
         assert_eq!(outputs[0], outputs[1], "parallel retry must preserve the original block mapping");
+        assert_eq!(batch, outputs[0], "separate native batch should match individual translations for the same inputs");
+        let auto_batch = translate_segments(&google, &texts, "", None, &target, true, None).unwrap();
+        let auto_individual: Vec<_> = texts.iter().map(|text| google.translate(text, None, &target, None).unwrap()).collect();
+        assert_eq!(auto_batch, auto_individual);
     }
 }
