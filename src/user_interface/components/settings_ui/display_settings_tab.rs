@@ -1,4 +1,4 @@
-use crate::infrastructure::settings::{InpaintMaskMode, InpaintMode, InpaintModel, Settings};
+use crate::infrastructure::settings::{InpaintMode, Settings};
 use eframe::egui;
 
 pub(super) fn render_tab_overlay(
@@ -42,98 +42,26 @@ pub(super) fn render_tab_overlay(
     ui.radio_value(
         &mut settings.inpaint_mode,
         InpaintMode::Adaptive,
-        "✨ Adaptive Inpaint (LaMa)",
+        "✨ Adaptive Inpaint (Hayai + Classic)",
     )
-    .on_hover_text("Uses a text segmentation model and LaMa on complex backgrounds.");
+    .on_hover_text("Uses a color-based text mask and Hayai Inpaint Nano.");
     if settings.inpaint_mode == InpaintMode::Adaptive {
-        ui.horizontal(|ui| {
-            ui.label(tr(thai, "วิธีสร้าง Mask:", "Text mask:"));
-            egui::ComboBox::from_id_salt("adaptive_mask_mode")
-                .selected_text(match settings.inpaint_mask_mode {
-                    InpaintMaskMode::ComicTextMask => "Comic Text Mask",
-                    InpaintMaskMode::Classic => "Classic (without Comic Text Mask)",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut settings.inpaint_mask_mode, InpaintMaskMode::ComicTextMask, "Comic Text Mask");
-                    ui.selectable_value(&mut settings.inpaint_mask_mode, InpaintMaskMode::Classic, "Classic (without Comic Text Mask)");
-                });
-        });
-        if settings.inpaint_mask_mode == InpaintMaskMode::Classic {
-            ui.weak(tr(thai, "Classic ใช้สีสร้าง mask แล้วส่งให้ LaMa โดยตรง อาจลบเส้นภาพที่อยู่ใกล้ข้อความ", "Classic creates a color-based mask and sends it to LaMa; nearby artwork can be affected."));
-        } else {
-            ui.weak(tr(thai, "พื้นเรียบซ่อมแบบเร็ว พื้นที่มีลวดลายใช้ Text Mask และ LaMa", "Solid backgrounds use fast repair. Complex backgrounds use Text Mask and LaMa."));
-        }
+        ui.weak(tr(thai, "ใช้สีสร้าง mask และซ่อมด้วย Hayai โดยแสดงผลซ่อมแบบเร็วระหว่างรอ", "Uses a color-based mask and Hayai, with a fast preview while waiting."));
         if capture_may_include_overlay(settings) {
             ui.colored_label(egui::Color32::from_rgb(235, 150, 0), tr(thai, "การจับภาพอาจติด overlay และเริ่ม Inpaint ซ้ำ ปรับโหมดแคปจอได้ที่หน้า General", "Screen capture can include the overlay and restart inpainting. Adjust Screenshot Mode in General."));
         }
-        if settings.inpaint_mask_mode == InpaintMaskMode::Classic {
-            // This mode does not load or require the text segmentation model.
-        } else if crate::infrastructure::asset_download_manager::check_text_mask_exists() {
-            ui.label("✅ Comic Text Mask installed");
+        if crate::infrastructure::asset_download_manager::check_inpaint_model_exists() {
+            ui.label("✅ Hayai Inpaint Nano installed");
         } else {
             ui.horizontal(|ui| {
-                ui.label("Comic Text Mask is required for complex backgrounds.");
-                if ui
-                    .add_enabled(
-                        !download_progress.is_downloading,
-                        egui::Button::new("Download text mask (~55 MiB)"),
-                    )
-                    .clicked()
-                {
-                    let _ = download_trigger_tx.send(
-                        crate::user_interface::application_services::ModelDownloadRequest::TextMask,
-                    );
+                ui.label(tr(thai, "ยังไม่ได้ติดตั้ง Hayai (พื้นเรียบยังซ่อมแบบเร็วได้)", "Hayai is not installed (fast solid-background repair remains available)."));
+                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new("Download Hayai (~9 MiB)")).clicked() {
+                    let _ = download_trigger_tx.send(crate::user_interface::application_services::ModelDownloadRequest::Inpaint);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             });
         }
-        ui.horizontal(|ui| {
-            ui.label("AI model:");
-            egui::ComboBox::from_id_salt("adaptive_inpaint_model")
-                .selected_text(settings.inpaint_model.label())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut settings.inpaint_model,
-                        InpaintModel::BigLama,
-                        InpaintModel::BigLama.label(),
-                    );
-                    ui.selectable_value(
-                        &mut settings.inpaint_model,
-                        InpaintModel::LamaManga,
-                        InpaintModel::LamaManga.label(),
-                    );
-                });
-        });
-        if settings.inpaint_model == InpaintModel::LamaManga {
-            ui.weak("Fine-tuned for manga and anime; quality varies with the image and mask.");
-        }
-        if crate::infrastructure::asset_download_manager::check_inpaint_model_exists(
-            settings.inpaint_model,
-        ) {
-            ui.label(format!("✅ {} installed", settings.inpaint_model.label()));
-        } else {
-            ui.horizontal(|ui| {
-                ui.label("Model not installed (solid-background repair remains available).");
-                if ui
-                    .add_enabled(
-                        !download_progress.is_downloading,
-                        egui::Button::new("Download model (~198 MiB)"),
-                    )
-                    .clicked()
-                {
-                    let _ = download_trigger_tx.send(
-                        crate::user_interface::application_services::ModelDownloadRequest::Inpaint(
-                            settings.inpaint_model,
-                        ),
-                    );
-                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
-                }
-            });
-        }
-        if download_progress.is_downloading
-            && (download_progress.current_file.contains("LaMa")
-                || download_progress.current_file.contains("Text Mask"))
-        {
+        if download_progress.is_downloading && download_progress.current_file.contains("Hayai") {
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         }
         if let Some(error) = &download_progress.error {
@@ -353,10 +281,6 @@ fn format_inpaint_progress(
         AdaptivePhase::Waiting => tr(thai, "รอ overlay", "Waiting for overlay"),
         AdaptivePhase::Queued => tr(thai, "รอคิวประมวลผล", "Waiting for worker"),
         AdaptivePhase::FastRepair => tr(thai, "กำลังซ่อมพื้นเรียบ", "Repairing simple backgrounds"),
-        AdaptivePhase::LoadingTextMask => {
-            tr(thai, "กำลังโหลดโมเดล Text Mask", "Loading text-mask model")
-        }
-        AdaptivePhase::Segmenting => tr(thai, "กำลังแยกตัวอักษร", "Finding text pixels"),
         AdaptivePhase::LoadingInpaint => tr(thai, "กำลังโหลดโมเดล Inpaint", "Loading inpaint model"),
         AdaptivePhase::Inpainting => tr(thai, "กำลัง Inpaint เบื้องหลัง", "Inpainting in background"),
         AdaptivePhase::Finished => tr(thai, "เสร็จแล้ว", "Finished"),
@@ -380,13 +304,6 @@ fn format_inpaint_progress(
             format!(", {} skipped (mask/crop unsuitable)", progress.rejected)
         });
     }
-    if progress.no_text > 0 {
-        text.push_str(&if thai {
-            format!(", ไม่พบข้อความ {}", progress.no_text)
-        } else {
-            format!(", {} with no detected text", progress.no_text)
-        });
-    }
     if progress.broad_masks > 0 {
         text.push_str(&if thai {
             format!(", mask กว้างเกิน {}", progress.broad_masks)
@@ -394,37 +311,30 @@ fn format_inpaint_progress(
             format!(", {} masks too broad", progress.broad_masks)
         });
     }
-    if progress.invalid_regions > 0 {
+    if progress.tightened_masks > 0 {
         text.push_str(&if thai {
-            format!(", พื้นที่ใช้ไม่ได้ {}", progress.invalid_regions)
+            format!(", ลดขอบ mask แล้ว {}", progress.tightened_masks)
         } else {
-            format!(", {} invalid regions", progress.invalid_regions)
+            format!(", {} masks tightened", progress.tightened_masks)
         });
     }
-    if progress.refined_masks > 0 {
+    if progress.unavailable_masks > 0 {
         text.push_str(&if thai {
-            format!(", ปรับ mask แล้ว {}", progress.refined_masks)
+            format!(", สร้าง mask หรือพื้นที่ไม่ได้ {}", progress.unavailable_masks)
         } else {
-            format!(", {} masks refined", progress.refined_masks)
+            format!(", mask/crop unavailable for {}", progress.unavailable_masks)
         });
     }
     text.push_str(&if thai {
-        format!(", LaMa ซ่อม {}", progress.ai_repaired)
+        format!(", AI ซ่อม {}", progress.ai_repaired)
     } else {
-        format!(", {} repaired by LaMa", progress.ai_repaired)
+        format!(", {} repaired by AI", progress.ai_repaired)
     });
     if progress.cpu_fallback {
         text.push_str(tr(
             thai,
             ", ใช้ CPU สำรองหลัง GPU ทำงานไม่สำเร็จ",
             ", using CPU after GPU failure",
-        ));
-    }
-    if progress.missing_text_mask {
-        text.push_str(tr(
-            thai,
-            ", ไม่พบโมเดล Text Mask",
-            ", text-mask model missing",
         ));
     }
     if progress.missing_inpaint_model {
@@ -452,8 +362,8 @@ mod tests {
             total: 3,
             processed: 3,
             rejected: 1,
-            no_text: 1,
-            refined_masks: 1,
+            unavailable_masks: 1,
+            tightened_masks: 2,
             cpu_fallback: true,
             missing_inpaint_model: true,
             ..Default::default()
@@ -462,9 +372,9 @@ mod tests {
         assert!(text.contains("3/3 processed"));
         assert!(text.contains("1 repaired"));
         assert!(text.contains("1 skipped"));
+        assert!(text.contains("mask/crop unavailable for 1"));
+        assert!(text.contains("2 masks tightened"));
         assert!(text.contains("inpaint model missing"));
-        assert!(text.contains("no detected text"));
-        assert!(text.contains("masks refined"));
         assert!(text.contains("using CPU after GPU failure"));
         let thai = format_inpaint_progress(&progress, 1, true);
         assert!(thai.contains("ตรวจแล้ว 3/3"));

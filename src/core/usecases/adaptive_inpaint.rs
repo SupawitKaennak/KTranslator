@@ -4,7 +4,7 @@ use crate::core::ports::{FrameRgba, OcrTextLine};
 pub(crate) const PADDING: i32 = 16;
 pub(crate) const MAX_DIMENSION: usize = 2048;
 const MAX_PIXELS: usize = 4_000_000;
-const MAX_MASK_PIXELS: usize = 500_000;
+pub(crate) const MAX_MASK_PIXELS: usize = 500_000;
 
 #[derive(Clone, Debug)]
 pub struct RepairRegion {
@@ -14,6 +14,8 @@ pub struct RepairRegion {
     pub height: u32,
     pub rgb: Vec<u8>,
     pub mask: Vec<u8>,
+    /// Undilated detected pixels, retained so overly wide padding can be reduced.
+    pub(crate) core_mask: Option<Vec<u8>>,
     pub textured: bool,
 }
 
@@ -25,6 +27,113 @@ pub struct RepairPatch {
     pub height: u32,
     /// Only repaired pixels are opaque; all other pixels show the live screen.
     pub rgba: Vec<u8>,
+}
+
+/// Bounds of a native-scale 512px context crop that contains the source crop.
+pub(crate) fn hayai_context_bounds(
+    frame_width: u32,
+    frame_height: u32,
+    region: (u32, u32, u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let (x, y, width, height) = region;
+    if width == 0
+        || height == 0
+        || x.checked_add(width)? > frame_width
+        || y.checked_add(height)? > frame_height
+    {
+        return None;
+    }
+    let out_w = width.max(512).min(frame_width);
+    let out_h = height.max(512).min(frame_height);
+    let left = ((u64::from(x) * 2 + u64::from(width)).saturating_sub(u64::from(out_w)) / 2) as u32;
+    let top = ((u64::from(y) * 2 + u64::from(height)).saturating_sub(u64::from(out_h)) / 2) as u32;
+    Some((
+        left.min(frame_width - out_w),
+        top.min(frame_height - out_h),
+        out_w,
+        out_h,
+    ))
+}
+
+/// Keep the original mask intact while providing Hayai with nearby artwork.
+pub(crate) fn hayai_context(frame: &FrameRgba, region: &RepairRegion) -> Option<RepairRegion> {
+    let (x, y, width, height) = hayai_context_bounds(
+        frame.width,
+        frame.height,
+        (region.x, region.y, region.width, region.height),
+    )?;
+    let frame_len = (frame.width as usize)
+        .checked_mul(frame.height as usize)?
+        .checked_mul(4)?;
+    if frame.data.len() != frame_len
+        || region.mask.len() != (region.width as usize).checked_mul(region.height as usize)?
+    {
+        return None;
+    }
+    let len = (width as usize).checked_mul(height as usize)?;
+    if len > MAX_PIXELS || width as usize > MAX_DIMENSION || height as usize > MAX_DIMENSION {
+        return None;
+    }
+    let mut rgb = vec![0; len * 3];
+    for row in 0..height as usize {
+        for col in 0..width as usize {
+            let src = (((y as usize + row) * frame.width as usize) + x as usize + col) * 4;
+            let dst = (row * width as usize + col) * 3;
+            rgb[dst..dst + 3].copy_from_slice(&frame.data[src..src + 3]);
+        }
+    }
+    let mut mask = vec![0; len];
+    for row in 0..region.height as usize {
+        let src = row * region.width as usize;
+        let dst = (region.y as usize - y as usize + row) * width as usize + region.x as usize
+            - x as usize;
+        mask[dst..dst + region.width as usize]
+            .copy_from_slice(&region.mask[src..src + region.width as usize]);
+    }
+    Some(RepairRegion {
+        x,
+        y,
+        width,
+        height,
+        rgb,
+        mask,
+        core_mask: None,
+        textured: region.textured,
+    })
+}
+
+/// Restrict a context-sized model result back to the original OCR crop.
+pub(crate) fn crop_patch(patch: &RepairPatch, region: &RepairRegion) -> Option<RepairPatch> {
+    let dx = region.x.checked_sub(patch.x)?;
+    let dy = region.y.checked_sub(patch.y)?;
+    if dx.checked_add(region.width)? > patch.width
+        || dy.checked_add(region.height)? > patch.height
+        || patch.rgba.len()
+            != (patch.width as usize)
+                .checked_mul(patch.height as usize)?
+                .checked_mul(4)?
+    {
+        return None;
+    }
+    let mut rgba = vec![
+        0;
+        (region.width as usize)
+            .checked_mul(region.height as usize)?
+            .checked_mul(4)?
+    ];
+    for row in 0..region.height as usize {
+        let src = ((dy as usize + row) * patch.width as usize + dx as usize) * 4;
+        let dst = row * region.width as usize * 4;
+        rgba[dst..dst + region.width as usize * 4]
+            .copy_from_slice(&patch.rgba[src..src + region.width as usize * 4]);
+    }
+    Some(RepairPatch {
+        x: region.x,
+        y: region.y,
+        width: region.width,
+        height: region.height,
+        rgba,
+    })
 }
 
 #[derive(Default)]
@@ -45,8 +154,6 @@ pub enum AdaptivePhase {
     Waiting,
     Queued,
     FastRepair,
-    LoadingTextMask,
-    Segmenting,
     LoadingInpaint,
     Inpainting,
     Finished,
@@ -59,14 +166,12 @@ pub struct AdaptiveProgress {
     pub total: usize,
     pub processed: usize,
     pub rejected: usize,
-    pub no_text: usize,
     pub broad_masks: usize,
-    pub invalid_regions: usize,
-    pub refined_masks: usize,
+    pub tightened_masks: usize,
+    pub unavailable_masks: usize,
     pub ai_repaired: usize,
     pub errors: usize,
     pub cpu_fallback: bool,
-    pub missing_text_mask: bool,
     pub missing_inpaint_model: bool,
     pub error_message: Option<String>,
 }
@@ -105,49 +210,8 @@ fn box_in_frame(line: &OcrTextLine, width: i32, height: i32) -> Option<(i32, i32
     (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
 }
 
-/// Extract a crop before segmentation. Unlike `prepare`, this does not depend
-/// on the old color-based heuristic finding text in the OCR rectangle.
-pub fn crop_for_segmentation(frame: &FrameRgba, line: &OcrTextLine) -> Option<RepairRegion> {
-    let fw = i32::try_from(frame.width).ok()?;
-    let fh = i32::try_from(frame.height).ok()?;
-    if fw <= 0
-        || fh <= 0
-        || frame.data.len() != (fw as usize).checked_mul(fh as usize)?.checked_mul(4)?
-    {
-        return None;
-    }
-    let (bx0, by0, bx1, by1) = box_in_frame(line, fw, fh)?;
-    let x0 = bx0.saturating_sub(PADDING).max(0);
-    let y0 = by0.saturating_sub(PADDING).max(0);
-    let x1 = bx1.saturating_add(PADDING).min(fw);
-    let y1 = by1.saturating_add(PADDING).min(fh);
-    let w = (x1 - x0) as usize;
-    let h = (y1 - y0) as usize;
-    let len = w.checked_mul(h)?;
-    if len == 0 || len > MAX_PIXELS || w > MAX_DIMENSION || h > MAX_DIMENSION {
-        return None;
-    }
-    let mut rgb = vec![0u8; len * 3];
-    for y in 0..h {
-        for x in 0..w {
-            let src = ((y0 as usize + y) * fw as usize + x0 as usize + x) * 4;
-            let dst = (y * w + x) * 3;
-            rgb[dst..dst + 3].copy_from_slice(&frame.data[src..src + 3]);
-        }
-    }
-    Some(RepairRegion {
-        x: x0 as u32,
-        y: y0 as u32,
-        width: w as u32,
-        height: h as u32,
-        rgb,
-        mask: vec![0; len],
-        textured: true,
-    })
-}
-
 /// Require a nearly uniform ring around the OCR box before trusting the quick
-/// color-based mask. Busy artwork must instead wait for segmentation and AI.
+/// color-based mask. Busy artwork must instead wait for AI.
 pub fn has_solid_context(
     region: &RepairRegion,
     line: &OcrTextLine,
@@ -239,115 +303,6 @@ pub fn has_solid_context(
     different * 100 <= samples.len() * 2
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MaskRejection {
-    InvalidRegion,
-    NoText,
-    TooBroad,
-}
-
-/// Confine predictions to the OCR rectangle and conservatively retry a higher
-/// confidence threshold for dense masks. Refuse to discard most detected text.
-pub fn apply_segmentation(
-    region: &mut RepairRegion,
-    line: &OcrTextLine,
-    prediction: &[f32],
-) -> Result<bool, MaskRejection> {
-    let w = region.width as usize;
-    let h = region.height as usize;
-    if prediction.len() != w.saturating_mul(h) {
-        return Err(MaskRejection::InvalidRegion);
-    }
-    let x0 = (line.x.floor() as i64)
-        .saturating_sub(region.x as i64)
-        .saturating_sub(2)
-        .clamp(0, w as i64) as usize;
-    let y0 = (line.y.floor() as i64)
-        .saturating_sub(region.y as i64)
-        .saturating_sub(2)
-        .clamp(0, h as i64) as usize;
-    let x1 = ((line.x + line.w).ceil() as i64)
-        .saturating_sub(region.x as i64)
-        .saturating_add(2)
-        .clamp(0, w as i64) as usize;
-    let y1 = ((line.y + line.h).ceil() as i64)
-        .saturating_sub(region.y as i64)
-        .saturating_add(2)
-        .clamp(0, h as i64) as usize;
-    if x1 <= x0 || y1 <= y0 {
-        return Err(MaskRejection::InvalidRegion);
-    }
-    let area = (x1 - x0) * (y1 - y0);
-    let mut original_count = 0usize;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            if prediction[y * w + x] >= 0.5 {
-                original_count += 1;
-            }
-        }
-    }
-    if original_count == 0 {
-        return Err(MaskRejection::NoText);
-    }
-    for threshold in [0.5f32, 0.7, 0.8, 0.9] {
-        let mut count = 0usize;
-        let mut mask = vec![0u8; w * h];
-        for y in y0..y1 {
-            for x in x0..x1 {
-                if prediction[y * w + x] >= threshold {
-                    mask[y * w + x] = 1;
-                    count += 1;
-                }
-            }
-        }
-        if count * 4 < original_count * 3 {
-            break;
-        }
-        if count > MAX_MASK_PIXELS || count * 100 > area * 60 {
-            continue;
-        }
-        let seed = mask.clone();
-        // Recover weak edge predictions only near a confident text pixel.
-        // Bounding this growth prevents a weak, unrelated drawing elsewhere in
-        // the OCR box from becoming part of the mask.
-        for _ in 0..2 {
-            let previous = mask.clone();
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    if previous[y * w + x] == 0 { continue; }
-                    for yy in y.saturating_sub(1).max(y0)..=(y + 1).min(y1 - 1) {
-                        for xx in x.saturating_sub(1).max(x0)..=(x + 1).min(x1 - 1) {
-                            let i = yy * w + xx;
-                            if prediction[i] >= 0.25 { mask[i] = 1; }
-                        }
-                    }
-                }
-            }
-        }
-        // If recovering edges makes the mask unsafe, retain the original
-        // confident pixels rather than rejecting a previously valid result.
-        for candidate in [mask, seed] {
-            let mut dilated = candidate.clone();
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    if candidate[y * w + x] == 0 { continue; }
-                    for yy in y.saturating_sub(1).max(y0)..=(y + 1).min(y1 - 1) {
-                        for xx in x.saturating_sub(1).max(x0)..=(x + 1).min(x1 - 1) {
-                            dilated[yy * w + xx] = 1;
-                        }
-                    }
-                }
-            }
-            let expanded = dilated.iter().filter(|&&pixel| pixel != 0).count();
-            if expanded <= MAX_MASK_PIXELS && expanded * 100 <= area * 80 {
-                region.mask = dilated;
-                return Ok(threshold > 0.5);
-            }
-        }
-    }
-    Err(MaskRejection::TooBroad)
-}
-
 /// Detect high-contrast strokes inside the OCR bounds. The mask is deliberately
 /// restricted to those bounds; it cannot erase unrelated areas of the screen.
 pub fn prepare(frame: &FrameRgba, lines: &[OcrTextLine]) -> Option<RepairRegion> {
@@ -433,6 +388,46 @@ pub fn prepare(frame: &FrameRgba, lines: &[OcrTextLine]) -> Option<RepairRegion>
             .sum::<f32>()
             / samples.len() as f32;
         textured |= variation.sqrt() > 18.0;
+        // In a nearly solid bubble, lower the color threshold to recover
+        // faint text, including differences concentrated in one RGB channel.
+        // Keep the original conservative threshold on textured artwork.
+        let mut distances: Vec<i32> = samples
+            .iter()
+            .map(|p| {
+                (0..3)
+                    .map(|c| (i32::from(p[c]) - i32::from(bg[c])).abs())
+                    .sum()
+            })
+            .collect();
+        distances.sort_unstable();
+        let near_background = samples
+            .iter()
+            .filter(|p| (0..3).all(|c| (i32::from(p[c]) - i32::from(bg[c])).abs() <= 12))
+            .count();
+        let mut outer_samples = 0usize;
+        let mut outer_near_background = 0usize;
+        if near_background * 100 >= samples.len() * 98 {
+            for y in (0..h).step_by(2) {
+                for x in (0..w).step_by(2) {
+                    if x >= ring_x0 && x <= ring_x1 && y >= ring_y0 && y <= ring_y1 {
+                        continue;
+                    }
+                    let i = (y * w + x) * 3;
+                    outer_samples += 1;
+                    if (0..3).all(|c| (i32::from(rgb[i + c]) - i32::from(bg[c])).abs() <= 18) {
+                        outer_near_background += 1;
+                    }
+                }
+            }
+        }
+        let solid_context = near_background * 100 >= samples.len() * 98
+            && outer_samples >= 64
+            && outer_near_background * 100 >= outer_samples * 98;
+        let threshold = if solid_context {
+            (distances[distances.len() * 95 / 100] + 12).clamp(18, 75)
+        } else {
+            75
+        };
         let mut found = 0usize;
         for y in ly0..ly1 {
             for x in lx0..lx1 {
@@ -440,7 +435,7 @@ pub fn prepare(frame: &FrameRgba, lines: &[OcrTextLine]) -> Option<RepairRegion>
                 let distance = (0..3)
                     .map(|c| (rgb[p + c] as i32 - bg[c] as i32).abs())
                     .sum::<i32>();
-                if distance >= 75 {
+                if distance >= threshold {
                     mask[y * w + x] = 1;
                     found += 1;
                 }
@@ -490,7 +485,7 @@ pub fn prepare(frame: &FrameRgba, lines: &[OcrTextLine]) -> Option<RepairRegion>
             textured = variation.sqrt() > 18.0;
         }
     }
-    if mask.iter().filter(|&&m| m != 0).count() > MAX_MASK_PIXELS {
+    if original.iter().filter(|&&m| m != 0).count() > MAX_MASK_PIXELS {
         return None;
     }
     Some(RepairRegion {
@@ -500,6 +495,7 @@ pub fn prepare(frame: &FrameRgba, lines: &[OcrTextLine]) -> Option<RepairRegion>
         height: h as u32,
         rgb,
         mask,
+        core_mask: Some(original),
         textured,
     })
 }
@@ -558,91 +554,173 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn segmentation_recovers_nearby_weak_edges_but_not_distant_art() {
-        let mut region = RepairRegion { x: 0, y: 0, width: 48, height: 32, rgb: vec![255; 48 * 32 * 3], mask: vec![0; 48 * 32], textured: true };
-        let line = OcrTextLine { x: 5.0, y: 5.0, w: 35.0, h: 20.0, ..Default::default() };
-        let mut prediction = vec![0.0; 48 * 32];
-        prediction[15 * 48 + 12] = 0.9;
-        prediction[15 * 48 + 13] = 0.3;
-        prediction[15 * 48 + 14] = 0.3;
-        prediction[15 * 48 + 28] = 0.3;
-        assert_eq!(apply_segmentation(&mut region, &line, &prediction), Ok(false));
-        assert_eq!(region.mask[15 * 48 + 14], 1);
-        assert_eq!(region.mask[15 * 48 + 15], 1);
-        assert_eq!(region.mask[15 * 48 + 28], 0);
+    fn faint_colored_strokes_are_detected_on_solid_backgrounds() {
+        for (background, ink) in [
+            ([180, 220, 80], [160, 220, 80]),
+            ([20, 40, 100], [20, 62, 100]),
+        ] {
+            let mut data = vec![0u8; 80 * 50 * 4];
+            for pixel in data.chunks_exact_mut(4) {
+                pixel[..3].copy_from_slice(&background);
+                pixel[3] = 255;
+            }
+            for y in 21..28 {
+                for x in 30..33 {
+                    let i = (y * 80 + x) * 4;
+                    data[i..i + 3].copy_from_slice(&ink);
+                }
+            }
+            let frame = FrameRgba {
+                width: 80,
+                height: 50,
+                data: Arc::new(data),
+            };
+            let lines = [OcrTextLine {
+                x: 28.0,
+                y: 19.0,
+                w: 8.0,
+                h: 11.0,
+                ..Default::default()
+            }];
+            let region = prepare(&frame, &lines)
+                .expect("faint text on a solid background should be detected");
+            let at = |x: u32, y: u32| ((y - region.y) * region.width + x - region.x) as usize;
+            assert_eq!(region.mask[at(31, 24)], 1);
+            assert_eq!(
+                region.mask[at(40, 24)],
+                0,
+                "background far from text must not be masked"
+            );
+        }
     }
 
     #[test]
-    fn segmentation_is_clipped_and_rejects_overly_broad_masks() {
+    fn faint_color_does_not_expand_mask_on_a_noisy_background() {
+        let mut data = vec![255u8; 80 * 50 * 4];
+        for x in 17..43 {
+            let i = (12 * 80 + x) * 4;
+            data[i..i + 3].fill(0);
+        }
+        for y in 17..23 {
+            for x in 27..30 {
+                let i = (y * 80 + x) * 4;
+                data[i..i + 3].fill(235);
+            }
+        }
         let frame = FrameRgba {
-            width: 60,
-            height: 40,
-            data: Arc::new(vec![255; 60 * 40 * 4]),
+            width: 80,
+            height: 50,
+            data: Arc::new(data),
         };
         let line = OcrTextLine {
             x: 20.0,
-            y: 10.0,
-            w: 12.0,
-            h: 16.0,
+            y: 15.0,
+            w: 20.0,
+            h: 10.0,
             ..Default::default()
         };
-        let mut crop = crop_for_segmentation(&frame, &line).unwrap();
-        let mut prediction = vec![0.0; crop.width as usize * crop.height as usize];
-        let outside = 0usize;
-        prediction[outside] = 1.0;
-        let text = ((12 - crop.y) * crop.width + (22 - crop.x)) as usize;
-        prediction[text] = 1.0;
-        assert_eq!(apply_segmentation(&mut crop, &line, &prediction), Ok(false));
-        assert_eq!(crop.mask[outside], 0);
-        assert_eq!(crop.mask[text], 1);
-        let old_mask = crop.mask.clone();
-        assert_eq!(
-            apply_segmentation(&mut crop, &line, &vec![1.0; prediction.len()]),
-            Err(MaskRejection::TooBroad)
-        );
-        assert_eq!(crop.mask, old_mask);
-        assert_eq!(
-            apply_segmentation(&mut crop, &line, &vec![0.0; prediction.len()]),
-            Err(MaskRejection::NoText)
+        assert!(
+            prepare(&frame, &[line]).is_none(),
+            "noisy artwork should retain the conservative threshold"
         );
     }
 
     #[test]
-    fn dense_masks_are_refined_only_if_most_predictions_remain() {
+    fn faint_color_stays_conservative_when_artwork_is_outside_the_ring() {
+        let mut data = vec![255u8; 80 * 50 * 4];
+        for y in 2..10 {
+            for x in 5..15 {
+                let i = (y * 80 + x) * 4;
+                data[i..i + 3].fill(0);
+            }
+        }
+        for y in 17..23 {
+            for x in 27..30 {
+                let i = (y * 80 + x) * 4;
+                data[i..i + 3].fill(235);
+            }
+        }
+        let frame = FrameRgba {
+            width: 80,
+            height: 50,
+            data: Arc::new(data),
+        };
+        let line = OcrTextLine {
+            x: 20.0,
+            y: 15.0,
+            w: 20.0,
+            h: 10.0,
+            ..Default::default()
+        };
+        assert!(
+            prepare(&frame, &[line]).is_none(),
+            "nearby artwork must prevent lowering the color threshold"
+        );
+    }
+
+    #[test]
+    fn hayai_context_preserves_mask_and_crops_back_to_original_region() {
+        assert_eq!(
+            hayai_context_bounds(800, 700, (0, 0, 10, 10)),
+            Some((0, 0, 512, 512))
+        );
+        assert_eq!(
+            hayai_context_bounds(800, 700, (790, 690, 10, 10)),
+            Some((288, 188, 512, 512))
+        );
+        assert_eq!(
+            hayai_context_bounds(100, 50, (30, 10, 20, 10)),
+            Some((0, 0, 100, 50))
+        );
+        assert!(hayai_context_bounds(100, 50, (95, 10, 20, 10)).is_none());
+        let (width, height) = (800u32, 700u32);
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let i = ((y * width + x) * 4) as usize;
+                data[i..i + 4].copy_from_slice(&[(x % 251) as u8, (y % 251) as u8, 42, 255]);
+            }
+        }
+        let frame = FrameRgba {
+            width,
+            height,
+            data: Arc::new(data),
+        };
         let mut region = RepairRegion {
-            x: 0,
-            y: 0,
-            width: 100,
-            height: 100,
-            rgb: vec![255; 100 * 100 * 3],
-            mask: vec![0; 100 * 100],
+            x: 310,
+            y: 250,
+            width: 30,
+            height: 20,
+            rgb: vec![0; 30 * 20 * 3],
+            mask: vec![0; 30 * 20],
+            core_mask: None,
             textured: true,
         };
-        let line = OcrTextLine {
-            x: 20.0,
-            y: 20.0,
-            w: 60.0,
-            h: 60.0,
-            ..Default::default()
+        region.mask[7 * 30 + 9] = 1;
+        let context = hayai_context(&frame, &region).unwrap();
+        assert_eq!((context.width, context.height), (512, 512));
+        assert_eq!(context.mask.iter().filter(|&&p| p != 0).count(), 1);
+        let position =
+            ((region.y - context.y + 7) * context.width + region.x - context.x + 9) as usize;
+        assert_eq!(context.mask[position], 1);
+        assert_eq!(&context.rgb[position * 3..position * 3 + 3], &[68, 6, 42]);
+        let mut rgba = vec![0; 512 * 512 * 4];
+        rgba[position * 4..position * 4 + 4].copy_from_slice(&[1, 2, 3, 255]);
+        let patch = RepairPatch {
+            x: context.x,
+            y: context.y,
+            width: 512,
+            height: 512,
+            rgba,
         };
-        let mut prediction = vec![0.0; 100 * 100];
-        for y in 18..62 {
-            for x in 18..82 {
-                prediction[y * 100 + x] = if y < 54 { 0.9 } else { 0.6 };
-            }
-        }
+        let cropped = crop_patch(&patch, &region).unwrap();
         assert_eq!(
-            apply_segmentation(&mut region, &line, &prediction),
-            Ok(true)
+            (cropped.x, cropped.y, cropped.width, cropped.height),
+            (region.x, region.y, region.width, region.height)
         );
-        for y in 48..54 {
-            for x in 18..82 {
-                prediction[y * 100 + x] = 0.6;
-            }
-        }
         assert_eq!(
-            apply_segmentation(&mut region, &line, &prediction),
-            Err(MaskRejection::TooBroad)
+            &cropped.rgba[(7 * 30 + 9) * 4..(7 * 30 + 9) * 4 + 4],
+            &[1, 2, 3, 255]
         );
     }
 

@@ -108,8 +108,6 @@ fn overlay_signature(
     settings.show_yolo_debug_borders.hash(&mut hash);
     (settings.overlay_text_align as u8).hash(&mut hash);
     (settings.inpaint_mode as u8).hash(&mut hash);
-    settings.inpaint_model.hash(&mut hash);
-    settings.inpaint_mask_mode.hash(&mut hash);
     sampled_bg_colors.hash(&mut hash);
     hash.finish()
 }
@@ -469,7 +467,7 @@ pub fn render_overlay_viewport(
                     let adaptive = if show_overlay && !legacy_color_key && overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::Adaptive {
                         let frame = last_frame_arc.lock().clone();
                         frame.filter(|f| super::adaptive_inpaint::frame_matches_translation(f, displayed_frame_hash))
-                            .and_then(|f| super::adaptive_inpaint::request(&adaptive_state, f, &ocr_lines, language_version, &overlay_settings.perf, overlay_settings.inpaint_model, overlay_settings.inpaint_mask_mode))
+                            .and_then(|f| super::adaptive_inpaint::request(&adaptive_state, f, &ocr_lines, language_version, &overlay_settings.perf))
                     } else { None };
                     let repaired = adaptive.as_ref().map(|(_, patches)| repaired_lines(patches, &trans_lines)).unwrap_or_default();
                     #[cfg(target_os = "windows")]

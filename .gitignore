@@ -11,6 +11,7 @@ settings.json
 /models/ppocr/*
 !/models/ppocr/.gitkeep
 /models/lama/*
+/models/hayai/*
 /models/inpaint-text-mask/*
 
 # Agent instructions and rules

@@ -3,7 +3,7 @@ use crate::core::ports::{FrameRgba, OcrTextLine};
 use crate::core::usecases::adaptive_inpaint::{
     self, AdaptivePhase, AdaptiveProgress, AdaptiveState as State, RepairPatch,
 };
-use crate::infrastructure::settings::{InpaintMaskMode, InpaintModel, PerformanceSettings};
+use crate::infrastructure::settings::PerformanceSettings;
 use parking_lot::Mutex;
 use std::hash::{Hash, Hasher};
 use std::sync::{
@@ -12,11 +12,8 @@ use std::sync::{
 };
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-static MODEL: OnceLock<Mutex<Option<(String, crate::adapters::inpaint::LamaInpainter)>>> =
+static MODEL: OnceLock<Mutex<Option<(String, crate::adapters::inpaint::HayaiInpainter)>>> =
     OnceLock::new();
-static TEXT_MASK: OnceLock<
-    Mutex<Option<(String, crate::adapters::inpaint::text_mask::TextMaskModel)>>,
-> = OnceLock::new();
 
 struct WorkerGuard(Arc<Mutex<State>>);
 impl Drop for WorkerGuard {
@@ -52,19 +49,6 @@ fn publish(state: &mut State, key: u64, index: usize, patch: RepairPatch) -> boo
     true
 }
 
-fn clear_patch(state: &mut State, key: u64, index: usize) -> bool {
-    if state.key != key {
-        return false;
-    }
-    let Some(slot) = state.patches.get_mut(index) else {
-        return false;
-    };
-    if slot.take().is_some() {
-        state.revision = state.revision.wrapping_add(1);
-    }
-    true
-}
-
 fn progress(
     state: &Arc<Mutex<State>>,
     key: u64,
@@ -83,24 +67,18 @@ fn safe_fast_preview(
     line: &OcrTextLine,
     lines: &[OcrTextLine],
 ) -> Option<RepairPatch> {
-    safe_fast_preview_with_limit(region, line, lines, 0.55)
-}
-
-fn safe_fast_preview_with_limit(
-    region: &adaptive_inpaint::RepairRegion,
-    line: &OcrTextLine,
-    lines: &[OcrTextLine],
-    max_coverage: f64,
-) -> Option<RepairPatch> {
     if region.textured {
-        tracing::trace!("OCR crop is textured or unclassified; checking context before fast repair");
+        tracing::trace!(
+            "OCR crop is textured or unclassified; checking context before fast repair"
+        );
     }
     if !adaptive_inpaint::has_solid_context(region, line, lines) {
         return None;
     }
     let bbox_area = (line.w.max(0.0) as f64 + 4.0) * (line.h.max(0.0) as f64 + 4.0);
     let masked = region.mask.iter().filter(|&&pixel| pixel != 0).count();
-    if bbox_area <= 0.0 || (masked as f64) > bbox_area * max_coverage {
+    let coverage_limit = if region.textured { 0.55 } else { 0.85 };
+    if bbox_area <= 0.0 || (masked as f64) > bbox_area * coverage_limit {
         return None;
     }
     let patch = adaptive_inpaint::fast_repair(region);
@@ -112,38 +90,168 @@ fn safe_fast_preview_with_limit(
         .then_some(patch)
 }
 
-fn run_lama(
-    worker_state: &Arc<Mutex<State>>, key: u64, index: usize,
-    region: &adaptive_inpaint::RepairRegion, path: &std::path::Path,
-    model: InpaintModel, model_key: &str, perf: &PerformanceSettings,
+/// Larger masks are accepted only when the surrounding and unmasked pixels
+/// are both consistent with a plain background.
+fn mask_coverage_limit(
+    region: &adaptive_inpaint::RepairRegion,
+    line: &OcrTextLine,
+    lines: &[OcrTextLine],
+) -> f64 {
+    if !region.textured && adaptive_inpaint::has_solid_context(region, line, lines) {
+        0.85
+    } else {
+        0.55
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaskFit {
+    Ready,
+    Tightened,
+    TooBroad,
+}
+
+/// Reduce only mask padding; every originally detected pixel must remain.
+fn fit_repair_mask(
+    region: &mut adaptive_inpaint::RepairRegion,
+    line: &OcrTextLine,
+    lines: &[OcrTextLine],
+) -> MaskFit {
+    let bbox_area = (line.w.max(0.0) as f64 + 4.0) * (line.h.max(0.0) as f64 + 4.0);
+    let limit = ((bbox_area * mask_coverage_limit(region, line, lines)).floor() as usize)
+        .min(adaptive_inpaint::MAX_MASK_PIXELS);
+    let count = region.mask.iter().filter(|&&pixel| pixel != 0).count();
+    if count > 0 && count <= limit {
+        return MaskFit::Ready;
+    }
+    let Some(core) = region.core_mask.as_ref() else {
+        return MaskFit::TooBroad;
+    };
+    if core.len() != region.mask.len()
+        || core
+            .iter()
+            .zip(&region.mask)
+            .any(|(&c, &m)| c != 0 && m == 0)
+    {
+        return MaskFit::TooBroad;
+    }
+    let core_count = core.iter().filter(|&&pixel| pixel != 0).count();
+    if core_count == 0 || core_count > limit {
+        return MaskFit::TooBroad;
+    }
+    let width = region.width as usize;
+    let height = region.height as usize;
+    if width.checked_mul(height) != Some(core.len()) {
+        return MaskFit::TooBroad;
+    }
+    let mut cross = core.clone();
+    for y in 0..height {
+        for x in 0..width {
+            let i = y * width + x;
+            if core[i] == 0 {
+                continue;
+            }
+            if x > 0 {
+                cross[i - 1] = 1;
+            }
+            if x + 1 < width {
+                cross[i + 1] = 1;
+            }
+            if y > 0 {
+                cross[i - width] = 1;
+            }
+            if y + 1 < height {
+                cross[i + width] = 1;
+            }
+        }
+    }
+    for (candidate, &original) in cross.iter_mut().zip(&region.mask) {
+        if original == 0 {
+            *candidate = 0;
+        }
+    }
+    region.mask = if cross.iter().filter(|&&pixel| pixel != 0).count() <= limit {
+        cross
+    } else {
+        core.clone()
+    };
+    MaskFit::Tightened
+}
+
+fn run_inpaint(
+    worker_state: &Arc<Mutex<State>>,
+    key: u64,
+    index: usize,
+    frame: &FrameRgba,
+    region: &adaptive_inpaint::RepairRegion,
+    path: &std::path::Path,
+    model_key: &str,
+    perf: &PerformanceSettings,
 ) -> bool {
     let mut cache = MODEL.get_or_init(|| Mutex::new(None)).lock();
-    if worker_state.lock().key != key { return false; }
-    if cache.as_ref().is_none_or(|(existing, _)| existing != model_key) {
+    if worker_state.lock().key != key {
+        return false;
+    }
+    if cache
+        .as_ref()
+        .is_none_or(|(existing, _)| existing != model_key)
+    {
         *cache = None;
-        if !progress(worker_state, key, |p| p.phase = AdaptivePhase::LoadingInpaint) { return false; }
-        match crate::adapters::inpaint::LamaInpainter::new(path, model, perf.gpu_backend, perf.vram_limit_mb, perf.worker_threads) {
+        if !progress(worker_state, key, |p| {
+            p.phase = AdaptivePhase::LoadingInpaint
+        }) {
+            return false;
+        }
+        match crate::adapters::inpaint::HayaiInpainter::new(
+            path,
+            perf.gpu_backend,
+            perf.vram_limit_mb,
+            perf.worker_threads,
+        ) {
             Ok(model) => *cache = Some((model_key.to_owned(), model)),
             Err(error) => {
-                tracing::warn!("LaMa initialization failed: {error:#}");
-                progress(worker_state, key, |p| { p.phase = AdaptivePhase::Failed; p.errors += 1; p.error_message = Some(format!("Inpaint model: {error:#}")); });
+                tracing::warn!("Inpaint model initialization failed: {error:#}");
+                progress(worker_state, key, |p| {
+                    p.phase = AdaptivePhase::Failed;
+                    p.errors += 1;
+                    p.error_message = Some(format!("Inpaint model: {error:#}"));
+                });
                 return false;
             }
         }
     }
-    if !progress(worker_state, key, |p| p.phase = AdaptivePhase::Inpainting) { return false; }
-    let model = &mut cache.as_mut().unwrap().1;
-    let result = model.repair(region);
-    if model.used_cpu_fallback() && !progress(worker_state, key, |p| p.cpu_fallback = true) { return false; }
+    if !progress(worker_state, key, |p| p.phase = AdaptivePhase::Inpainting) {
+        return false;
+    }
+    let inpainter = &mut cache.as_mut().unwrap().1;
+    let result = match adaptive_inpaint::hayai_context(frame, region) {
+        Some(context) => inpainter.repair(&context).and_then(|patch| {
+            adaptive_inpaint::crop_patch(&patch, region)
+                .ok_or_else(|| anyhow::anyhow!("Invalid inpaint output crop"))
+        }),
+        None => Err(anyhow::anyhow!(
+            "Could not prepare the native-scale inpaint context"
+        )),
+    };
+    if inpainter.used_cpu_fallback() && !progress(worker_state, key, |p| p.cpu_fallback = true) {
+        return false;
+    }
     match result {
         Ok(patch) => {
             let mut state = worker_state.lock();
-            if !publish(&mut state, key, index, patch) { return false; }
+            if !publish(&mut state, key, index, patch) {
+                return false;
+            }
             state.progress.ai_repaired += 1;
         }
         Err(error) => {
-            tracing::warn!(index, "LaMa inpainting failed: {error:#}");
-            if !progress(worker_state, key, |p| { p.errors += 1; p.error_message = Some(format!("Inpaint: {error:#}")); }) { return false; }
+            tracing::warn!(index, "Inpainting failed: {error:#}");
+            if !progress(worker_state, key, |p| {
+                p.errors += 1;
+                p.error_message = Some(format!("Inpaint: {error:#}"));
+            }) {
+                return false;
+            }
         }
     }
     true
@@ -172,22 +280,32 @@ fn hash_repair_pixels(frame: &FrameRgba, lines: &[OcrTextLine], hash: &mut impl 
             continue;
         }
         let padding = i64::from(adaptive_inpaint::PADDING);
-        let x0 = (line.x.floor() as i64)
+        let mut x0 = (line.x.floor() as i64)
             .saturating_sub(padding)
             .clamp(0, width as i64) as usize;
-        let y0 = (line.y.floor() as i64)
+        let mut y0 = (line.y.floor() as i64)
             .saturating_sub(padding)
             .clamp(0, height as i64) as usize;
-        let x1 = (((line.x + line.w).ceil() as i64).saturating_add(padding)).clamp(0, width as i64)
-            as usize;
-        let y1 = (((line.y + line.h).ceil() as i64).saturating_add(padding)).clamp(0, height as i64)
-            as usize;
+        let mut x1 = (((line.x + line.w).ceil() as i64).saturating_add(padding))
+            .clamp(0, width as i64) as usize;
+        let mut y1 = (((line.y + line.h).ceil() as i64).saturating_add(padding))
+            .clamp(0, height as i64) as usize;
         if x0 >= x1
             || y0 >= y1
             || x1 - x0 > adaptive_inpaint::MAX_DIMENSION
             || y1 - y0 > adaptive_inpaint::MAX_DIMENSION
         {
             continue;
+        }
+        if let Some((x, y, w, h)) = adaptive_inpaint::hayai_context_bounds(
+            frame.width,
+            frame.height,
+            (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32),
+        ) {
+            x0 = x as usize;
+            y0 = y as usize;
+            x1 = x0 + w as usize;
+            y1 = y0 + h as usize;
         }
         for y in y0..y1 {
             frame.data[(y * width + x0) * 4..(y * width + x1) * 4].hash(hash);
@@ -202,22 +320,9 @@ pub fn request(
     lines: &[OcrTextLine],
     version: u32,
     perf: &PerformanceSettings,
-    model: InpaintModel,
-    mask_mode: InpaintMaskMode,
 ) -> Option<(u64, Vec<Option<Arc<RepairPatch>>>)> {
-    let model_path = crate::adapters::inpaint::model_path(model);
-    let text_mask_path = crate::adapters::inpaint::text_mask::model_path();
-    request_with_paths(
-        state,
-        frame,
-        lines,
-        version,
-        perf,
-        model,
-        model_path,
-        text_mask_path,
-        mask_mode,
-    )
+    let model_path = crate::adapters::inpaint::model_path();
+    request_with_paths(state, frame, lines, version, perf, model_path)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -227,22 +332,17 @@ fn request_with_paths(
     lines: &[OcrTextLine],
     version: u32,
     perf: &PerformanceSettings,
-    model: InpaintModel,
     model_path: Option<std::path::PathBuf>,
-    text_mask_path: Option<std::path::PathBuf>,
-    mask_mode: InpaintMaskMode,
 ) -> Option<(u64, Vec<Option<Arc<RepairPatch>>>)> {
     let model_key = format!(
-        "{:?}:{:?}:{:?}:{}:{}",
-        model, model_path, perf.gpu_backend, perf.vram_limit_mb, perf.worker_threads
+        "{:?}:{:?}:{}:{}",
+        model_path, perf.gpu_backend, perf.vram_limit_mb, perf.worker_threads
     );
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     frame.width.hash(&mut hash);
     frame.height.hash(&mut hash);
     version.hash(&mut hash);
     model_key.hash(&mut hash);
-    text_mask_path.hash(&mut hash);
-    mask_mode.hash(&mut hash);
     lines.len().hash(&mut hash);
     for line in lines {
         for value in [line.x, line.y, line.w, line.h] {
@@ -260,7 +360,6 @@ fn request_with_paths(
         current.progress = AdaptiveProgress {
             phase: AdaptivePhase::Queued,
             total: lines.len(),
-            missing_text_mask: mask_mode == InpaintMaskMode::ComicTextMask && text_mask_path.is_none(),
             missing_inpaint_model: model_path.is_none(),
             ..Default::default()
         };
@@ -273,8 +372,8 @@ fn request_with_paths(
         std::thread::spawn(move || {
             let _guard = WorkerGuard(worker_state.clone());
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                // Solid speech bubbles can be cleaned accurately without a
-                // text-segmentation model. Never run this preview on artwork.
+                // Publish a quick, safe preview before running Hayai on every
+                // suitable Classic mask, including solid backgrounds.
                 if !progress(&worker_state, key, |p| p.phase = AdaptivePhase::FastRepair) {
                     return;
                 }
@@ -284,188 +383,63 @@ fn request_with_paths(
                         return;
                     }
                     if let Some(fast) =
-                        adaptive_inpaint::prepare(&frame, std::slice::from_ref(line))
-                            .and_then(|r| safe_fast_preview(&r, line, &lines))
+                        adaptive_inpaint::prepare(&frame, std::slice::from_ref(line)).and_then(
+                            |mut region| {
+                                (fit_repair_mask(&mut region, line, &lines) != MaskFit::TooBroad)
+                                    .then(|| safe_fast_preview(&region, line, &lines))
+                                    .flatten()
+                            },
+                        )
                     {
                         if !publish(&mut worker_state.lock(), key, index, fast) {
                             return;
                         }
                         flat_done[index] = true;
                     }
-                    if mask_mode == InpaintMaskMode::ComicTextMask && text_mask_path.is_none()
-                        && !progress(&worker_state, key, |p| {
-                            p.processed = index + 1;
-                            if !flat_done[index] {
-                                p.rejected += 1;
-                            }
-                        })
-                    {
-                        return;
-                    }
-                }
-                if mask_mode == InpaintMaskMode::Classic {
-                    for (index, line) in lines.iter().enumerate() {
-                        if worker_state.lock().key != key { return; }
-                        if let (Some(path), Some(region)) = (model_path.as_ref(), adaptive_inpaint::prepare(&frame, std::slice::from_ref(line))) {
-                            let bbox_area = (line.w.max(0.0) as f64 + 4.0) * (line.h.max(0.0) as f64 + 4.0);
-                            let masked = region.mask.iter().filter(|&&pixel| pixel != 0).count();
-                            if bbox_area > 0.0 && (masked as f64) <= bbox_area * 0.55 {
-                                if !run_lama(&worker_state, key, index, &region, path, model, &model_key, &perf) { return; }
-                            } else if !progress(&worker_state, key, |p| { p.rejected += 1; p.broad_masks += 1; }) { return; }
-                        } else if !flat_done[index] && !progress(&worker_state, key, |p| p.rejected += 1) { return; }
-                        if !progress(&worker_state, key, |p| p.processed = index + 1) { return; }
-                    }
-                    return;
-                }
-                if lines.is_empty() {
-                    progress(&worker_state, key, |p| p.processed = p.total);
-                    return;
-                }
-                let Some(mask_path) = text_mask_path else {
-                    return;
-                };
-                if !progress(&worker_state, key, |p| {
-                    p.phase = AdaptivePhase::LoadingTextMask
-                }) {
-                    return;
-                }
-                let mask_key = format!(
-                    "{:?}:{:?}:{}:{}",
-                    mask_path, perf.gpu_backend, perf.vram_limit_mb, perf.worker_threads
-                );
-                let mut mask_cache = TEXT_MASK.get_or_init(|| Mutex::new(None)).lock();
-                if worker_state.lock().key != key {
-                    return;
-                }
-                if mask_cache
-                    .as_ref()
-                    .is_none_or(|(existing, _)| *existing != mask_key)
-                {
-                    *mask_cache = None;
-                    match crate::adapters::inpaint::text_mask::TextMaskModel::new(
-                        &mask_path,
-                        perf.gpu_backend,
-                        perf.vram_limit_mb,
-                        perf.worker_threads,
-                    ) {
-                        Ok(mask_model) => *mask_cache = Some((mask_key, mask_model)),
-                        Err(error) => {
-                            tracing::warn!("Text-mask initialization failed: {error:#}");
-                            progress(&worker_state, key, |p| {
-                                p.phase = AdaptivePhase::Failed;
-                                p.errors += 1;
-                                p.error_message = Some(format!("Text mask: {error:#}"));
-                            });
-                            return;
-                        }
-                    }
                 }
                 for (index, line) in lines.iter().enumerate() {
                     if worker_state.lock().key != key {
                         return;
                     }
-                    let Some(mut region) = adaptive_inpaint::crop_for_segmentation(&frame, line)
-                    else {
-                        if !progress(&worker_state, key, |p| {
+                    if let (Some(path), Some(mut region)) = (
+                        model_path.as_ref(),
+                        adaptive_inpaint::prepare(&frame, std::slice::from_ref(line)),
+                    ) {
+                        let fit = fit_repair_mask(&mut region, line, &lines);
+                        if fit != MaskFit::TooBroad {
+                            if fit == MaskFit::Tightened
+                                && !progress(&worker_state, key, |p| p.tightened_masks += 1)
+                            {
+                                return;
+                            }
+                            if !run_inpaint(
+                                &worker_state,
+                                key,
+                                index,
+                                &frame,
+                                &region,
+                                path,
+                                &model_key,
+                                &perf,
+                            ) {
+                                return;
+                            }
+                        } else if !progress(&worker_state, key, |p| {
                             p.rejected += 1;
-                            p.invalid_regions += 1;
-                            p.processed = index + 1;
+                            p.broad_masks += 1;
                         }) {
                             return;
                         }
-                        continue;
-                    };
-                    if !progress(&worker_state, key, |p| p.phase = AdaptivePhase::Segmenting) {
-                        return;
-                    }
-                    let mask_model = &mut mask_cache.as_mut().unwrap().1;
-                    let prediction_result = mask_model.segment(&region);
-                    if mask_model.used_cpu_fallback()
-                        && !progress(&worker_state, key, |p| p.cpu_fallback = true)
+                    } else if !flat_done[index]
+                        && !progress(&worker_state, key, |p| {
+                            p.rejected += 1;
+                            if model_path.is_some() {
+                                p.unavailable_masks += 1;
+                            }
+                        })
                     {
                         return;
                     }
-                    let prediction = match prediction_result {
-                        Ok(mask) => mask,
-                        Err(error) => {
-                            tracing::warn!(index, "Text segmentation failed: {error:#}");
-                            if !flat_done[index] && !clear_patch(&mut worker_state.lock(), key, index) {
-                                return;
-                            }
-                            if !progress(&worker_state, key, |p| {
-                                p.errors += 1;
-                                p.processed = index + 1;
-                                p.error_message = Some(format!("Text segmentation: {error:#}"));
-                            }) {
-                                return;
-                            }
-                            continue;
-                        }
-                    };
-                    match adaptive_inpaint::apply_segmentation(&mut region, line, &prediction) {
-                        Ok(refined) => {
-                            if refined && !progress(&worker_state, key, |p| p.refined_masks += 1) {
-                                return;
-                            }
-                        }
-                        Err(reason) => {
-                            tracing::debug!(
-                                index,
-                                ?reason,
-                                "Text mask rejected; keeping safe fallback"
-                            );
-                            if !flat_done[index] && !clear_patch(&mut worker_state.lock(), key, index) {
-                                return;
-                            }
-                            if !progress(&worker_state, key, |p| {
-                                use adaptive_inpaint::MaskRejection;
-                                p.rejected += 1;
-                                match reason {
-                                    MaskRejection::NoText => p.no_text += 1,
-                                    MaskRejection::TooBroad => p.broad_masks += 1,
-                                    MaskRejection::InvalidRegion => p.invalid_regions += 1,
-                                }
-                                p.processed = index + 1;
-                            }) {
-                                return;
-                            }
-                            continue;
-                        }
-                    }
-                    // Do not replace a flat preview with a mask that misses
-                    // strokes already covered by the earlier color mask.
-                    if flat_done[index] {
-                        if let Some(initial) = adaptive_inpaint::prepare(&frame, std::slice::from_ref(line)) {
-                            if initial.x == region.x && initial.y == region.y && initial.width == region.width && initial.height == region.height {
-                                for (segmented, &original) in region.mask.iter_mut().zip(&initial.mask) {
-                                    *segmented |= original;
-                                }
-                            }
-                        }
-                    }
-                    let coverage_limit = if flat_done[index] { 0.80 } else { 0.55 };
-                    if let Some(fast) = safe_fast_preview_with_limit(&region, line, &lines, coverage_limit) {
-                        if !publish(&mut worker_state.lock(), key, index, fast) {
-                            return;
-                        }
-                        if !progress(&worker_state, key, |p| p.processed = index + 1) {
-                            return;
-                        }
-                        continue;
-                    }
-                    if flat_done[index] {
-                        // The combined mask could be too broad; keep the safe
-                        // preview rather than replacing it with a partial mask.
-                        if !progress(&worker_state, key, |p| p.processed = index + 1) { return; }
-                        continue;
-                    }
-                    let Some(path) = model_path.as_ref() else {
-                        if !progress(&worker_state, key, |p| p.processed = index + 1) {
-                            return;
-                        }
-                        continue;
-                    };
-                    if !run_lama(&worker_state, key, index, &region, path, model, &model_key, &perf) { return; }
                     if !progress(&worker_state, key, |p| p.processed = index + 1) {
                         return;
                     }
@@ -499,26 +473,191 @@ fn request_with_paths(
 mod tests {
     use super::*;
 
-    #[test]
-    fn flat_preview_survives_text_mask_load_failure() {
+    fn closely_spaced_strokes_on_textured_context() -> (FrameRgba, [OcrTextLine; 1]) {
         let mut data = vec![255u8; 100 * 60 * 4];
-        for y in 25..34 {
-            for x in [40, 41, 50, 51, 60, 61] {
-                data[(y * 100 + x) * 4..(y * 100 + x) * 4 + 3].fill(0);
+        for y in 9..42 {
+            for x in 7..12 {
+                let i = (y * 100 + x) * 4;
+                data[i..i + 3].fill(0);
             }
         }
-        let frame = FrameRgba { width: 100, height: 60, data: Arc::new(data) };
-        let lines = [OcrTextLine { x: 38.0, y: 23.0, w: 28.0, h: 13.0, ..Default::default() }];
+        for y in 22..30 {
+            for x in (21..55).step_by(3) {
+                let i = (y * 100 + x) * 4;
+                data[i..i + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba {
+            width: 100,
+            height: 60,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 20.0,
+            y: 20.0,
+            w: 36.0,
+            h: 12.0,
+            ..Default::default()
+        }];
+        (frame, lines)
+    }
+
+    #[test]
+    fn broad_padding_is_tightened_without_losing_detected_strokes() {
+        let (frame, lines) = closely_spaced_strokes_on_textured_context();
+        let mut region = adaptive_inpaint::prepare(&frame, &lines).unwrap();
+        assert!(region.textured);
+        let limit = ((lines[0].w as f64 + 4.0) * (lines[0].h as f64 + 4.0) * 0.55) as usize;
+        let before = region.mask.iter().filter(|&&p| p != 0).count();
+        assert!(before > limit, "fixture must trigger the broad-mask guard");
+        let original = region.mask.clone();
+        let core = region.core_mask.clone().unwrap();
+        assert_eq!(
+            fit_repair_mask(&mut region, &lines[0], &lines),
+            MaskFit::Tightened
+        );
+        let after = region.mask.iter().filter(|&&p| p != 0).count();
+        assert!(after <= limit && after < before);
+        assert!(
+            core.iter()
+                .zip(&region.mask)
+                .all(|(&c, &m)| c == 0 || m != 0)
+        );
+        assert!(
+            region
+                .mask
+                .iter()
+                .zip(original)
+                .all(|(&new, old)| new == 0 || old != 0)
+        );
+    }
+
+    #[test]
+    fn broad_detected_pixels_are_not_discarded_to_force_a_repair() {
+        let (frame, lines) = closely_spaced_strokes_on_textured_context();
+        let mut region = adaptive_inpaint::prepare(&frame, &lines).unwrap();
+        region.core_mask = Some(region.mask.clone());
+        let original = region.mask.clone();
+        assert_eq!(
+            fit_repair_mask(&mut region, &lines[0], &lines),
+            MaskFit::TooBroad
+        );
+        assert_eq!(region.mask, original);
+    }
+
+    #[test]
+    #[ignore = "requires the local Hayai ONNX model"]
+    fn real_hayai_repairs_previously_rejected_broad_padding() {
+        let (frame, lines) = closely_spaced_strokes_on_textured_context();
+        let core = adaptive_inpaint::prepare(&frame, &lines)
+            .unwrap()
+            .core_mask
+            .unwrap();
         let state = Arc::new(Mutex::new(State::default()));
-        let perf = PerformanceSettings { gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu, ..Default::default() };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let perf = PerformanceSettings {
+            gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu,
+            worker_threads: 2,
+            ..Default::default()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
-            let _ = request_with_paths(&state, frame.clone(), &lines, 0, &perf, InpaintModel::BigLama, None, Some("target/does-not-exist-text-mask.onnx".into()), InpaintMaskMode::ComicTextMask);
+            let _ = request_with_paths(
+                &state,
+                frame.clone(),
+                &lines,
+                0,
+                &perf,
+                Some("target/inpaint-check/hayai-inpaint-nano.onnx".into()),
+            );
             if state.lock().finished {
-                let (progress, repaired) = state.lock().progress();
-                assert_eq!(progress.phase, AdaptivePhase::Failed);
-                assert_eq!(repaired, 1);
-                assert!(state.lock().patches[0].is_some());
+                let state = state.lock();
+                assert_eq!(state.progress.ai_repaired, 1, "{:?}", state.progress);
+                assert_eq!(state.progress.tightened_masks, 1);
+                assert_eq!(state.progress.broad_masks, 0);
+                let patch = state.patches[0].as_ref().unwrap();
+                assert!(
+                    core.iter()
+                        .zip(patch.rgba.chunks_exact(4))
+                        .all(|(&c, rgba)| c == 0 || rgba[3] == 255)
+                );
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Hayai worker timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn dense_mask_is_allowed_on_solid_background_but_not_on_artwork() {
+        let mut data = vec![255u8; 100 * 60 * 4];
+        for y in 22..35 {
+            for x in 23..57 {
+                let i = (y * 100 + x) * 4;
+                data[i..i + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba {
+            width: 100,
+            height: 60,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 20.0,
+            y: 20.0,
+            w: 40.0,
+            h: 16.0,
+            ..Default::default()
+        }];
+        let region = adaptive_inpaint::prepare(&frame, &lines).unwrap();
+        let ratio = region.mask.iter().filter(|&&p| p != 0).count() as f64
+            / ((lines[0].w as f64 + 4.0) * (lines[0].h as f64 + 4.0));
+        assert!(
+            ratio > 0.55 && ratio < 0.85,
+            "unexpected mask coverage: {ratio}"
+        );
+        assert_eq!(mask_coverage_limit(&region, &lines[0], &lines), 0.85);
+        assert!(safe_fast_preview(&region, &lines[0], &lines).is_some());
+        let mut textured = region.clone();
+        textured.textured = true;
+        assert_eq!(mask_coverage_limit(&textured, &lines[0], &lines), 0.55);
+        assert!(safe_fast_preview(&textured, &lines[0], &lines).is_none());
+    }
+
+    #[test]
+    fn unavailable_mask_is_reported_separately_from_missing_model() {
+        let frame = FrameRgba {
+            width: 80,
+            height: 50,
+            data: Arc::new(vec![255; 80 * 50 * 4]),
+        };
+        let lines = [OcrTextLine {
+            x: 20.0,
+            y: 15.0,
+            w: 20.0,
+            h: 10.0,
+            ..Default::default()
+        }];
+        let state = Arc::new(Mutex::new(State::default()));
+        let perf = PerformanceSettings::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let _ = request_with_paths(
+                &state,
+                frame.clone(),
+                &lines,
+                0,
+                &perf,
+                Some("unused-model.onnx".into()),
+            );
+            if state.lock().finished {
+                let progress = state.lock().progress().0;
+                assert_eq!(progress.unavailable_masks, 1);
+                assert_eq!(progress.rejected, 1);
+                assert!(!progress.missing_inpaint_model);
+                assert_eq!(progress.errors, 0);
                 break;
             }
             assert!(std::time::Instant::now() < deadline);
@@ -527,37 +666,120 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the local Comic Text Mask model and labeled fixture"]
-    fn flat_preview_is_refined_by_real_text_mask() {
-        let truth = image::open("target/inpaint-check/comic-fixture-label.png").unwrap().to_luma8();
-        let (w, h) = truth.dimensions();
-        let mut rgba = vec![255u8; w as usize * h as usize * 4];
-        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-        for (x, y, p) in truth.enumerate_pixels() {
-            if p[0] == 0 { continue; }
-            let i = ((y * w + x) * 4) as usize;
-            rgba[i..i + 3].fill(0);
-            x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y);
+    #[ignore = "requires the local Hayai ONNX model"]
+    fn dense_solid_mask_is_sent_to_real_hayai() {
+        let mut data = vec![255u8; 100 * 60 * 4];
+        for y in 22..35 {
+            for x in 23..57 {
+                let i = (y * 100 + x) * 4;
+                data[i..i + 3].fill(0);
+            }
         }
-        assert!(x1 > x0 && y1 > y0);
-        let frame = FrameRgba { width: w, height: h, data: Arc::new(rgba) };
-        let lines = [OcrTextLine { x: x0.saturating_sub(8) as f32, y: y0.saturating_sub(7) as f32, w: (x1 + 9 - x0.saturating_sub(8)) as f32, h: (y1 + 8 - y0.saturating_sub(7)) as f32, ..Default::default() }];
-        let initial = adaptive_inpaint::prepare(&frame, &lines).unwrap();
-        assert!(safe_fast_preview(&initial, &lines[0], &lines).is_some());
+        let frame = FrameRgba {
+            width: 100,
+            height: 60,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 20.0,
+            y: 20.0,
+            w: 40.0,
+            h: 16.0,
+            ..Default::default()
+        }];
         let state = Arc::new(Mutex::new(State::default()));
-        let perf = PerformanceSettings { gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu, worker_threads: 2, ..Default::default() };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let perf = PerformanceSettings {
+            gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu,
+            worker_threads: 2,
+            ..Default::default()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
-            let _ = request_with_paths(&state, frame.clone(), &lines, 0, &perf, InpaintModel::BigLama, None, Some("target/inpaint-check/comic-text-mask.onnx".into()), InpaintMaskMode::ComicTextMask);
+            let _ = request_with_paths(
+                &state,
+                frame.clone(),
+                &lines,
+                0,
+                &perf,
+                Some("target/inpaint-check/hayai-inpaint-nano.onnx".into()),
+            );
             if state.lock().finished {
                 let state = state.lock();
-                assert_eq!(state.progress.errors, 0, "{:?}", state.progress);
-                assert!(state.revision >= 3, "text mask did not refine the fast preview: {:?}", state.progress);
-                let patch = state.patches[0].as_ref().unwrap();
-                assert!(initial.mask.iter().zip(patch.rgba.chunks_exact(4)).all(|(&m, pixel)| m == 0 || pixel[3] != 0), "refined preview lost previously masked text");
+                assert_eq!(state.progress.ai_repaired, 1, "{:?}", state.progress);
+                assert_eq!(state.progress.rejected, 0);
+                assert!(state.patches[0].is_some());
                 break;
             }
             assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local Hayai ONNX model"]
+    fn real_hayai_inpaints_colored_background() {
+        let background = [130u8, 180, 210];
+        let ink = [20u8, 20, 20];
+        let mut data = vec![0u8; 100 * 60 * 4];
+        for pixel in data.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&background);
+            pixel[3] = 255;
+        }
+        for y in 25..34 {
+            for x in [40, 41, 50, 51, 60, 61] {
+                data[(y * 100 + x) * 4..(y * 100 + x) * 4 + 3].copy_from_slice(&ink);
+            }
+        }
+        let frame = FrameRgba {
+            width: 100,
+            height: 60,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 38.0,
+            y: 23.0,
+            w: 28.0,
+            h: 13.0,
+            ..Default::default()
+        }];
+        let state = Arc::new(Mutex::new(State::default()));
+        let perf = PerformanceSettings {
+            gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu,
+            worker_threads: 2,
+            ..Default::default()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            let _ = request_with_paths(
+                &state,
+                frame.clone(),
+                &lines,
+                0,
+                &perf,
+                Some("target/inpaint-check/hayai-inpaint-nano.onnx".into()),
+            );
+            if state.lock().finished {
+                let state = state.lock();
+                assert_eq!(state.progress.ai_repaired, 1, "{:?}", state.progress);
+                let patch = state.patches[0].as_ref().unwrap();
+                let i = (((29 - patch.y) * patch.width + (40 - patch.x)) * 4) as usize;
+                let after = (0..3)
+                    .map(|c| (i32::from(patch.rgba[i + c]) - i32::from(background[c])).abs())
+                    .sum::<i32>();
+                let before = (0..3)
+                    .map(|c| (i32::from(ink[c]) - i32::from(background[c])).abs())
+                    .sum::<i32>();
+                assert_eq!(patch.rgba[i + 3], 255);
+                assert!(
+                    after < before,
+                    "repaired pixel is farther from the background: before={before}, after={after}"
+                );
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Hayai worker timed out"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
@@ -758,96 +980,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires both LaMa models, text-mask model and the local screenshot-derived fixture"]
-    fn worker_runs_text_mask_and_both_lama_models_on_textured_crop() {
-        let rgb = image::open("target/inpaint-check/comic-fixture.png")
-            .unwrap()
-            .to_rgba8();
-        let frame = FrameRgba {
-            width: rgb.width(),
-            height: rgb.height(),
-            data: Arc::new(rgb.into_raw()),
-        };
-        let lines = [OcrTextLine {
-            x: 6.0,
-            y: 6.0,
-            w: 149.0,
-            h: 44.0,
-            ..Default::default()
-        }];
-        let heuristic = adaptive_inpaint::prepare(&frame, &lines).unwrap();
-        assert!(heuristic.textured);
-        assert!(
-            !adaptive_inpaint::has_solid_context(&heuristic, &lines[0], &lines),
-            "artwork must not use the flat-background shortcut"
-        );
-        let settings = PerformanceSettings {
-            gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu,
-            worker_threads: 2,
-            ..Default::default()
-        };
-        for (model, model_path) in [
-            (InpaintModel::BigLama, "target/inpaint-check/lama_fp32.onnx"),
-            (
-                InpaintModel::LamaManga,
-                "target/inpaint-check/lama-manga.onnx",
-            ),
-        ] {
-            let state = Arc::new(Mutex::new(State::default()));
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-            loop {
-                let _ = request_with_paths(
-                    &state,
-                    frame.clone(),
-                    &lines,
-                    0,
-                    &settings,
-                    model,
-                    Some(model_path.into()),
-                    Some("target/inpaint-check/comic-text-mask.onnx".into()),
-                    InpaintMaskMode::ComicTextMask,
-                );
-                if state.lock().finished {
-                    let result = request_with_paths(
-                        &state,
-                        frame.clone(),
-                        &lines,
-                        0,
-                        &settings,
-                        model,
-                        Some(model_path.into()),
-                        Some("target/inpaint-check/comic-text-mask.onnx".into()),
-                        InpaintMaskMode::ComicTextMask,
-                    );
-                    let (_, patches) = result.expect("model worker did not publish a patch");
-                    let patch = patches[0].as_ref().expect("textured crop was not repaired");
-                    assert!(patch.rgba.chunks_exact(4).any(|p| p[3] == 255));
-                    let (progress, repaired) = state.lock().progress();
-                    assert_eq!(progress.phase, AdaptivePhase::Finished);
-                    assert_eq!(
-                        (
-                            progress.processed,
-                            progress.total,
-                            progress.rejected,
-                            progress.errors,
-                            repaired
-                        ),
-                        (1, 1, 0, 0, 1)
-                    );
-                    break;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "model worker timed out"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires the local LaMa model files"]
-    fn classic_worker_runs_both_lama_models_without_text_mask() {
+    #[ignore = "requires the local inpaint model files"]
+    fn hayai_worker_repairs_classic_mask_on_cpu_and_directml() {
         let (width, height) = (100usize, 60usize);
         let mut data = vec![255u8; width * height * 4];
         // Artwork outside the text makes this a textured crop.
@@ -861,28 +995,112 @@ mod tests {
                 data[(y * width + x) * 4..(y * width + x) * 4 + 3].fill(0);
             }
         }
-        let frame = FrameRgba { width: width as u32, height: height as u32, data: Arc::new(data) };
-        let lines = [OcrTextLine { x: 38.0, y: 23.0, w: 28.0, h: 13.0, ..Default::default() }];
+        let frame = FrameRgba {
+            width: width as u32,
+            height: height as u32,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 38.0,
+            y: 23.0,
+            w: 28.0,
+            h: 13.0,
+            ..Default::default()
+        }];
         let region = adaptive_inpaint::prepare(&frame, &lines).unwrap();
         assert!(safe_fast_preview(&region, &lines[0], &lines).is_none());
-        let settings = PerformanceSettings { gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu, worker_threads: 2, ..Default::default() };
-        for (model, path) in [(InpaintModel::BigLama, "target/inpaint-check/lama_fp32.onnx"), (InpaintModel::LamaManga, "target/inpaint-check/lama-manga.onnx")] {
+        for backend in [
+            crate::infrastructure::settings::GpuBackend::Cpu,
+            crate::infrastructure::settings::GpuBackend::DirectMl,
+        ] {
+            let settings = PerformanceSettings {
+                gpu_backend: backend,
+                worker_threads: 2,
+                ..Default::default()
+            };
             let state = Arc::new(Mutex::new(State::default()));
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
             loop {
-                let patches = request_with_paths(&state, frame.clone(), &lines, 0, &settings, model, Some(path.into()), None, InpaintMaskMode::Classic);
+                let _ = request_with_paths(
+                    &state,
+                    frame.clone(),
+                    &lines,
+                    0,
+                    &settings,
+                    Some("target/inpaint-check/hayai-inpaint-nano.onnx".into()),
+                );
                 if state.lock().finished {
                     let (progress, repaired) = state.lock().progress();
-                    assert_eq!(progress.ai_repaired, 1, "LaMa did not run: {progress:?}");
+                    assert_eq!(progress.ai_repaired, 1, "Hayai did not run: {progress:?}");
                     assert_eq!(progress.errors, 0);
-                    assert!(!progress.missing_text_mask);
                     assert_eq!(repaired, 1);
-                    assert!(patches.unwrap().1[0].is_some());
+                    assert!(state.lock().patches[0].is_some());
                     break;
                 }
-                assert!(std::time::Instant::now() < deadline, "LaMa worker timed out");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Hayai worker timed out"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the local Hayai ONNX model"]
+    fn hayai_worker_refines_a_flat_classic_preview() {
+        let mut data = vec![255u8; 100 * 60 * 4];
+        for y in 25..34 {
+            for x in [40, 41, 50, 51, 60, 61] {
+                data[(y * 100 + x) * 4..(y * 100 + x) * 4 + 3].fill(0);
+            }
+        }
+        let frame = FrameRgba {
+            width: 100,
+            height: 60,
+            data: Arc::new(data),
+        };
+        let lines = [OcrTextLine {
+            x: 38.0,
+            y: 23.0,
+            w: 28.0,
+            h: 13.0,
+            ..Default::default()
+        }];
+        let region = adaptive_inpaint::prepare(&frame, &lines).unwrap();
+        assert!(safe_fast_preview(&region, &lines[0], &lines).is_some());
+        let settings = PerformanceSettings {
+            gpu_backend: crate::infrastructure::settings::GpuBackend::Cpu,
+            worker_threads: 2,
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(State::default()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            let _ = request_with_paths(
+                &state,
+                frame.clone(),
+                &lines,
+                0,
+                &settings,
+                Some("target/inpaint-check/hayai-inpaint-nano.onnx".into()),
+            );
+            if state.lock().finished {
+                let state = state.lock();
+                assert_eq!(state.progress.ai_repaired, 1, "{:?}", state.progress);
+                assert_eq!(state.progress.errors, 0);
+                assert!(
+                    state.revision >= 3,
+                    "the Hayai result must replace the fast preview"
+                );
+                assert!(state.patches[0].is_some());
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Hayai worker timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
@@ -895,6 +1113,7 @@ mod tests {
             height: 2,
             rgb: vec![100; 12],
             mask: vec![1, 0, 0, 0],
+            core_mask: None,
             textured: true,
         };
         let line = OcrTextLine {
@@ -910,13 +1129,13 @@ mod tests {
     #[test]
     fn changing_pixels_outside_repair_context_does_not_restart_work() {
         let frame = FrameRgba {
-            width: 100,
-            height: 50,
-            data: Arc::new(vec![255; 100 * 50 * 4]),
+            width: 1000,
+            height: 600,
+            data: Arc::new(vec![255; 1000 * 600 * 4]),
         };
         let lines = [OcrTextLine {
-            x: 20.0,
-            y: 15.0,
+            x: 300.0,
+            y: 300.0,
             w: 8.0,
             h: 12.0,
             ..Default::default()
@@ -927,18 +1146,46 @@ mod tests {
             hash.finish()
         };
         let mut data = frame.data.as_ref().clone();
-        data[(45 * 100 + 90) * 4] = 0;
+        data[(500 * 1000 + 900) * 4] = 0;
         let outside = FrameRgba {
             data: Arc::new(data.clone()),
             ..frame.clone()
         };
         assert_eq!(fingerprint(&frame), fingerprint(&outside));
-        data[(20 * 100 + 22) * 4] = 0;
+        data[(305 * 1000 + 302) * 4] = 0;
         let inside = FrameRgba {
             data: Arc::new(data),
             ..frame.clone()
         };
         assert_ne!(fingerprint(&frame), fingerprint(&inside));
+    }
+
+    #[test]
+    fn hayai_fingerprint_includes_the_larger_native_context() {
+        let frame = FrameRgba {
+            width: 800,
+            height: 800,
+            data: Arc::new(vec![255; 800 * 800 * 4]),
+        };
+        let lines = [OcrTextLine {
+            x: 390.0,
+            y: 390.0,
+            w: 20.0,
+            h: 20.0,
+            ..Default::default()
+        }];
+        let fingerprint = |frame: &FrameRgba| {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            hash_repair_pixels(frame, &lines, &mut hash);
+            hash.finish()
+        };
+        let mut data = frame.data.as_ref().clone();
+        data[(300 * 800 + 300) * 4] = 0;
+        let changed = FrameRgba {
+            data: Arc::new(data),
+            ..frame.clone()
+        };
+        assert_ne!(fingerprint(&frame), fingerprint(&changed));
     }
 
     #[test]
@@ -959,10 +1206,6 @@ mod tests {
         assert!(state.patches[0].is_none());
         assert!(publish(&mut state, 2, 0, patch));
         assert_eq!(state.revision, 1);
-        assert!(!clear_patch(&mut state, 1, 0));
-        assert!(state.patches[0].is_some());
-        assert!(clear_patch(&mut state, 2, 0));
-        assert!(state.patches[0].is_none());
     }
 
     #[test]
@@ -973,8 +1216,8 @@ mod tests {
         }));
         assert!(!progress(&state, 1, |p| p.phase = AdaptivePhase::Failed));
         assert_eq!(state.lock().progress().0.phase, AdaptivePhase::Waiting);
-        assert!(progress(&state, 2, |p| p.phase = AdaptivePhase::Segmenting));
-        assert_eq!(state.lock().progress().0.phase, AdaptivePhase::Segmenting);
+        assert!(progress(&state, 2, |p| p.phase = AdaptivePhase::Inpainting));
+        assert_eq!(state.lock().progress().0.phase, AdaptivePhase::Inpainting);
     }
 
     #[test]
@@ -1026,17 +1269,9 @@ mod tests {
         let settings = PerformanceSettings::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if let Some((_, patches)) = request_with_paths(
-                &state,
-                frame.clone(),
-                &lines,
-                0,
-                &settings,
-                InpaintModel::BigLama,
-                None,
-                None,
-                InpaintMaskMode::ComicTextMask,
-            ) {
+            if let Some((_, patches)) =
+                request_with_paths(&state, frame.clone(), &lines, 0, &settings, None)
+            {
                 let patch = patches[0].as_ref().unwrap();
                 let i = (((12 - patch.y) * patch.width + (25 - patch.x)) * 4) as usize;
                 assert_eq!(&patch.rgba[i..i + 4], &[255, 255, 255, 255]);
@@ -1078,17 +1313,7 @@ mod tests {
         let settings = PerformanceSettings::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let result = request_with_paths(
-                &state,
-                frame.clone(),
-                &lines,
-                0,
-                &settings,
-                InpaintModel::BigLama,
-                None,
-                None,
-                InpaintMaskMode::ComicTextMask,
-            );
+            let result = request_with_paths(&state, frame.clone(), &lines, 0, &settings, None);
             if let Some((_, patches)) = result {
                 if patches[0].is_some() && patches[2].is_some() && state.lock().finished {
                     assert!(patches[1].is_none());
@@ -1103,7 +1328,7 @@ mod tests {
                         ),
                         (3, 3, 1, 2)
                     );
-                    assert!(progress.missing_text_mask);
+                    assert!(progress.missing_inpaint_model);
                     break;
                 }
             }

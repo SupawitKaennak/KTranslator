@@ -92,48 +92,68 @@ pub const BUBBLE_YOLO_MODEL: ModelAsset<'static> = ModelAsset {
     path: "models/bubble-yolo/yolo26n.onnx",
 };
 
-pub const LAMA_MODEL: ModelAsset<'static> = ModelAsset {
-    name: "LaMa Inpainting",
-    url: "https://huggingface.co/sapienkit/LaMa-ONNX/resolve/main/lama_fp32.onnx",
-    path: "models/lama/lama_fp32.onnx",
+pub const HAYAI_NANO_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "Hayai Inpaint Nano",
+    url: "https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx",
+    path: "models/hayai/hayai-inpaint-nano.onnx",
 };
 
-pub const LAMA_MANGA_MODEL: ModelAsset<'static> = ModelAsset {
-    name: "LaMa Manga Inpainting",
-    url: "https://huggingface.co/mayocream/lama-manga-onnx/resolve/b55497aadbfcb9740e1ed16f008268d71b4f3f79/lama-manga.onnx",
-    path: "models/lama/lama-manga.onnx",
-};
+pub const HAYAI_MIN_BYTES: u64 = 8 * 1024 * 1024;
 
-pub const TEXT_MASK_MODEL: ModelAsset<'static> = ModelAsset {
-    name: "Comic Text Mask",
-    url: "https://huggingface.co/DeWoke/comic-text-mask-onnx/resolve/main/model.onnx",
-    path: "models/inpaint-text-mask/model.onnx",
-};
-
-pub fn check_text_mask_exists() -> bool { check_model_exists(&TEXT_MASK_MODEL, 50 * 1024 * 1024) }
-
-pub async fn download_text_mask_model(progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
-    download_asset_list(std::slice::from_ref(&TEXT_MASK_MODEL), &progress_tx, true, None).await?;
-    anyhow::ensure!(check_text_mask_exists(), "Downloaded text-mask model is incomplete");
-    let _ = progress_tx.send(DownloadProgress { current_file: "Comic Text Mask downloaded successfully!".into(), progress: 1.0, is_downloading: false, error: None });
-    Ok(())
+pub fn check_inpaint_model_exists() -> bool {
+    inpaint_model_path().is_some()
 }
 
-pub fn inpaint_asset(model: crate::infrastructure::settings::InpaintModel) -> &'static ModelAsset<'static> {
-    match model {
-        crate::infrastructure::settings::InpaintModel::BigLama => &LAMA_MODEL,
-        crate::infrastructure::settings::InpaintModel::LamaManga => &LAMA_MANGA_MODEL,
+/// Prefer the current folder, migrating a previously installed Hayai model
+/// without deleting or overwriting the original file.
+pub fn inpaint_model_path() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() { roots.push(cwd); }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if !roots.iter().any(|root| root == parent) { roots.push(parent.to_path_buf()); }
+        }
     }
+    resolve_inpaint_model(&roots, HAYAI_MIN_BYTES)
 }
 
-pub fn check_inpaint_model_exists(model: crate::infrastructure::settings::InpaintModel) -> bool {
-    check_model_exists(inpaint_asset(model), 190 * 1024 * 1024)
+fn resolve_inpaint_model(roots: &[PathBuf], min_bytes: u64) -> Option<PathBuf> {
+    let valid = |path: &std::path::Path| fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > min_bytes);
+    for root in roots {
+        let current = root.join(HAYAI_NANO_MODEL.path);
+        if valid(&current) { return Some(current); }
+    }
+    for root in roots {
+        let previous = root.join("models/lama/hayai-inpaint-nano.onnx");
+        if !valid(&previous) { continue; }
+        let current = root.join(HAYAI_NANO_MODEL.path);
+        // A pre-existing invalid destination is left alone; using the prior
+        // model is safer than overwriting a file that may belong to the user.
+        if !current.exists() {
+            let copied = (|| -> std::io::Result<()> {
+                let parent = current.parent().ok_or_else(|| std::io::Error::other("Invalid model path"))?;
+                fs::create_dir_all(parent)?;
+                let mut source = fs::File::open(&previous)?;
+                let expected = source.metadata()?.len();
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                let copied = std::io::copy(&mut source, &mut staged)?;
+                if copied != expected { return Err(std::io::Error::other("Incomplete model copy")); }
+                staged.flush()?;
+                staged.persist_noclobber(&current).map_err(|error| error.error)?;
+                Ok(())
+            })();
+            if let Err(error) = copied { tracing::warn!("Could not migrate Hayai model: {error}"); }
+        }
+        if valid(&current) { return Some(current); }
+        return Some(previous);
+    }
+    None
 }
 
-pub async fn download_inpaint_model(model: crate::infrastructure::settings::InpaintModel, progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
-    download_asset_list(std::slice::from_ref(inpaint_asset(model)), &progress_tx, true, None).await?;
-    anyhow::ensure!(check_inpaint_model_exists(model), "Downloaded inpainting model is incomplete");
-    let _ = progress_tx.send(DownloadProgress { current_file: format!("{} downloaded successfully!", model.label()), progress: 1.0, is_downloading: false, error: None });
+pub async fn download_inpaint_model(progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
+    download_asset_list(std::slice::from_ref(&HAYAI_NANO_MODEL), &progress_tx, true, None).await?;
+    anyhow::ensure!(check_inpaint_model_exists(), "Downloaded inpainting model is incomplete");
+    let _ = progress_tx.send(DownloadProgress { current_file: "Hayai Inpaint Nano downloaded successfully!".into(), progress: 1.0, is_downloading: false, error: None });
     Ok(())
 }
 
@@ -260,9 +280,7 @@ async fn download_asset_list(
             }
         }
         let is_onnx = dest_path.extension().and_then(|s| s.to_str()) == Some("onnx");
-        let min_bytes = if asset.path == LAMA_MODEL.path || asset.path == LAMA_MANGA_MODEL.path {
-            190 * 1024 * 1024
-        } else if asset.path == TEXT_MASK_MODEL.path { 50 * 1024 * 1024 } else if is_onnx { 1024 * 1024 } else { 0 };
+        let min_bytes = if asset.path == HAYAI_NANO_MODEL.path { HAYAI_MIN_BYTES } else if is_onnx { 1024 * 1024 } else { 0 };
         if downloaded <= min_bytes || (total_size > 0 && downloaded != total_size) {
             anyhow::bail!("Downloaded model file is incomplete or too small: {}", asset.name);
         }
@@ -379,6 +397,51 @@ pub async fn download_bubble_yolo_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_hayai_to_new_folder_without_removing_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let previous = root.join("models/lama/hayai-inpaint-nano.onnx");
+        let current = root.join(HAYAI_NANO_MODEL.path);
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::write(&previous, b"original-model").unwrap();
+        assert_eq!(resolve_inpaint_model(std::slice::from_ref(&root), 4), Some(current.clone()));
+        assert_eq!(fs::read(&current).unwrap(), b"original-model");
+        assert_eq!(fs::read(&previous).unwrap(), b"original-model");
+        fs::write(&previous, b"changed-old-model").unwrap();
+        assert_eq!(resolve_inpaint_model(&[root], 4), Some(current.clone()));
+        assert_eq!(fs::read(current).unwrap(), b"original-model");
+    }
+
+    #[test]
+    fn migration_never_overwrites_an_existing_invalid_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let previous = root.join("models/lama/hayai-inpaint-nano.onnx");
+        let current = root.join(HAYAI_NANO_MODEL.path);
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::write(&previous, b"original-model").unwrap();
+        fs::write(&current, b"bad").unwrap();
+        assert_eq!(resolve_inpaint_model(&[root], 4), Some(previous.clone()));
+        assert_eq!(fs::read(current).unwrap(), b"bad");
+        assert_eq!(fs::read(previous).unwrap(), b"original-model");
+    }
+
+    #[test]
+    fn installed_current_model_takes_precedence_across_roots() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let previous = first.path().join("models/lama/hayai-inpaint-nano.onnx");
+        let current = second.path().join(HAYAI_NANO_MODEL.path);
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::write(&previous, b"old-model").unwrap();
+        fs::write(&current, b"new-model").unwrap();
+        assert_eq!(resolve_inpaint_model(&[first.path().to_path_buf(), second.path().to_path_buf()], 4), Some(current));
+        assert!(!first.path().join(HAYAI_NANO_MODEL.path).exists());
+    }
 
     #[test]
     fn staged_reinstall_preserves_old_file_on_failure_and_replaces_on_success() {

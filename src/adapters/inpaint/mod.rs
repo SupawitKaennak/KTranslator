@@ -1,7 +1,6 @@
-//! LaMa ONNX adapter. Only the masked pixels are returned to the overlay.
-pub mod text_mask;
+//! Hayai ONNX adapter. Only the masked pixels are returned to the overlay.
 use crate::core::usecases::adaptive_inpaint::{RepairPatch, RepairRegion};
-use crate::infrastructure::settings::{GpuBackend, InpaintModel};
+use crate::infrastructure::settings::GpuBackend;
 use anyhow::{Context, Result};
 use image::{ImageBuffer, Luma, Rgb, imageops::FilterType};
 use ndarray::Array4;
@@ -12,17 +11,25 @@ const SIDE: u32 = 512;
 
 /// Project every masked source pixel onto every overlapping destination pixel.
 /// Nearest-neighbour downsampling can otherwise drop thin text completely.
-fn resize_mask_conservatively(mask: &ImageBuffer<Luma<u8>, Vec<u8>>, width: u32, height: u32) -> ImageBuffer<Luma<u8>, Vec<u8>> {
+fn resize_mask_conservatively(
+    mask: &ImageBuffer<Luma<u8>, Vec<u8>>,
+    width: u32,
+    height: u32,
+) -> ImageBuffer<Luma<u8>, Vec<u8>> {
     let (source_width, source_height) = mask.dimensions();
     let mut result = ImageBuffer::<Luma<u8>, Vec<u8>>::new(width, height);
     for (x, y, pixel) in mask.enumerate_pixels() {
-        if pixel[0] == 0 { continue; }
+        if pixel[0] == 0 {
+            continue;
+        }
         let x0 = (u64::from(x) * u64::from(width) / u64::from(source_width)) as u32;
         let y0 = (u64::from(y) * u64::from(height) / u64::from(source_height)) as u32;
         let x1 = (u64::from(x + 1) * u64::from(width)).div_ceil(u64::from(source_width)) as u32;
         let y1 = (u64::from(y + 1) * u64::from(height)).div_ceil(u64::from(source_height)) as u32;
         for dy in y0..y1.min(height) {
-            for dx in x0..x1.min(width) { result.put_pixel(dx, dy, Luma([255])); }
+            for dx in x0..x1.min(width) {
+                result.put_pixel(dx, dy, Luma([255]));
+            }
         }
     }
     result
@@ -47,36 +54,20 @@ fn retry_on_cpu<T>(
         Err(error) => Err(error),
     }
 }
-pub fn model_path(model: InpaintModel) -> Option<PathBuf> {
-    let path = crate::infrastructure::asset_download_manager::inpaint_asset(model).path;
-    let local = PathBuf::from(path);
-    if std::fs::metadata(&local).is_ok_and(|m| m.is_file() && m.len() > 190 * 1024 * 1024) {
-        return Some(local);
-    }
-    let exe = std::env::current_exe().ok()?;
-    let beside_exe = exe.parent()?.join(path);
-    std::fs::metadata(&beside_exe)
-        .is_ok_and(|m| m.is_file() && m.len() > 190 * 1024 * 1024)
-        .then_some(beside_exe)
+pub fn model_path() -> Option<PathBuf> {
+    crate::infrastructure::asset_download_manager::inpaint_model_path()
 }
 
-pub struct LamaInpainter {
+pub struct HayaiInpainter {
     session: Session,
-    model: InpaintModel,
     path: PathBuf,
     threads: usize,
     backend: GpuBackend,
     cpu_fallback: bool,
 }
 
-impl LamaInpainter {
-    pub fn new(
-        path: &Path,
-        model: InpaintModel,
-        backend: GpuBackend,
-        vram_mb: u32,
-        threads: usize,
-    ) -> Result<Self> {
+impl HayaiInpainter {
+    pub fn new(path: &Path, backend: GpuBackend, vram_mb: u32, threads: usize) -> Result<Self> {
         let mut actual = backend;
         let initial = crate::adapters::ocr::onnx_inference_engine::OnnxEngine::create_session(
             path, backend, vram_mb, threads,
@@ -93,7 +84,6 @@ impl LamaInpainter {
         })?;
         Ok(Self {
             session,
-            model,
             path: path.to_path_buf(),
             threads,
             backend: actual,
@@ -136,7 +126,9 @@ impl LamaInpainter {
                 .collect::<Vec<_>>(),
         )
         .context("Invalid inpainting mask")?;
-        let scale = (SIDE as f32 / region.width as f32).min(SIDE as f32 / region.height as f32);
+        let scale = (SIDE as f32 / region.width as f32)
+            .min(SIDE as f32 / region.height as f32)
+            .min(1.0);
         let rw = ((region.width as f32 * scale).round() as u32).clamp(1, SIDE);
         let rh = ((region.height as f32 * scale).round() as u32).clamp(1, SIDE);
         let resized = image::imageops::resize(&rgb, rw, rh, FilterType::Triangle);
@@ -167,11 +159,11 @@ impl LamaInpainter {
         let mask_tensor = ort::value::Value::from_array(masks)?;
         let output = self
             .session
-            .run(ort::inputs!["image" => image_tensor, "mask" => mask_tensor])?;
+            .run(ort::inputs!["img" => image_tensor, "hole_mask" => mask_tensor])?;
         let values = output[0].try_extract_array::<f32>()?;
         anyhow::ensure!(
             values.shape() == [1, 3, SIDE as usize, SIDE as usize],
-            "Unexpected LaMa output shape: {:?}",
+            "Unexpected Hayai output shape: {:?}",
             values.shape()
         );
         let mut repaired = ImageBuffer::<Rgb<u8>, Vec<u8>>::new(rw, rh);
@@ -179,12 +171,7 @@ impl LamaInpainter {
             for x in 0..rw {
                 let mut p = [0u8; 3];
                 for c in 0..3 {
-                    let value = values[[0, c, (y + oy) as usize, (x + ox) as usize]]
-                        * if self.model == InpaintModel::LamaManga {
-                            255.0
-                        } else {
-                            1.0
-                        };
+                    let value = values[[0, c, (y + oy) as usize, (x + ox) as usize]] * 255.0;
                     p[c] = if value.is_finite() {
                         value.round().clamp(0.0, 255.0) as u8
                     } else {
@@ -277,6 +264,7 @@ mod tests {
             height: 48,
             rgb: vec![220; 80 * 48 * 3],
             mask: vec![0; 80 * 48],
+            core_mask: None,
             textured: true,
         };
         for y in 15..30 {
@@ -288,37 +276,27 @@ mod tests {
         region
     }
 
-    fn check_real_model(path: &str, kind: InpaintModel) {
-        let region = small_region();
-        let mut model = LamaInpainter::new(Path::new(path), kind, GpuBackend::Cpu, 0, 2).unwrap();
-        let patch = model.repair(&region).unwrap();
+    #[test]
+    #[ignore = "requires target/inpaint-check/hayai-inpaint-nano.onnx and a DirectML environment"]
+    fn real_hayai_directml_succeeds_or_uses_cpu_fallback() {
+        let mut model = HayaiInpainter::new(
+            Path::new("target/inpaint-check/hayai-inpaint-nano.onnx"),
+            GpuBackend::DirectMl,
+            0,
+            2,
+        )
+        .unwrap();
+        let patch = model.repair(&small_region()).unwrap();
+        eprintln!("Hayai CPU fallback: {}", model.used_cpu_fallback());
+        assert_eq!(patch.rgba[(20 * 80 + 32) * 4 + 3], 255);
         assert_eq!(patch.rgba[3], 0);
-        let i = (20 * 80 + 32) * 4;
-        assert_eq!(patch.rgba[i + 3], 255);
-        assert!(patch.rgba[i] > 80, "masked dark text was not reconstructed");
     }
 
     #[test]
-    #[ignore = "requires target/inpaint-check/lama_fp32.onnx"]
-    fn real_lama_inpaints_a_mask_and_preserves_transparency() {
-        check_real_model("target/inpaint-check/lama_fp32.onnx", InpaintModel::BigLama);
-    }
-
-    #[test]
-    #[ignore = "requires target/inpaint-check/lama-manga.onnx"]
-    fn real_manga_lama_inpaints_a_mask_and_preserves_transparency() {
-        check_real_model(
-            "target/inpaint-check/lama-manga.onnx",
-            InpaintModel::LamaManga,
-        );
-    }
-
-    #[test]
-    #[ignore = "requires the local LaMa and text-mask ONNX test models"]
-    fn real_inference_failure_switches_to_cpu_and_keeps_using_it() {
-        let mut model = LamaInpainter::new(
-            Path::new("target/inpaint-check/lama_fp32.onnx"),
-            InpaintModel::BigLama,
+    #[ignore = "requires the local Hayai and PaddleOCR ONNX models"]
+    fn real_hayai_inference_failure_switches_to_cpu_and_keeps_using_it() {
+        let mut model = HayaiInpainter::new(
+            Path::new("target/inpaint-check/hayai-inpaint-nano.onnx"),
             GpuBackend::Cpu,
             0,
             2,
@@ -327,7 +305,7 @@ mod tests {
         // This incompatible session deterministically produces an inference
         // error after initialization, as DirectML does in the reported case.
         model.session = crate::adapters::ocr::onnx_inference_engine::OnnxEngine::create_session(
-            "target/inpaint-check/comic-text-mask.onnx",
+            "target/release/models/ppocr/mobile_cyrillic/det.onnx",
             GpuBackend::Cpu,
             0,
             2,
@@ -341,21 +319,5 @@ mod tests {
         assert_eq!(patch.rgba[(20 * 80 + 32) * 4 + 3], 255);
         assert!(model.repair(&region).is_ok());
         assert_eq!(model.backend, GpuBackend::Cpu);
-    }
-
-    #[test]
-    #[ignore = "requires target/inpaint-check/lama_fp32.onnx and a DirectML environment"]
-    fn real_directml_lama_succeeds_or_uses_cpu_fallback() {
-        let mut model = LamaInpainter::new(
-            Path::new("target/inpaint-check/lama_fp32.onnx"),
-            InpaintModel::BigLama,
-            GpuBackend::DirectMl,
-            0,
-            2,
-        )
-        .unwrap();
-        let patch = model.repair(&small_region()).unwrap();
-        eprintln!("CPU fallback: {}", model.used_cpu_fallback());
-        assert_eq!(patch.rgba[(20 * 80 + 32) * 4 + 3], 255);
     }
 }

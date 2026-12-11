@@ -73,6 +73,5 @@ pub enum ModelDownloadRequest {
     MangaOcr,
     Paddle(PpocrModelSuite),
     BubbleYolo,
-    Inpaint(crate::infrastructure::settings::InpaintModel),
-    TextMask,
+    Inpaint,
 }

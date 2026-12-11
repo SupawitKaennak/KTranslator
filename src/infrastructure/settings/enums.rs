@@ -110,33 +110,8 @@ pub enum InpaintMode {
     /// Sample background color from surrounding pixels — great for manga.
     /// Text color is chosen automatically for maximum contrast.
     AutoSample,
-    /// Fast local cleanup followed by optional LaMa refinement for textured areas.
+    /// Color-based text masking followed by Hayai inpainting.
     Adaptive,
-}
-
-/// Selects the optional AI refinement model used by Adaptive Inpaint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub enum InpaintModel {
-    #[default]
-    BigLama,
-    LamaManga,
-}
-
-/// How to identify source text before running LaMa.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub enum InpaintMaskMode {
-    #[default]
-    ComicTextMask,
-    Classic,
-}
-
-impl InpaintModel {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::BigLama => "Big LaMa (general)",
-            Self::LamaManga => "LaMa Manga (illustrations)",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

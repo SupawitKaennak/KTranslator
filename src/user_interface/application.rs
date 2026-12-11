@@ -187,8 +187,6 @@ impl App {
             || updated.overlay_auto_font_size != self.settings.overlay_auto_font_size
             || updated.overlay_follow_text_geometry != self.settings.overlay_follow_text_geometry
             || updated.inpaint_mode != self.settings.inpaint_mode
-            || updated.inpaint_model != self.settings.inpaint_model
-            || updated.inpaint_mask_mode != self.settings.inpaint_mask_mode
             || updated.overlay_padding != self.settings.overlay_padding
             || updated.overlay_corner_radius != self.settings.overlay_corner_radius
             || updated.overlay_text_align != self.settings.overlay_text_align
@@ -411,11 +409,8 @@ impl App {
                         crate::user_interface::application_services::ModelDownloadRequest::BubbleYolo => {
                             crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true).await
                         }
-                        crate::user_interface::application_services::ModelDownloadRequest::Inpaint(model) => {
-                            crate::infrastructure::asset_download_manager::download_inpaint_model(model, proxy_tx.clone()).await
-                        }
-                        crate::user_interface::application_services::ModelDownloadRequest::TextMask => {
-                            crate::infrastructure::asset_download_manager::download_text_mask_model(proxy_tx.clone()).await
+                        crate::user_interface::application_services::ModelDownloadRequest::Inpaint => {
+                            crate::infrastructure::asset_download_manager::download_inpaint_model(proxy_tx.clone()).await
                         }
                     };
                     if let Err(err) = result {
