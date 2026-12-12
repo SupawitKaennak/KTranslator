@@ -428,7 +428,8 @@ pub fn render_overlay_viewport(
             crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             if matches!(class, egui::ViewportClass::Embedded) {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.label("Frame Viewer (Embedded)");
+                    let i18n = crate::user_interface::i18n::get_i18n(overlay_settings.ui_language);
+                    ui.label(i18n.tr("Frame Viewer (Embedded)", "แสดงภาพภายในหน้าต่าง"));
                 });
                 return;
             }
@@ -964,8 +965,10 @@ pub fn render_popup_viewport(
     ctx: &egui::Context,
     slot_idx: usize,
     model_arc: &Arc<Mutex<AppModel>>,
+    language: crate::infrastructure::settings::UiLanguage,
 ) {
-    let title = format!("Region {} (Popup)", slot_idx + 1);
+    let i18n = crate::user_interface::i18n::get_i18n(language);
+    let title = format!("{} {} (Popup)", i18n.region, slot_idx + 1);
     let viewport_id = egui::ViewportId::from_hash_of(format!("popup_{}", slot_idx));
     let model_arc_inner = model_arc.clone();
 
@@ -1006,13 +1009,13 @@ pub fn render_popup_viewport(
                     ui.monospace(&last_ocr_text);
                 }
                 ui.separator();
-                ui.label("Translation:");
+                ui.label(i18n.tr("Translation:", "คำแปล:"));
                 if preview_waiting {
-                    ui.monospace("(translating...)");
+                    ui.monospace(i18n.tr("(translating...)", "(กำลังแปล...)"));
                 } else if preview_untranslated {
-                    ui.monospace("(translation unavailable)");
+                    ui.monospace(i18n.tr("(translation unavailable)", "(ไม่สามารถแปลได้)"));
                 } else if last_trans_lines.is_empty() {
-                    ui.monospace("(waiting...)");
+                    ui.monospace(i18n.tr("(waiting...)", "(กำลังรอ...)"));
                 } else {
                     for line in &last_trans_lines {
                         ui.label(line);

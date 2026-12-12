@@ -12,7 +12,7 @@ pub(super) fn render_tab_overlay(
     app_model: &std::sync::Arc<parking_lot::Mutex<crate::core::region_slot_state::AppModel>>,
     inpaint_slots: &[super::InpaintSlotHandles],
 ) {
-    let thai = use_thai(settings.ui_language);
+    let thai = i18n.is_thai;
     ui.heading(i18n.tab_overlay);
     ui.add_space(8.0);
 
@@ -20,43 +20,74 @@ pub(super) fn render_tab_overlay(
     ui.add_space(4.0);
 
     // ── Inpaint Mode ──────────────────────────────────────────────────────
-    ui.label("Overlay Mode:");
+    ui.label(i18n.tr("Overlay Mode:", "โหมด Overlay:"));
     ui.horizontal(|ui| {
         ui.radio_value(
             &mut settings.inpaint_mode,
             InpaintMode::Manual,
-            "🎨 Manual Color",
+            i18n.tr("🎨 Manual Color", "🎨 กำหนดสีเอง"),
         )
-        .on_hover_text("Use the color pickers below to set overlay colors manually.");
+        .on_hover_text(i18n.tr(
+            "Use the color pickers below to set overlay colors manually.",
+            "เลือกสีพื้นและตัวอักษรด้วยตนเองด้านล่าง",
+        ));
         ui.radio_value(
             &mut settings.inpaint_mode,
             InpaintMode::AutoSample,
-            "✨ Auto Inpaint (Manga)",
+            i18n.tr("✨ Auto Inpaint (Manga)", "✨ Inpaint อัตโนมัติ (มังงะ)"),
         )
-        .on_hover_text(
+        .on_hover_text(i18n.tr(
             "Samples surrounding pixels to match the background color of each text box.\n\
              Best for manga with white or solid-color backgrounds.\n\
              Text color is chosen automatically for maximum readability.",
-        );
+            "สุ่มสีบริเวณรอบข้อความให้ใกล้เคียงพื้นหลัง เหมาะกับมังงะที่มีพื้นสีเรียบ และเลือกสีตัวอักษรอัตโนมัติเพื่อให้อ่านง่าย",
+        ));
     });
     ui.radio_value(
         &mut settings.inpaint_mode,
         InpaintMode::Adaptive,
-        "✨ Adaptive Inpaint (Hayai + Classic)",
+        i18n.tr(
+            "✨ Adaptive Inpaint (Hayai + Classic)",
+            "✨ Inpaint แบบปรับอัตโนมัติ (Hayai + Classic)",
+        ),
     )
-    .on_hover_text("Uses a color-based text mask and Hayai Inpaint Nano.");
+    .on_hover_text(i18n.tr(
+        "Uses a color-based text mask and Hayai Inpaint Nano.",
+        "ใช้สีสร้าง mask ข้อความและซ่อมด้วย Hayai Inpaint Nano",
+    ));
     if settings.inpaint_mode == InpaintMode::Adaptive {
-        ui.weak(tr(thai, "ใช้สีสร้าง mask และซ่อมด้วย Hayai โดยแสดงผลซ่อมแบบเร็วระหว่างรอ", "Uses a color-based mask and Hayai, with a fast preview while waiting."));
+        ui.weak(tr(
+            thai,
+            "ใช้สีสร้าง mask และซ่อมด้วย Hayai โดยแสดงผลซ่อมแบบเร็วระหว่างรอ",
+            "Uses a color-based mask and Hayai, with a fast preview while waiting.",
+        ));
         if capture_may_include_overlay(settings) {
             ui.colored_label(egui::Color32::from_rgb(235, 150, 0), tr(thai, "การจับภาพอาจติด overlay และเริ่ม Inpaint ซ้ำ ปรับโหมดแคปจอได้ที่หน้า General", "Screen capture can include the overlay and restart inpainting. Adjust Screenshot Mode in General."));
         }
         if crate::infrastructure::asset_download_manager::check_inpaint_model_exists() {
-            ui.label("✅ Hayai Inpaint Nano installed");
+            ui.label(i18n.tr(
+                "✅ Hayai Inpaint Nano installed",
+                "✅ ติดตั้ง Hayai Inpaint Nano แล้ว",
+            ));
         } else {
             ui.horizontal(|ui| {
-                ui.label(tr(thai, "ยังไม่ได้ติดตั้ง Hayai (พื้นเรียบยังซ่อมแบบเร็วได้)", "Hayai is not installed (fast solid-background repair remains available)."));
-                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new("Download Hayai (~9 MiB)")).clicked() {
-                    let _ = download_trigger_tx.send(crate::user_interface::application_services::ModelDownloadRequest::Inpaint);
+                ui.label(tr(
+                    thai,
+                    "ยังไม่ได้ติดตั้ง Hayai (พื้นเรียบยังซ่อมแบบเร็วได้)",
+                    "Hayai is not installed (fast solid-background repair remains available).",
+                ));
+                if ui
+                    .add_enabled(
+                        !download_progress.is_downloading,
+                        egui::Button::new(
+                            i18n.tr("Download Hayai (~9 MiB)", "ดาวน์โหลด Hayai (~9 MiB)"),
+                        ),
+                    )
+                    .clicked()
+                {
+                    let _ = download_trigger_tx.send(
+                        crate::user_interface::application_services::ModelDownloadRequest::Inpaint,
+                    );
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             });
@@ -65,7 +96,14 @@ pub(super) fn render_tab_overlay(
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         }
         if let Some(error) = &download_progress.error {
-            ui.colored_label(egui::Color32::RED, format!("Model download: {error}"));
+            ui.colored_label(
+                egui::Color32::RED,
+                format!(
+                    "{}: {}",
+                    i18n.tr("Model download", "ดาวน์โหลดโมเดล"),
+                    i18n.error(error)
+                ),
+            );
         }
         ui.add_space(6.0);
         ui.strong(tr(
@@ -73,7 +111,11 @@ pub(super) fn render_tab_overlay(
             "สถานะ Inpaint (อัปเดตอัตโนมัติ)",
             "Inpaint status (updates automatically)",
         ));
-        ui.weak(tr(thai, "บรรทัดที่ซ่อมสำเร็จจะแสดงทันที ส่วนบรรทัดที่ยังไม่พร้อมใช้สีพื้นสำรอง", "Repaired lines are shown as they become available; other lines use a fallback color."));
+        ui.weak(tr(
+            thai,
+            "บรรทัดที่ซ่อมสำเร็จจะแสดงทันที ส่วนบรรทัดที่ยังไม่พร้อมใช้สีพื้นสำรอง",
+            "Repaired lines are shown as they become available; other lines use a fallback color.",
+        ));
         let slots = app_model.lock().slots.clone();
         let mut active = false;
         for (index, slot) in slots.iter().enumerate() {
@@ -123,7 +165,7 @@ pub(super) fn render_tab_overlay(
                 format_inpaint_progress(&progress, repaired, thai)
             ));
             if let Some(error) = &progress.error_message {
-                ui.colored_label(egui::Color32::from_rgb(230, 90, 90), error);
+                ui.colored_label(egui::Color32::from_rgb(230, 90, 90), i18n.error(error));
             }
         }
         if !active {
@@ -168,7 +210,7 @@ pub(super) fn render_tab_overlay(
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgba_unmultiplied(&mut settings.overlay_bg_color);
                     if !manual {
-                        ui.weak("(auto)");
+                        ui.weak(i18n.tr("(auto)", "(อัตโนมัติ)"));
                     }
                 });
             });
@@ -183,7 +225,7 @@ pub(super) fn render_tab_overlay(
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgba_unmultiplied(&mut settings.overlay_text_color);
                     if !manual {
-                        ui.weak("(auto contrast)");
+                        ui.weak(i18n.tr("(auto contrast)", "(เลือกความคมชัดอัตโนมัติ)"));
                     }
                 });
             });
@@ -216,9 +258,9 @@ pub(super) fn render_tab_overlay(
                     "Center translations on detected source text and avoid neighboring text. Requires auto-fit font size."));
             ui.end_row();
 
-            ui.label("Follow source text angle");
+            ui.label(i18n.tr("Follow source text angle", "ตามมุมเอียงของข้อความต้นฉบับ"));
             ui.add_enabled(!settings.img_proc.deskew, egui::Checkbox::new(&mut settings.overlay_follow_text_geometry, "")).on_hover_text(
-                "Experimental: follows angled text detected by Built-in PaddleOCR or Windows OCR. Windows uses one angle per image. Use Full Frame and disable Deskew."
+                i18n.tr("Experimental: follows angled text detected by Built-in PaddleOCR or Windows OCR. Windows uses one angle per image. Use Full Frame and disable Deskew.", "ทดลองจัดข้อความตามมุมที่ Built-in PaddleOCR หรือ Windows OCR ตรวจพบ โดย Windows ใช้มุมเดียวต่อภาพ ให้ใช้โหมดเต็มเฟรมและปิดการปรับแนวเอียง")
             );
             ui.end_row();
 
@@ -261,17 +303,6 @@ pub(super) fn render_tab_overlay(
 fn capture_may_include_overlay(settings: &Settings) -> bool {
     !settings.hide_from_capture
         && settings.capture_method != crate::infrastructure::settings::CaptureMethod::Gdi
-}
-
-fn use_thai(language: crate::infrastructure::settings::UiLanguage) -> bool {
-    use crate::infrastructure::settings::UiLanguage;
-    match language {
-        UiLanguage::Thai => true,
-        UiLanguage::English => false,
-        UiLanguage::System => {
-            sys_locale::get_locale().is_some_and(|locale| locale.starts_with("th"))
-        }
-    }
 }
 
 fn tr<'a>(thai: bool, th: &'a str, en: &'a str) -> &'a str {

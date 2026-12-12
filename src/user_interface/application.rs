@@ -168,6 +168,7 @@ impl App {
 
         let rules_or_glossary_changed = updated.regex_rules != self.settings.regex_rules
             || updated.glossary_entries != self.settings.glossary_entries
+            || updated.translation_history_revision != self.settings.translation_history_revision
             || updated.enable_llm_ocr_correction != self.settings.enable_llm_ocr_correction;
         let cache_limit_changed =
             updated.perf.max_cache_entries != self.settings.perf.max_cache_entries;
@@ -290,7 +291,7 @@ impl App {
                 crate::user_interface::viewport_visibility::reset(ctx, egui::Id::new(("popup_first_frame", i)));
                 continue;
             }
-            transparent_overlay_renderer::render_popup_viewport(ctx, i, &self.model);
+            transparent_overlay_renderer::render_popup_viewport(ctx, i, &self.model, self.settings.ui_language);
         }
     }
 
@@ -556,6 +557,7 @@ impl App {
         }
 
         let viewport_id = egui::ViewportId::from_hash_of("error_popup");
+        let i18n = get_i18n(self.settings.ui_language);
         let tx = self.error_dismiss_tx.clone();
         let errors: Vec<String> = self
             .err_handler
@@ -567,7 +569,7 @@ impl App {
         ctx.show_viewport_deferred(
             viewport_id,
             egui::ViewportBuilder::default()
-                .with_title("KTranslator - Error Report")
+                .with_title(i18n.tr("KTranslator - Error Report", "KTranslator - รายงานข้อผิดพลาด"))
                 .with_inner_size([450.0, 220.0])
                 .with_visible(false)
                 .with_always_on_top()
@@ -585,7 +587,7 @@ impl App {
                     ui.vertical_centered(|ui| {
                         ui.add_space(10.0);
                         ui.heading(
-                            egui::RichText::new("[!] System Error")
+                            egui::RichText::new(i18n.tr("[!] System Error", "[!] ข้อผิดพลาดของระบบ"))
                                 .color(egui::Color32::from_rgb(255, 80, 80))
                                 .strong(),
                         );
@@ -595,14 +597,14 @@ impl App {
                             .max_height(120.0)
                             .show(ui, |ui| {
                                 for err in &errors {
-                                    ui.label(egui::RichText::new(err).size(14.0));
+                                    ui.label(egui::RichText::new(i18n.error(err)).size(14.0));
                                     ui.add_space(4.0);
                                 }
                             });
 
                         ui.add_space(15.0);
                         if ui
-                            .button(egui::RichText::new(" Dismiss All Errors ").size(16.0))
+                            .button(egui::RichText::new(i18n.tr(" Dismiss All Errors ", " ปิดข้อความผิดพลาดทั้งหมด ")).size(16.0))
                             .clicked()
                         {
                             let _ = tx.send(());

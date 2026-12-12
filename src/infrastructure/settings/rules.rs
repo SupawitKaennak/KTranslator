@@ -18,7 +18,7 @@ pub struct RegexRule {
     pub rule_type: RegexRuleType,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GlossaryType {
     CharacterName,
     GameTerminology,

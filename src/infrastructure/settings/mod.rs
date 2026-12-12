@@ -92,6 +92,9 @@ pub struct Settings {
     pub txt_proc: TextProcessingSettings,
     pub regex_rules: Vec<RegexRule>,
     pub glossary_entries: Vec<GlossaryEntry>,
+    /// Runtime-only notification that an approved history entry changed.
+    #[serde(skip)]
+    pub translation_history_revision: u64,
     pub trans_behavior: TranslationBehaviorSettings,
     pub realtime: RealtimeStabilitySettings,
     pub perf: PerformanceSettings,
@@ -159,6 +162,7 @@ impl Default for Settings {
             txt_proc: TextProcessingSettings::default(),
             regex_rules: vec![],
             glossary_entries: vec![],
+            translation_history_revision: 0,
             trans_behavior: TranslationBehaviorSettings::default(),
             realtime: RealtimeStabilitySettings::default(),
             perf: PerformanceSettings::default(),

@@ -39,9 +39,10 @@ pub fn render_tab_performance(
 ) {
     super::section_header(ui, i18n.tab_performance);
     ui.label(
-        egui::RichText::new(
+        egui::RichText::new(i18n.tr(
             "Configure CPU/GPU compute, latency thresholds, and translation caching.",
-        )
+            "ตั้งค่าการใช้ CPU/GPU ความหน่วง และแคชคำแปล",
+        ))
         .small()
         .color(egui::Color32::GRAY),
     );
@@ -66,9 +67,14 @@ pub fn render_tab_performance(
                 ui.label(egui::RichText::new("CPU:").strong());
                 let cpu_color = get_brand_color(&hw.cpu_name);
                 ui.label(
-                    egui::RichText::new(format!("{} ({} Threads)", hw.cpu_name, hw.cpu_threads))
-                        .small()
-                        .color(cpu_color),
+                    egui::RichText::new(format!(
+                        "{} ({} {})",
+                        hw.cpu_name,
+                        hw.cpu_threads,
+                        i18n.tr("Threads", "เธรด")
+                    ))
+                    .small()
+                    .color(cpu_color),
                 );
             });
             ui.add_space(2.0);
@@ -78,7 +84,7 @@ pub fn render_tab_performance(
                     let vram_text = if gpu.vram_mb > 0 {
                         format!("{} MB VRAM", gpu.vram_mb)
                     } else {
-                        "Shared Memory".to_string()
+                        i18n.tr("Shared Memory", "หน่วยความจำร่วม").to_string()
                     };
                     let gpu_color = get_brand_color(&gpu.name);
                     ui.label(
@@ -88,9 +94,12 @@ pub fn render_tab_performance(
                     );
                 } else {
                     ui.label(
-                        egui::RichText::new("None detected (Using CPU Fallback)")
-                            .small()
-                            .color(egui::Color32::GRAY),
+                        egui::RichText::new(i18n.tr(
+                            "None detected (Using CPU Fallback)",
+                            "ไม่พบ GPU (ใช้ CPU แทน)",
+                        ))
+                        .small()
+                        .color(egui::Color32::GRAY),
                     );
                 }
             });
@@ -99,35 +108,50 @@ pub fn render_tab_performance(
     ui.add_space(10.0);
 
     // ── 1-Click Presets Selector (Editing any setting switches to Custom) ──
-    ui.label(egui::RichText::new("Power & Latency Profile").strong());
+    ui.label(
+        egui::RichText::new(i18n.tr("Power & Latency Profile", "โปรไฟล์การใช้ทรัพยากรและความเร็ว"))
+            .strong(),
+    );
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let mut curr_preset = settings.perf.preset;
         let presets = [
             (
                 PerformancePreset::Eco,
-                "Eco",
-                "Lower CPU usage & longer debounce (300ms)",
+                i18n.tr("Eco", "ประหยัด"),
+                i18n.tr(
+                    "Lower CPU usage & longer debounce (300ms)",
+                    "ใช้ CPU น้อยลงและรอนานขึ้น (300 ms)",
+                ),
             ),
             (
                 PerformancePreset::Balanced,
-                "Balanced",
-                "Recommended defaults (DirectML, 150ms debounce)",
+                i18n.tr("Balanced", "สมดุล"),
+                i18n.tr(
+                    "Recommended defaults (DirectML, 150ms debounce)",
+                    "ค่าแนะนำ (DirectML, รอ 150 ms)",
+                ),
             ),
             (
                 PerformancePreset::Performance,
-                "Performance",
-                "Higher thread allocation & fast response (100ms debounce)",
+                i18n.tr("Performance", "ประสิทธิภาพ"),
+                i18n.tr(
+                    "Higher thread allocation & fast response (100ms debounce)",
+                    "ใช้เธรดมากขึ้นและตอบสนองเร็ว (100 ms)",
+                ),
             ),
             (
                 PerformancePreset::Ultra,
-                "Ultra",
-                "Maximal CPU threads & lowest latency (50ms debounce)",
+                i18n.tr("Ultra", "สูงสุด"),
+                i18n.tr(
+                    "Maximal CPU threads & lowest latency (50ms debounce)",
+                    "ใช้เธรด CPU สูงสุดและหน่วงน้อยที่สุด (50 ms)",
+                ),
             ),
             (
                 PerformancePreset::Custom,
-                "Custom",
-                "Customized settings",
+                i18n.tr("Custom", "กำหนดเอง"),
+                i18n.tr("Customized settings", "ตั้งค่าด้วยตนเอง"),
             ),
         ];
 
@@ -164,14 +188,14 @@ pub fn render_tab_performance(
                 if ui
                     .add(
                         egui::Slider::new(&mut settings.perf.worker_threads, 1..=max_threads)
-                            .text("Threads"),
+                            .text(i18n.tr("Threads", "เธรด")),
                     )
                     .changed()
                 {
                     manual_change = true;
                 }
                 ui.label(
-                    egui::RichText::new(format!("Worker pool & ONNX intra-threads (max {})", max_threads))
+                    egui::RichText::new(format!("{} {}", i18n.tr("Worker pool & ONNX intra-threads (max):", "จำนวนเธรดของงานและ ONNX สูงสุด:"), max_threads))
                         .small()
                         .color(egui::Color32::GRAY),
                 );
@@ -180,13 +204,13 @@ pub fn render_tab_performance(
 
             ui.label(format!("{}:", i18n.perf_gpu));
             ui.horizontal(|ui| {
-                let directml_label = "DirectML (device 0)".to_string();
-                let cuda_label = "Nvidia CUDA (device 0)".to_string();
-                let tensorrt_label = "Nvidia TensorRT (device 0)".to_string();
+                let directml_label = i18n.tr("DirectML (device 0)", "DirectML (อุปกรณ์ 0)").to_string();
+                let cuda_label = i18n.tr("Nvidia CUDA (device 0)", "Nvidia CUDA (อุปกรณ์ 0)").to_string();
+                let tensorrt_label = i18n.tr("Nvidia TensorRT (device 0)", "Nvidia TensorRT (อุปกรณ์ 0)").to_string();
 
                 let sel_label = match settings.perf.gpu_backend {
                     GpuBackend::DirectMl => directml_label.clone(),
-                    GpuBackend::Cpu => "CPU (Force CPU)".to_string(),
+                    GpuBackend::Cpu => i18n.tr("CPU (Force CPU)", "CPU (บังคับใช้ CPU)").to_string(),
                     GpuBackend::Cuda => cuda_label.clone(),
                     GpuBackend::TensorRt => tensorrt_label.clone(),
                 };
@@ -204,7 +228,7 @@ pub fn render_tab_performance(
                         ui.selectable_value(
                             &mut settings.perf.gpu_backend,
                             GpuBackend::Cpu,
-                            "CPU (Force CPU)",
+                            i18n.tr("CPU (Force CPU)", "CPU (บังคับใช้ CPU)"),
                         );
                         ui.selectable_value(&mut settings.perf.gpu_backend, GpuBackend::Cuda, cuda_label);
                         ui.selectable_value(&mut settings.perf.gpu_backend, GpuBackend::TensorRt, tensorrt_label);
@@ -213,7 +237,7 @@ pub fn render_tab_performance(
                     manual_change = true;
                 }
                 if !has_nvidia && matches!(settings.perf.gpu_backend, GpuBackend::Cuda | GpuBackend::TensorRt) {
-                    ui.label(egui::RichText::new("Requires an NVIDIA GPU and compatible runtime libraries; CPU fallback may be used.")
+                    ui.label(egui::RichText::new(i18n.tr("Requires an NVIDIA GPU and compatible runtime libraries; CPU fallback may be used.", "ต้องใช้ NVIDIA GPU และไลบรารีที่รองรับ มิฉะนั้นอาจใช้ CPU แทน"))
                         .small().color(ui.visuals().warn_fg_color));
                 }
             });
@@ -234,11 +258,11 @@ pub fn render_tab_performance(
                     manual_change = true;
                 }
                 let hint = if !is_cuda {
-                    "CUDA only (DirectML/CPU manage memory dynamically)"
+                    i18n.tr("CUDA only (DirectML/CPU manage memory dynamically)", "ใช้กับ CUDA เท่านั้น (DirectML/CPU จัดการหน่วยความจำเอง)")
                 } else if settings.perf.vram_limit_mb == 0 {
-                    "Unlimited (CUDA)"
+                    i18n.tr("Unlimited (CUDA)", "ไม่จำกัด (CUDA)")
                 } else {
-                    "CUDA ONNX memory arena limit (other GPU allocations may use additional memory)"
+                    i18n.tr("CUDA ONNX memory arena limit (other GPU allocations may use additional memory)", "จำกัดหน่วยความจำ ONNX ของ CUDA ส่วนอื่นอาจใช้ GPU เพิ่ม")
                 };
                 ui.label(egui::RichText::new(hint).small().color(egui::Color32::GRAY));
             });
@@ -247,7 +271,7 @@ pub fn render_tab_performance(
             // ── Concurrency & API ──
             ui.label(format!("{}:", i18n.perf_parallel));
             if ui
-                .checkbox(&mut settings.perf.parallel_ocr, "Scan multi-regions concurrently")
+                .checkbox(&mut settings.perf.parallel_ocr, i18n.tr("Scan multi-regions concurrently", "ตรวจหลายพื้นที่พร้อมกัน"))
                 .changed()
             {
                 manual_change = true;
@@ -258,7 +282,7 @@ pub fn render_tab_performance(
             if ui
                 .checkbox(
                     &mut settings.perf.enable_batching,
-                    "Send all OCR blocks in one API request (faster)",
+                    i18n.tr("Send all OCR blocks in one API request (faster)", "ส่งข้อความ OCR หลายบล็อกในคำขอเดียว (เร็วขึ้น)"),
                 )
                 .changed()
             {
@@ -267,7 +291,7 @@ pub fn render_tab_performance(
             ui.end_row();
 
             // ── Latency & Stability ──
-            ui.label("Trigger Delay (Debounce):");
+            ui.label(i18n.tr("Trigger Delay (Debounce):", "ระยะรอก่อนเริ่มประมวลผล:"));
             ui.horizontal(|ui| {
                 if ui
                     .add(
@@ -280,26 +304,26 @@ pub fn render_tab_performance(
                     manual_change = true;
                 }
                 ui.label(
-                    egui::RichText::new("Wait before OCR (0 = immediate; higher = fewer calls)")
+                    egui::RichText::new(i18n.tr("Wait before OCR (0 = immediate; higher = fewer calls)", "รอก่อนใช้ OCR (0 = ทันที; ค่าสูงช่วยลดจำนวนครั้ง)"))
                         .small()
                         .color(egui::Color32::GRAY),
                 );
             });
             ui.end_row();
 
-            ui.label("Frame Stability Threshold:");
+            ui.label(i18n.tr("Frame Stability Threshold:", "จำนวนเฟรมที่ต้องคงที่:"));
             ui.horizontal(|ui| {
                 if ui
                     .add(
                         egui::Slider::new(&mut settings.realtime.stability_threshold_frames, 1..=10)
-                            .text("Frames"),
+                            .text(i18n.tr("Frames", "เฟรม")),
                     )
                     .changed()
                 {
                     manual_change = true;
                 }
                 ui.label(
-                    egui::RichText::new("Identical checks required before displaying text")
+                    egui::RichText::new(i18n.tr("Identical checks required before displaying text", "จำนวนครั้งที่ตรวจพบข้อความเดิมก่อนแสดงผล"))
                         .small()
                         .color(egui::Color32::GRAY),
                 );
@@ -313,7 +337,7 @@ pub fn render_tab_performance(
                     .add(
                         egui::Slider::new(&mut settings.perf.max_cache_entries, 500..=100000)
                             .step_by(500.0)
-                            .text("Entries"),
+                            .text(i18n.tr("Entries", "รายการ")),
                     )
                     .changed()
                 {
@@ -325,10 +349,7 @@ pub fn render_tab_performance(
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Active: {} frames / {} texts",
-                        cache_counts.0, cache_counts.1
-                    ))
+                    egui::RichText::new(if i18n.is_thai { format!("ใช้งานอยู่: {} เฟรม / {} ข้อความ", cache_counts.0, cache_counts.1) } else { format!("Active: {} frames / {} texts", cache_counts.0, cache_counts.1) })
                     .small()
                     .color(egui::Color32::GRAY),
                 );

@@ -71,31 +71,41 @@ pub fn render_tab_ocr(
     // MangaOCR: download section
     if *engine_ref == crate::infrastructure::settings::OcrEngineType::MangaOCR {
         ui.add_space(8.0);
-        if download_progress.is_downloading && (download_progress.current_file.contains("Manga-OCR") || download_progress.current_file == "YOLO Text Detector") {
+        if download_progress.is_downloading
+            && (download_progress.current_file.contains("Manga-OCR")
+                || download_progress.current_file == "YOLO Text Detector")
+        {
             ui.label(format!(
                 "{}: {}",
-                i18n.downloading, download_progress.current_file
+                i18n.downloading,
+                i18n.download_name(&download_progress.current_file)
             ));
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         } else {
             if let Some(err) = &download_progress.error {
                 ui.colored_label(
                     egui::Color32::from_rgb(255, 100, 100),
-                    format!("Error: {}", err),
+                    format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(err)),
                 );
             }
             let models_exist = crate::adapters::ocr::manga_ocr_onnx_adapter::resolve_models_dir(
                 std::path::Path::new("models/manga-ocr"),
-            ).is_ok();
+            )
+            .is_ok();
 
             if !models_exist {
                 ui.colored_label(
                     egui::Color32::from_rgb(255, 100, 100),
                     i18n.models_not_found,
                 );
-                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.download_install)).clicked() {
-                    let _ = download_trigger_tx
-                        .send(ModelDownloadRequest::MangaOcr);
+                if ui
+                    .add_enabled(
+                        !download_progress.is_downloading,
+                        egui::Button::new(i18n.download_install),
+                    )
+                    .clicked()
+                {
+                    let _ = download_trigger_tx.send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             } else {
@@ -103,9 +113,14 @@ pub fn render_tab_ocr(
                     egui::Color32::from_rgb(100, 255, 100),
                     i18n.models_installed,
                 );
-                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.reinstall_update)).clicked() {
-                    let _ = download_trigger_tx
-                        .send(ModelDownloadRequest::MangaOcr);
+                if ui
+                    .add_enabled(
+                        !download_progress.is_downloading,
+                        egui::Button::new(i18n.reinstall_update),
+                    )
+                    .clicked()
+                {
+                    let _ = download_trigger_tx.send(ModelDownloadRequest::MangaOcr);
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             }
@@ -173,14 +188,15 @@ pub fn render_tab_ocr(
         if download_progress.is_downloading && download_progress.current_file.contains("PP-OCR") {
             ui.label(format!(
                 "{}: {}",
-                i18n.downloading, download_progress.current_file
+                i18n.downloading,
+                i18n.download_name(&download_progress.current_file)
             ));
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         } else {
             if let Some(err) = &download_progress.error {
                 ui.colored_label(
                     egui::Color32::from_rgb(255, 100, 100),
-                    format!("Error: {}", err),
+                    format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(err)),
                 );
             }
 
@@ -201,7 +217,13 @@ pub fn render_tab_ocr(
                     egui::Color32::from_rgb(100, 255, 100),
                     format!("✔ {} ({})", i18n.models_found, folder_name),
                 );
-                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.reinstall_update)).clicked() {
+                if ui
+                    .add_enabled(
+                        !download_progress.is_downloading,
+                        egui::Button::new(i18n.reinstall_update),
+                    )
+                    .clicked()
+                {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -212,7 +234,13 @@ pub fn render_tab_ocr(
                     format!("⚠ {}: models/ppocr/{}", i18n.missing_models, folder_name),
                 );
                 ui.label(i18n.ppocr_download_hint);
-                if ui.add_enabled(!download_progress.is_downloading, egui::Button::new(i18n.ppocr_download_install)).clicked() {
+                if ui
+                    .add_enabled(
+                        !download_progress.is_downloading,
+                        egui::Button::new(i18n.ppocr_download_install),
+                    )
+                    .clicked()
+                {
                     let _ = download_trigger_tx
                         .send(ModelDownloadRequest::Paddle(settings.ppocr_model));
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -228,19 +256,22 @@ pub fn render_tab_ocr(
     super::section_header(ui, i18n.llm_ocr_post);
     ui.add_space(4.0);
 
-    let supports_correction = !matches!(settings.provider,
+    let supports_correction = !matches!(
+        settings.provider,
         crate::infrastructure::settings::TranslationProvider::Google
-        | crate::infrastructure::settings::TranslationProvider::DeepL);
-    ui.add_enabled(supports_correction, egui::Checkbox::new(
-        &mut settings.enable_llm_ocr_correction, i18n.llm_ocr_correction,
-    ));
+            | crate::infrastructure::settings::TranslationProvider::DeepL
+    );
+    ui.add_enabled(
+        supports_correction,
+        egui::Checkbox::new(
+            &mut settings.enable_llm_ocr_correction,
+            i18n.llm_ocr_correction,
+        ),
+    );
     if !supports_correction {
         ui.label(egui::RichText::new(i18n.llm_correction_unsupported).weak());
     } else if settings.enable_llm_ocr_correction {
-        ui.colored_label(
-            egui::Color32::from_rgb(255, 180, 100),
-            i18n.llm_ocr_warning,
-        );
+        ui.colored_label(egui::Color32::from_rgb(255, 180, 100), i18n.llm_ocr_warning);
     }
 
     ui.add_space(16.0);
@@ -279,19 +310,22 @@ pub fn render_tab_ocr(
 
     if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
         if let Some(error) = &download_progress.error {
-            ui.colored_label(egui::Color32::from_rgb(255, 100, 100), format!("Error: {error}"));
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 100, 100),
+                format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(error)),
+            );
         }
         let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
         if !exists {
             ui.add_space(8.0);
-            if download_progress.is_downloading
-                && download_progress.current_file.contains("Bubble")
+            if download_progress.is_downloading && download_progress.current_file.contains("Bubble")
             {
                 ui.horizontal(|ui| {
                     super::super::progress_spinner(ui, 18.0);
                     ui.label(format!(
-                        "Downloading model: {}",
-                        download_progress.current_file
+                        "{}: {}",
+                        i18n.tr("Downloading model", "กำลังดาวน์โหลดโมเดล"),
+                        i18n.download_name(&download_progress.current_file)
                     ));
                 });
                 ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
@@ -299,11 +333,19 @@ pub fn render_tab_ocr(
                 ui.horizontal(|ui| {
                     ui.colored_label(
                         egui::Color32::from_rgb(235, 120, 0),
-                        "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
+                        i18n.tr(
+                            "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
+                            "⚠ ยังไม่ได้ติดตั้งโมเดล YOLO Speech Bubble (yolo26n.onnx)",
+                        ),
                     );
-                    if ui.add_enabled(!download_progress.is_downloading, egui::Button::new("Download (6MB)")).clicked() {
-                        let _ = download_trigger_tx
-                            .send(ModelDownloadRequest::BubbleYolo);
+                    if ui
+                        .add_enabled(
+                            !download_progress.is_downloading,
+                            egui::Button::new(i18n.tr("Download (6MB)", "ดาวน์โหลด (6 MB)")),
+                        )
+                        .clicked()
+                    {
+                        let _ = download_trigger_tx.send(ModelDownloadRequest::BubbleYolo);
                         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     }
                 });
@@ -312,7 +354,10 @@ pub fn render_tab_ocr(
             ui.add_space(8.0);
             ui.colored_label(
                 egui::Color32::from_rgb(0, 180, 50),
-                "✅ YOLO Speech Bubble model installed.",
+                i18n.tr(
+                    "✅ YOLO Speech Bubble model installed.",
+                    "✅ ติดตั้งโมเดล YOLO Speech Bubble แล้ว",
+                ),
             );
         }
     }

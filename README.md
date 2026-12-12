@@ -30,6 +30,8 @@ A Windows screen translator that captures a selected region, recognizes text wit
 4. ในหน้าหลัก เลือกจอและพื้นที่ด้วย **Select Area** ตั้งค่าภาษาต้นฉบับและปลายทาง แล้วกด **Start Translate**
 5. เปิด **Overlay Mode** เพื่อแสดงคำแปลบนภาพ หรือเลือก **Open Popup** เพื่อดูข้อความแยก
 
+เปลี่ยนภาษาหน้าจอได้ที่ **Settings → General → UI Language** โดยเลือกภาษาไทย ภาษาอังกฤษ หรือใช้ภาษาระบบ รายละเอียดข้อผิดพลาดที่ Windows หรือผู้ให้บริการแปลส่งมาอาจยังเป็นภาษาต้นฉบับ
+
 ### OCR และการจัดวางข้อความ
 
 Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน PaddleOCR และ MangaOCR ดาวน์โหลดโมเดลได้จากหน้า OCR System โดย PaddleOCR มีชุดหลายภาษาและชุดเฉพาะภาษาให้เลือก
@@ -37,6 +39,14 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
 ใน **Display Settings** เปิด **Auto-fit font size** และ **Keep source text position** เพื่อจัดคำแปลใกล้ตำแหน่งที่ OCR ตรวจพบ หากคำแปลยาวเกินพื้นที่ อาจแสดงไม่ครบใน overlay; สามารถดูคำแปลเต็มใน Popup ได้
+
+### ประวัติคำแปล
+
+ผลแปลที่จับคู่กับข้อความ OCR ได้จะบันทึกในเครื่องแยกตามคู่ภาษา เปิด **Settings → Dictionary & Rules → Translation History** เพื่อตรวจและแก้คำแปล กด **Save & use** เพื่ออนุมัติให้ใช้ซ้ำเมื่อข้อความตรงกัน หรือ **Save without reuse** เพื่อเก็บไว้โดยไม่ใช้ซ้ำ ระบบจะไม่ใช้ประวัติที่อนุมัติในโหมด Contextual Translation สามารถสำรองและนำเข้าประวัติได้ด้วยปุ่ม Import/Export history
+
+กด **Approve all matching** เพื่ออนุมัติรายการที่ยังรอตรวจทั้งหมดซึ่งตรงกับคำค้น รวมถึงรายการที่ไม่ได้แสดงบนหน้าจอ หากช่องค้นหาว่างจะอนุมัติรายการที่รอตรวจทั้งหมด เปิด **Show approved entries** เพื่อดูรายการที่อนุมัติแล้ว
+
+ใช้ **Delete** หรือเลือกหลายรายการแล้วกด **Delete selected** เพื่อลบรายการที่ไม่ต้องการ ใช้ **Clear all history** เพื่อล้างทั้งหมดพร้อมยืนยันอีกครั้ง ข้อความที่ลบจะไม่ถูกบันทึกใหม่จนกว่าจะเปิดโปรแกรมครั้งถัดไป และไฟล์ที่เคย Export ไว้จะไม่ถูกแก้ไข
 
 ### Adaptive Inpaint
 
@@ -71,6 +81,8 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 4. On the main window, select a display and capture region with **Select Area**, choose source and target languages, and click **Start Translate**.
 5. Enable **Overlay Mode** to place translations over the image, or choose **Open Popup** to read them separately.
 
+Change the interface language in **Settings → General → UI Language**. Thai, English, and system-language selection are supported. Error details supplied by Windows or translation providers may remain in their original language.
+
 ### OCR and text placement
 
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
@@ -78,6 +90,14 @@ Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and Mang
 Enable **Smart Text Grouping** in **Text Cleaning** to combine related OCR lines before translation, or disable it to translate lines individually. Text Layout Analysis Heuristics controls merging distances when grouping is enabled.
 
 In **Display Settings**, enable **Auto-fit font size** and **Keep source text position** to place translations near the detected text. A translation that does not fit may be truncated in the overlay; its full text remains available in the popup.
+
+### Translation history
+
+Aligned OCR text and translations are saved locally by language pair. In **Settings → Dictionary & Rules → Translation History**, review or edit a result and select **Save & use** to reuse exact matches, or **Save without reuse** to keep it unapproved. Approved history is not reused in Contextual Translation mode. Use the history Import/Export buttons to back up or restore entries.
+
+Select **Approve all matching** to approve all pending entries matching the search, including entries outside the visible list. An empty search approves every pending entry. Enable **Show approved entries** to review entries you have already approved.
+
+Use **Delete** or select multiple entries and choose **Delete selected** to discard unwanted records. **Clear all history** removes all entries after confirmation. Deleted text is not recorded again until the app is restarted; existing exported backups are unchanged.
 
 ### Adaptive Inpaint
 

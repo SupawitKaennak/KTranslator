@@ -8,6 +8,7 @@ use std::sync::Arc;
 mod ai_provider_tab;
 mod debugging_tab;
 mod dictionary_rules_tab;
+mod dictionary_transfer;
 mod display_settings_tab;
 mod general_tab;
 mod image_processing_tab;

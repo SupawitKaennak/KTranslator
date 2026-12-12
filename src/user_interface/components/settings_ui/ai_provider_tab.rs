@@ -1,8 +1,8 @@
 use crate::infrastructure::settings::{Settings, TranslationProvider};
 use eframe::egui;
 use parking_lot::Mutex;
-use std::sync::Arc;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 pub fn render_tab_ai_provider(
     ui: &mut egui::Ui,
@@ -26,7 +26,7 @@ pub fn render_tab_ai_provider(
         ),
         (
             TranslationProvider::CustomOpenAI,
-            &format!("Custom ({})", i18n.compatible),
+            &format!("{} ({})", i18n.tr("Custom", "กำหนดเอง"), i18n.compatible),
         ),
         (
             TranslationProvider::Google,
@@ -92,9 +92,13 @@ pub fn render_tab_ai_provider(
                 );
             }
             ui.add_space(4.0);
-            egui::CollapsingHeader::new("Advanced (Custom Endpoint)").show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                i18n.tr("Advanced (Custom Endpoint)", "ขั้นสูง (กำหนด Endpoint เอง)"),
+            )
+            .id_salt("provider_custom_endpoint")
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Base URL:");
+                    ui.label(i18n.tr("Base URL:", "Base URL:"));
                     ui.text_edit_singleline(&mut settings.groq_base_url);
                 });
             });
@@ -184,7 +188,10 @@ pub fn render_tab_ai_provider(
         }
         TranslationProvider::Google => {
             super::section_header(ui, &format!("Google Translate {}", i18n.config_for));
-            ui.label("Using public Google Translate API. No API Key required.");
+            ui.label(i18n.tr(
+                "Using public Google Translate API. No API Key required.",
+                "ใช้ช่องทาง Google Translate สาธารณะโดยไม่ต้องใส่ API Key",
+            ));
         }
         TranslationProvider::Claude => {
             super::section_header(ui, &format!("{} {}", i18n.prov_claude, i18n.config_for));
@@ -197,14 +204,21 @@ pub fn render_tab_ai_provider(
                 ui.text_edit_singleline(&mut settings.claude_model);
             });
             ui.add_space(4.0);
-            egui::CollapsingHeader::new("Advanced (Custom Endpoint)").show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                i18n.tr("Advanced (Custom Endpoint)", "ขั้นสูง (กำหนด Endpoint เอง)"),
+            )
+            .id_salt("provider_custom_endpoint")
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Base URL:");
+                    ui.label(i18n.tr("Base URL:", "Base URL:"));
                     ui.text_edit_singleline(&mut settings.claude_base_url);
                 });
             });
             ui.add_space(4.0);
-            ui.hyperlink_to(i18n.get_api_key, "https://console.anthropic.com/settings/keys");
+            ui.hyperlink_to(
+                i18n.get_api_key,
+                "https://console.anthropic.com/settings/keys",
+            );
         }
         TranslationProvider::DeepSeek => {
             super::section_header(ui, &format!("{} {}", i18n.prov_deepseek, i18n.config_for));
@@ -226,9 +240,13 @@ pub fn render_tab_ai_provider(
                 );
             }
             ui.add_space(4.0);
-            egui::CollapsingHeader::new("Advanced (Custom Endpoint)").show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                i18n.tr("Advanced (Custom Endpoint)", "ขั้นสูง (กำหนด Endpoint เอง)"),
+            )
+            .id_salt("provider_custom_endpoint")
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Base URL:");
+                    ui.label(i18n.tr("Base URL:", "Base URL:"));
                     ui.text_edit_singleline(&mut settings.deepseek_base_url);
                 });
             });
@@ -242,14 +260,18 @@ pub fn render_tab_ai_provider(
                 ui.add(egui::TextEdit::singleline(&mut settings.deepl_api_key).password(true));
             });
             ui.add_space(4.0);
-            egui::CollapsingHeader::new("Advanced (Custom Endpoint)").show(ui, |ui| {
+            egui::CollapsingHeader::new(
+                i18n.tr("Advanced (Custom Endpoint)", "ขั้นสูง (กำหนด Endpoint เอง)"),
+            )
+            .id_salt("provider_custom_endpoint")
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Base URL:");
+                    ui.label(i18n.tr("Base URL:", "Base URL:"));
                     ui.text_edit_singleline(&mut settings.deepl_base_url);
                 });
             });
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("Note: DeepL does not support custom prompts or translation styles. It is a dedicated Neural Machine Translation service.").color(ui.visuals().warn_fg_color));
+            ui.label(egui::RichText::new(i18n.tr("Note: DeepL does not support custom prompts or translation styles. It is a dedicated Neural Machine Translation service.", "DeepL ไม่รองรับคำสั่งหรือรูปแบบการแปลที่กำหนดเอง")).color(ui.visuals().warn_fg_color));
             ui.add_space(4.0);
             ui.hyperlink_to(i18n.get_api_key, "https://www.deepl.com/pro-api");
         }
@@ -281,7 +303,9 @@ pub fn render_tab_ai_provider(
             });
             ui.horizontal(|ui| {
                 ui.label(format!("{}:", i18n.api_key));
-                ui.add(egui::TextEdit::singleline(&mut settings.azure_openai_api_key).password(true));
+                ui.add(
+                    egui::TextEdit::singleline(&mut settings.azure_openai_api_key).password(true),
+                );
             });
             ui.horizontal(|ui| {
                 ui.label(format!("{}:", i18n.azure_deployment_name));
@@ -327,12 +351,37 @@ fn render_model_dropdown(
         ui.label(format!("{}:", i18n.model));
         let m = models.lock().clone();
         if m.is_empty() {
-            ui.add(egui::TextEdit::singleline(selected).desired_width(180.0).hint_text("Model ID"));
-            ui.label(egui::RichText::new(if *fetching.lock() { "(Fetching models...)" } else { "(Finish editing the key or URL to fetch models)" }).italics());
+            ui.add(
+                egui::TextEdit::singleline(selected)
+                    .desired_width(180.0)
+                    .hint_text(i18n.tr("Model ID", "รหัสโมเดล")),
+            );
+            ui.label(
+                egui::RichText::new(if *fetching.lock() {
+                    i18n.tr("(Fetching models...)", "(กำลังดึงรายการโมเดล...)")
+                } else {
+                    i18n.tr(
+                        "(Finish editing the key or URL to fetch models)",
+                        "(แก้ไขคีย์หรือ URL ให้เสร็จเพื่อดึงรายการโมเดล)",
+                    )
+                })
+                .italics(),
+            );
         } else if m.len() == 1 && (m[0].starts_with("(Error:") || m[0] == "(No models found)") {
-            ui.add(egui::TextEdit::singleline(selected).desired_width(180.0).hint_text("Model ID"));
-            ui.label(egui::RichText::new(&m[0]).color(ui.visuals().warn_fg_color));
-            if ui.button("Retry").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(selected)
+                    .desired_width(180.0)
+                    .hint_text(i18n.tr("Model ID", "รหัสโมเดล")),
+            );
+            let message = if m[0] == "(No models found)" {
+                i18n.tr("(No models found)", "(ไม่พบโมเดล)").to_owned()
+            } else if i18n.is_thai {
+                m[0].replacen("(Error:", "(ข้อผิดพลาด:", 1)
+            } else {
+                m[0].clone()
+            };
+            ui.label(egui::RichText::new(i18n.error(&message)).color(ui.visuals().warn_fg_color));
+            if ui.button(i18n.tr("Retry", "ลองอีกครั้ง")).clicked() {
                 models.lock().clear();
             }
         } else {
@@ -357,32 +406,52 @@ fn model_request_key(settings: &Settings, provider: TranslationProvider) -> u64 
     (provider as u8).hash(&mut hasher);
     match provider {
         TranslationProvider::Gemini => settings.gemini_api_key.hash(&mut hasher),
-        TranslationProvider::Groq => { settings.groq_api_key.hash(&mut hasher); settings.groq_base_url.hash(&mut hasher); }
+        TranslationProvider::Groq => {
+            settings.groq_api_key.hash(&mut hasher);
+            settings.groq_base_url.hash(&mut hasher);
+        }
         TranslationProvider::Ollama => settings.ollama_url.hash(&mut hasher),
-        TranslationProvider::CustomOpenAI => { settings.custom_openai_api_key.hash(&mut hasher); settings.custom_openai_url.hash(&mut hasher); settings.custom_openai_use_list.hash(&mut hasher); }
-        TranslationProvider::DeepSeek => { settings.deepseek_api_key.hash(&mut hasher); settings.deepseek_base_url.hash(&mut hasher); }
+        TranslationProvider::CustomOpenAI => {
+            settings.custom_openai_api_key.hash(&mut hasher);
+            settings.custom_openai_url.hash(&mut hasher);
+            settings.custom_openai_use_list.hash(&mut hasher);
+        }
+        TranslationProvider::DeepSeek => {
+            settings.deepseek_api_key.hash(&mut hasher);
+            settings.deepseek_base_url.hash(&mut hasher);
+        }
         TranslationProvider::LmStudio => settings.lm_studio_url.hash(&mut hasher),
         _ => {}
     }
     hasher.finish()
 }
 
-fn model_list_for<'a>(ctrl: &'a crate::core::usecases::settings_controller::SettingsController, provider: TranslationProvider)
-    -> Option<(&'a Arc<Mutex<Vec<String>>>, &'a Arc<Mutex<bool>>)> {
+fn model_list_for<'a>(
+    ctrl: &'a crate::core::usecases::settings_controller::SettingsController,
+    provider: TranslationProvider,
+) -> Option<(&'a Arc<Mutex<Vec<String>>>, &'a Arc<Mutex<bool>>)> {
     match provider {
         TranslationProvider::Gemini => Some((&ctrl.gemini_models, &ctrl.gemini_fetching)),
         TranslationProvider::Groq => Some((&ctrl.groq_models, &ctrl.groq_fetching)),
         TranslationProvider::Ollama => Some((&ctrl.ollama_models, &ctrl.ollama_fetching)),
-        TranslationProvider::CustomOpenAI => Some((&ctrl.custom_openai_models, &ctrl.custom_openai_fetching)),
+        TranslationProvider::CustomOpenAI => {
+            Some((&ctrl.custom_openai_models, &ctrl.custom_openai_fetching))
+        }
         TranslationProvider::DeepSeek => Some((&ctrl.deepseek_models, &ctrl.deepseek_fetching)),
         TranslationProvider::LmStudio => Some((&ctrl.lm_studio_models, &ctrl.lm_studio_fetching)),
         _ => None,
     }
 }
 
-fn sync_model_list(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core::usecases::settings_controller::SettingsController) {
+fn sync_model_list(
+    ctx: &egui::Context,
+    settings: &Settings,
+    ctrl: &crate::core::usecases::settings_controller::SettingsController,
+) {
     let provider = settings.provider;
-    let Some((models, _)) = model_list_for(ctrl, provider) else { return };
+    let Some((models, _)) = model_list_for(ctrl, provider) else {
+        return;
+    };
     let id = egui::Id::new(("model_request_config", provider as u8));
     let key = model_request_key(settings, provider);
     ctrl.model_request_keys.lock().insert(provider as u8, key);
@@ -396,23 +465,37 @@ fn sync_model_list(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core:
     }
 }
 
-fn try_fetch_models(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core::usecases::settings_controller::SettingsController) {
+fn try_fetch_models(
+    ctx: &egui::Context,
+    settings: &Settings,
+    ctrl: &crate::core::usecases::settings_controller::SettingsController,
+) {
     let provider = settings.provider;
     let ready = match provider {
         TranslationProvider::Gemini => !settings.gemini_api_key.trim().is_empty(),
         TranslationProvider::Groq => !settings.groq_api_key.trim().is_empty(),
         TranslationProvider::Ollama => !settings.ollama_url.trim().is_empty(),
-        TranslationProvider::CustomOpenAI => settings.custom_openai_use_list && !settings.custom_openai_url.trim().is_empty(),
+        TranslationProvider::CustomOpenAI => {
+            settings.custom_openai_use_list && !settings.custom_openai_url.trim().is_empty()
+        }
         TranslationProvider::DeepSeek => !settings.deepseek_api_key.trim().is_empty(),
         TranslationProvider::LmStudio => !settings.lm_studio_url.trim().is_empty(),
         _ => false,
     };
-    let Some((models, fetching)) = model_list_for(ctrl, provider) else { return };
-    let Some(draft) = ctrl.settings_edit.clone() else { return };
-    if !ready || !models.lock().is_empty() { return; }
+    let Some((models, fetching)) = model_list_for(ctrl, provider) else {
+        return;
+    };
+    let Some(draft) = ctrl.settings_edit.clone() else {
+        return;
+    };
+    if !ready || !models.lock().is_empty() {
+        return;
+    }
     {
         let mut busy = fetching.lock();
-        if *busy { return; }
+        if *busy {
+            return;
+        }
         *busy = true;
     }
     let config = settings.clone();
@@ -423,12 +506,41 @@ fn try_fetch_models(ctx: &egui::Context, settings: &Settings, ctrl: &crate::core
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let result: anyhow::Result<Vec<String>> = match provider {
-            TranslationProvider::Gemini => crate::adapters::translate::gemini::GeminiTranslator::list_models(&config.gemini_api_key).map(|list| list.into_iter().map(|item| item.id).collect()),
-            TranslationProvider::Groq => crate::adapters::translate::groq::GroqTranslator::list_models(&config.groq_api_key, &config.groq_base_url),
-            TranslationProvider::Ollama => crate::adapters::translate::ollama::OllamaTranslator::list_models(&config.ollama_url),
-            TranslationProvider::CustomOpenAI => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.custom_openai_url, &config.custom_openai_api_key),
-            TranslationProvider::DeepSeek => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.deepseek_base_url, &config.deepseek_api_key),
-            TranslationProvider::LmStudio => crate::adapters::translate::openai::OpenAiTranslator::list_models(&config.lm_studio_url, ""),
+            TranslationProvider::Gemini => {
+                crate::adapters::translate::gemini::GeminiTranslator::list_models(
+                    &config.gemini_api_key,
+                )
+                .map(|list| list.into_iter().map(|item| item.id).collect())
+            }
+            TranslationProvider::Groq => {
+                crate::adapters::translate::groq::GroqTranslator::list_models(
+                    &config.groq_api_key,
+                    &config.groq_base_url,
+                )
+            }
+            TranslationProvider::Ollama => {
+                crate::adapters::translate::ollama::OllamaTranslator::list_models(
+                    &config.ollama_url,
+                )
+            }
+            TranslationProvider::CustomOpenAI => {
+                crate::adapters::translate::openai::OpenAiTranslator::list_models(
+                    &config.custom_openai_url,
+                    &config.custom_openai_api_key,
+                )
+            }
+            TranslationProvider::DeepSeek => {
+                crate::adapters::translate::openai::OpenAiTranslator::list_models(
+                    &config.deepseek_base_url,
+                    &config.deepseek_api_key,
+                )
+            }
+            TranslationProvider::LmStudio => {
+                crate::adapters::translate::openai::OpenAiTranslator::list_models(
+                    &config.lm_studio_url,
+                    "",
+                )
+            }
             _ => unreachable!(),
         };
         // Keep the draft locked through publication so stale responses cannot
@@ -453,7 +565,10 @@ fn publish_model_list(
         *models.lock() = match result {
             Ok(list) if list.is_empty() => vec!["(No models found)".into()],
             Ok(list) => list,
-            Err(error) => vec![format!("(Error: {})", error.to_string().lines().next().unwrap_or("Failed"))],
+            Err(error) => vec![format!(
+                "(Error: {})",
+                error.to_string().lines().next().unwrap_or("Failed")
+            )],
         };
     }
 }
@@ -465,7 +580,11 @@ mod tests {
     #[test]
     fn model_list_rejects_stale_credentials_and_old_edit_sessions() {
         let provider = TranslationProvider::DeepSeek;
-        let old = Settings { provider, deepseek_api_key: "old".into(), ..Default::default() };
+        let old = Settings {
+            provider,
+            deepseek_api_key: "old".into(),
+            ..Default::default()
+        };
         let mut new = old.clone();
         new.deepseek_base_url.push_str("/v1");
         let old_key = model_request_key(&old, provider);
@@ -473,9 +592,23 @@ mod tests {
         assert_ne!(old_key, new_key);
         let keys = Mutex::new(std::collections::HashMap::from([(provider as u8, new_key)]));
         let models = Mutex::new(Vec::new());
-        publish_model_list(&Mutex::new(old), &keys, &models, provider, old_key, Ok(vec!["stale".into()]));
+        publish_model_list(
+            &Mutex::new(old),
+            &keys,
+            &models,
+            provider,
+            old_key,
+            Ok(vec!["stale".into()]),
+        );
         assert!(models.lock().is_empty());
-        publish_model_list(&Mutex::new(new), &keys, &models, provider, new_key, Ok(vec!["current".into()]));
+        publish_model_list(
+            &Mutex::new(new),
+            &keys,
+            &models,
+            provider,
+            new_key,
+            Ok(vec!["current".into()]),
+        );
         assert_eq!(&*models.lock(), &["current"]);
     }
 }
