@@ -39,6 +39,8 @@ fn main() -> eframe::Result<()> {
         height,
     };
 
+    let settings = infrastructure::settings::load_settings().unwrap_or_default();
+    let graphics_backend = settings.perf.graphics_backend;
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(std::sync::Arc::new(icon_data))
@@ -50,15 +52,12 @@ fn main() -> eframe::Result<()> {
             // Show the first fully drawn frame, not the default Win32 background.
             .with_visible(false)
             .with_inner_size([550.0, 300.0]),
-        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
-            present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
-            ..Default::default()
-        },
+        wgpu_options: user_interface::graphics_backend::wgpu_configuration(graphics_backend),
         ..Default::default()
     };
     eframe::run_native(
         "KTranslator",
         native_options,
-        Box::new(|cc| Ok(Box::new(user_interface::App::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(user_interface::App::new(cc, settings)))),
     )
 }

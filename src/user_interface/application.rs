@@ -63,6 +63,7 @@ pub struct App {
     pub(crate) overlay_context: egui::Context,
     pub(crate) model: Arc<Mutex<AppModel>>,
     pub(crate) settings: Settings,
+    pub(crate) graphics_runtime: crate::user_interface::graphics_backend::GraphicsRuntimeInfo,
     pub(crate) show_settings: bool,
     /// true once when user opens Settings: try to fetch models from API
     pub(crate) settings_fetch_models_pending: bool,
@@ -101,8 +102,8 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        crate::user_interface::application_initializer::build_app(cc)
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
+        crate::user_interface::application_initializer::build_app(cc, settings)
     }
 
     fn reset_slots_and_caches(
@@ -304,6 +305,11 @@ impl App {
                 .map(|(index, _)| egui::ViewportId::from_hash_of(format!("frame_overlay_{index}")))
                 .collect();
             crate::user_interface::alpha_overlay_presenter::retain(ctx, &active);
+            let active_frames = snapshot.slots.iter().enumerate()
+                .filter(|(_, slot)| crate::user_interface::graphics_backend::needs_native_frame_glass(self.graphics_runtime.actual) && slot.enabled && slot.show_frame && slot.rect.is_some())
+                .map(|(index, _)| egui::ViewportId::from_hash_of(format!("frame_live_{index}")))
+                .collect();
+            crate::user_interface::native_frame_glass::retain(ctx, &active_frames);
         }
         for (i, slot) in snapshot.slots.iter().enumerate() {
             if !slot.enabled {
@@ -336,6 +342,7 @@ impl App {
                 &self.slots_runtime[i],
                 &self.settings,
                 &self.services.platform,
+                crate::user_interface::graphics_backend::needs_native_frame_glass(self.graphics_runtime.actual),
             );
         }
     }
@@ -344,21 +351,7 @@ impl App {
     // Background processing: capture → compare → OCR+Translate (if changed)
     // -----------------------------------------------------------------------
 
-    fn tick_background(&mut self, ctx: &egui::Context) -> bool {
-        // 1. Process pending signals from popups/error window
-        while self.error_dismiss_rx.try_recv().is_ok() {
-            self.err_handler.clear_all();
-        }
-
-        // 1a. Handle Clear Cache trigger from Settings UI
-        if ctx
-            .data_mut(|d| d.remove_temp::<bool>(egui::Id::new("clear_cache_requested")))
-            .unwrap_or(false)
-        {
-            self.force_reprocess_all_slots();
-            self.settings_ctrl.reset_models_cache();
-        }
-
+    fn tick_downloads(&mut self, ctx: &egui::Context) {
         // 1b. Handle Download Triggers
         while let Ok(request) = self.downloads.trigger_rx.try_recv() {
             {
@@ -464,6 +457,16 @@ impl App {
             ctx.request_repaint();
         }
 
+    }
+
+    fn tick_background(&mut self, ctx: &egui::Context) -> bool {
+        // 1. Process pending signals from popups/error window
+        while self.error_dismiss_rx.try_recv().is_ok() {
+            self.err_handler.clear_all();
+        }
+
+        self.tick_downloads(ctx);
+
         // 1. Delegate background logic to coordinator (Process Results FIRST)
         let processed_any = ResultDispatcher::process_results(
             &self.coordinator.bg_rx,
@@ -519,7 +522,7 @@ impl App {
             &self.settings_ctrl,
             self.model.clone(),
             self.downloads.trigger_tx.clone(),
-            SettingsViewportData { slots_runtime: &self.slots_runtime, cache_counts },
+            SettingsViewportData { slots_runtime: &self.slots_runtime, cache_counts, graphics_runtime: self.graphics_runtime.clone() },
             self.settings_sync_pending.clone(),
         );
 
@@ -983,6 +986,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if let Err(error) = crate::infrastructure::history_recorder::shutdown() {
+            tracing::error!("Failed to finish writing translation history: {error:#}");
+        }
         #[cfg(target_os = "windows")]
         crate::user_interface::alpha_overlay_presenter::shutdown(&self.overlay_context);
         if self.settings_save_state.needs_save() {

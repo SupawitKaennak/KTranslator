@@ -1,4 +1,4 @@
-use crate::infrastructure::settings::{GpuBackend, PerformancePreset, Settings};
+use crate::infrastructure::settings::{GpuBackend, GraphicsBackend, PerformancePreset, Settings};
 use eframe::egui;
 
 fn get_brand_color(name: &str) -> egui::Color32 {
@@ -31,11 +31,12 @@ fn is_nvidia_name(name: &str) -> bool {
         || lower.contains("quadro")
 }
 
-pub fn render_tab_performance(
+pub(crate) fn render_tab_performance(
     ui: &mut egui::Ui,
     settings: &mut Settings,
     i18n: &crate::user_interface::i18n::I18n,
     cache_counts: (usize, usize),
+    graphics_runtime: &crate::user_interface::graphics_backend::GraphicsRuntimeInfo,
 ) {
     super::section_header(ui, i18n.tab_performance);
     ui.label(
@@ -183,6 +184,38 @@ pub fn render_tab_performance(
         .spacing([20.0, 12.0])
         .show(ui, |ui| {
             // ── Compute & Hardware ──
+            ui.label(i18n.tr("Window and overlay renderer:", "กราฟิกสำหรับหน้าต่างและ overlay:"));
+            ui.vertical(|ui| {
+                let selected = match settings.perf.graphics_backend {
+                    GraphicsBackend::Auto => i18n.tr("Auto", "อัตโนมัติ"),
+                    value => crate::user_interface::graphics_backend::requested_label(value),
+                };
+                egui::ComboBox::from_id_salt("graphics_backend_sel")
+                    .width(180.0)
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut settings.perf.graphics_backend, GraphicsBackend::Auto, i18n.tr("Auto", "อัตโนมัติ"));
+                        ui.selectable_value(&mut settings.perf.graphics_backend, GraphicsBackend::Vulkan, "Vulkan");
+                        #[cfg(target_os = "windows")]
+                        ui.selectable_value(&mut settings.perf.graphics_backend, GraphicsBackend::DirectX12, "DirectX 12");
+                        ui.selectable_value(&mut settings.perf.graphics_backend, GraphicsBackend::OpenGl, "OpenGL");
+                    });
+                if let Some(actual) = graphics_runtime.actual {
+                    let name = graphics_runtime.adapter_name.as_deref().unwrap_or("");
+                    ui.small(format!("{}: {} ({name})", i18n.tr("Currently using", "กำลังใช้"), crate::user_interface::graphics_backend::backend_label(actual)));
+                    if crate::user_interface::graphics_backend::needs_native_frame_glass(Some(actual)) {
+                        ui.small(format!("{}: {}", crate::user_interface::graphics_backend::backend_label(actual), i18n.tr("drag inside the frame to move it, or drag a corner to resize.", "ลากภายในกรอบเพื่อย้าย หรือลากที่มุมเพื่อปรับขนาด")));
+                    }
+                }
+                if settings.perf.graphics_backend != graphics_runtime.requested {
+                    ui.colored_label(ui.visuals().warn_fg_color, i18n.tr("Restart the app to apply this renderer.", "ปิดและเปิดโปรแกรมใหม่เพื่อใช้ renderer ที่เลือก"));
+                } else if graphics_runtime.used_fallback() {
+                    ui.colored_label(ui.visuals().warn_fg_color, i18n.tr("The selected renderer is unavailable; a compatible fallback is in use.", "ไม่พบ renderer ที่เลือกรองรับหน้าต่าง จึงใช้ตัวที่รองรับแทน"));
+                }
+                ui.small(i18n.tr("Controls the interface and overlay, separately from OCR/inpainting acceleration.", "ใช้กับหน้าต่างและ overlay แยกจากตัวเร่ง OCR/Inpaint"));
+            });
+            ui.end_row();
+
             ui.label(format!("{}:", i18n.perf_threads));
             ui.horizontal(|ui| {
                 if ui
@@ -342,11 +375,6 @@ pub fn render_tab_performance(
                     .changed()
                 {
                     manual_change = true;
-                }
-                if ui.button(i18n.perf_clear_cache).clicked() {
-                    ui.ctx()
-                        .data_mut(|d| d.insert_temp(egui::Id::new("clear_cache_requested"), true));
-                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
                 ui.label(
                     egui::RichText::new(if i18n.is_thai { format!("ใช้งานอยู่: {} เฟรม / {} ข้อความ", cache_counts.0, cache_counts.1) } else { format!("Active: {} frames / {} texts", cache_counts.0, cache_counts.1) })

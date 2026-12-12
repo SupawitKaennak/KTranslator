@@ -15,7 +15,13 @@ use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
 const BORDER: f32 = 4.0;
+// Pure black is reserved as the Windows transparency key.
+const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(8, 8, 8);
 const HANDLE: f32 = 14.0;
+
+fn frame_alpha(is_hovered: bool, native_glass: bool) -> u8 {
+    if is_hovered && !native_glass { 120 } else { 255 }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Zone {
@@ -37,6 +43,9 @@ fn resized_rect(drag: ResizeDrag, cursor: egui::Pos2) -> Rect {
     let dx = cursor.x - drag.start_cursor.x;
     let dy = cursor.y - drag.start_cursor.y;
     let original = drag.origin;
+    if drag.zone == Zone::Move {
+        return Rect { x: original.x + dx, y: original.y + dy, ..original }.snap_to_pixels();
+    }
     let left = matches!(drag.zone, Zone::Nw | Zone::Sw);
     let top = matches!(drag.zone, Zone::Nw | Zone::Ne);
     let width = (original.w + if left { -dx } else { dx }).max(MIN_REGION_WIDTH_PX);
@@ -105,6 +114,7 @@ pub fn render_live_frame_viewport(
     runtime: &SlotRuntimeState,
     settings: &Settings,
     platform: &Arc<dyn PlatformServices>,
+    native_glass: bool,
 ) {
     let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
 
@@ -136,6 +146,7 @@ pub fn render_live_frame_viewport(
                 d.remove::<f64>(egui::Id::new(("ignore_until", slot_idx)));
                 d.remove::<f64>(egui::Id::new(("debounce_rect", slot_idx)));
                 d.remove::<ResizeDrag>(egui::Id::new(("live_resize_drag", slot_idx)));
+                d.remove::<(isize, i32, i32, i32)>(egui::Id::new(("live_border_region", slot_idx)));
             });
             *runtime.visual_rect.lock() = None;
         }
@@ -177,6 +188,27 @@ pub fn render_live_frame_viewport(
                 return;
             }
 
+            #[cfg(target_os = "windows")]
+            if native_glass {
+                let Some(raw) = platform_svc.find_window_by_title(&title) else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    return;
+                };
+                let region_id = egui::Id::new(("live_border_region", slot_idx));
+                let previous = ctx.data(|d| d.get_temp::<(isize, i32, i32, i32)>(region_id));
+                let border_pixels = (BORDER * ctx.pixels_per_point()).ceil() as i32;
+                match crate::infrastructure::win32::apply_live_frame_border_region(raw, border_pixels, previous) {
+                    Ok(key) => ctx.data_mut(|d| d.insert_temp(region_id, key)),
+                    Err(error) => {
+                        tracing::warn!(?error, "Could not apply native live-frame border region");
+                        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                        return;
+                    }
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = native_glass;
+
             let first_frame = ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(("live_first_frame", slot_idx))))
                 .is_none();
@@ -204,6 +236,14 @@ pub fn render_live_frame_viewport(
                         is_hovered = pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
                     }
                 }
+                #[cfg(target_os = "windows")]
+                if native_glass {
+                    let border = (BORDER * ctx.pixels_per_point()).ceil() as i32;
+                    if let Err(error) = crate::user_interface::native_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered) {
+                        tracing::warn!(?error, "Could not update native frame glass");
+                        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    }
+                }
             }
 
             if is_hovered {
@@ -212,7 +252,8 @@ pub fn render_live_frame_viewport(
                 // The global window alpha will be lowered to create the glass effect, and it will catch clicks.
                 painter.rect_filled(full, 0.0, egui::Color32::from_rgb(25, 25, 25));
             } else {
-                // Pure black triggers LWA_COLORKEY in GDI, but for wgpu we must use alpha channel transparency.
+                // On opaque swapchains the transparent clear resolves to the
+                // black color key; native alpha remains available on Vulkan.
                 painter.rect_filled(full, 0.0, egui::Color32::TRANSPARENT);
             }
 
@@ -223,13 +264,18 @@ pub fn render_live_frame_viewport(
             let poll_ms = if is_hovered || resizing { 30 } else { 120 };
             ctx.request_repaint_after(std::time::Duration::from_millis(poll_ms));
 
-            let accent = egui::Color32::from_rgb(0, 255, 128);
-
-            // Main solid border - matched to BORDER width for perfect visual feedback
+            // A narrow white outline keeps the black frame visible on dark pages.
+            let border_width = BORDER.min(full.width().min(full.height()) * 0.2);
             painter.rect_stroke(
                 full,
                 0.0,
-                egui::Stroke::new(BORDER.min(full.width().min(full.height()) * 0.2), accent),
+                egui::Stroke::new(border_width, egui::Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                full.shrink(border_width * 0.25),
+                0.0,
+                egui::Stroke::new(border_width * 0.5, BORDER_COLOR),
                 egui::StrokeKind::Inside,
             );
 
@@ -247,7 +293,7 @@ pub fn render_live_frame_viewport(
             if let Some(p) = pressed_at {
                 if let Some(z) = hit_zone(full, p) {
                     match z {
-                        Zone::Move => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
+                        Zone::Move if !native_glass => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
                         _ => {
                             if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
                                 let cursor = egui::pos2((outer.min.x + p.x) * ppp, (outer.min.y + p.y) * ppp);
@@ -426,11 +472,13 @@ pub fn render_live_frame_viewport(
                     }
                 }
 
-                let alpha = if is_hovered { 120 } else { 255 };
+                // The native glass handles hover opacity separately, leaving the
+                // border fully opaque on OpenGL and DX12.
+                let alpha = frame_alpha(is_hovered, native_glass);
                 let last_alpha_id = egui::Id::new(("last_alpha", slot_idx));
                 let last_alpha = ctx.data(|d| d.get_temp::<u8>(last_alpha_id));
                 if last_alpha != Some(alpha) {
-                    crate::infrastructure::win32::set_window_alpha(raw, alpha, current_hide);
+                    crate::infrastructure::win32::set_window_alpha(raw, alpha);
                     ctx.data_mut(|d| d.insert_temp(last_alpha_id, alpha));
                 }
             }
@@ -441,6 +489,13 @@ pub fn render_live_frame_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_glass_keeps_border_opaque_while_hovered() {
+        assert_eq!(frame_alpha(true, true), 255);
+        assert_eq!(frame_alpha(false, true), 255);
+        assert_eq!(frame_alpha(true, false), 120);
+    }
 
     #[test]
     fn small_frame_keeps_separate_move_and_resize_targets() {
@@ -463,5 +518,12 @@ mod tests {
             let result = resized_rect(drag, drag.start_cursor + delta);
             assert_eq!(result, Rect { x: expected_x, y: expected_y, w: MIN_REGION_WIDTH_PX, h: MIN_REGION_HEIGHT_PX });
         }
+    }
+
+    #[test]
+    fn moving_directx_frame_preserves_size_and_tracks_cursor_delta() {
+        let origin = Rect { x: 100.0, y: 200.0, w: 300.0, h: 150.0 };
+        let drag = ResizeDrag { zone: Zone::Move, origin, start_cursor: egui::pos2(150.0, 210.0) };
+        assert_eq!(resized_rect(drag, egui::pos2(190.0, 245.0)), Rect { x: 140.0, y: 235.0, ..origin });
     }
 }

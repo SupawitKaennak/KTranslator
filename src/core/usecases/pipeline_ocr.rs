@@ -5,6 +5,40 @@ use std::sync::Arc;
 
 type OcrOutput = (Vec<Vec<OcrTextLine>>, Vec<OcrTextLine>, Option<LanguageTag>);
 
+pub(super) struct PreparedOcr {
+    pub blocks: Vec<crate::core::ports::OcrTextBlock>,
+    pub lines: Vec<OcrTextLine>,
+    pub block_sizes: Vec<usize>,
+    pub text: String,
+}
+
+pub(super) fn prepare_layout(
+    mut groups: Vec<Vec<OcrTextLine>>,
+    manga_layout: bool,
+    smart_merge: bool,
+    jp_merge_vertical: bool,
+    settings: &crate::infrastructure::settings::TextProcessingSettings,
+) -> PreparedOcr {
+    use crate::core::{text_cleaning_pipeline::TextCleaner, text_layout_analyzer};
+    for group in &mut groups {
+        group.retain(|line| TextCleaner::is_line_valid(&line.text, settings));
+    }
+    groups.retain(|group| !group.is_empty());
+    let mut blocks = Vec::new();
+    for group in groups {
+        let mut group_blocks = if manga_layout {
+            text_layout_analyzer::build_manga_blocks(group, smart_merge, jp_merge_vertical, &settings.layout)
+        } else {
+            text_layout_analyzer::build_blocks(group, smart_merge, jp_merge_vertical, &settings.layout)
+        };
+        blocks.append(&mut group_blocks);
+    }
+    let block_sizes = blocks.iter().map(|block| block.lines.len()).collect();
+    let lines = blocks.iter().flat_map(|block| block.lines.iter().cloned()).collect();
+    let raw_text = blocks.iter().map(|block| block.source_text.replace('\n', " ")).collect::<Vec<_>>().join("\n");
+    PreparedOcr { blocks, lines, block_sizes, text: TextCleaner::clean(&raw_text, settings) }
+}
+
 fn sort_bubbles(bubbles: &mut [crate::adapters::ocr::yolo_bubble_detector_adapter::BubbleBox], right_to_left: bool) {
     let mut heights: Vec<f32> = bubbles.iter().map(|b| b.y2 - b.y1)
         .filter(|h| h.is_finite() && *h > 0.0).collect();

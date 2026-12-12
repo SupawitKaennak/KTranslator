@@ -112,7 +112,6 @@ pub struct I18n {
     pub perf_parallel: &'static str,
     pub perf_batching: &'static str,
     pub perf_cache: &'static str,
-    pub perf_clear_cache: &'static str,
     pub perf_vram: &'static str,
 
     // OCR Engine Setup
@@ -351,7 +350,6 @@ const EN: I18n = I18n {
     perf_parallel: "Parallel Region OCR",
     perf_batching: "Translation Batching",
     perf_cache: "Maximum Cache Footprint",
-    perf_clear_cache: "Clear Cache",
     perf_vram: "VRAM Limit",
     ocr_engine_mode_setup: "Engine Mode Setup",
     txt_pre_trans: "Pre-Translation String Sanitization",
@@ -570,7 +568,6 @@ const TH: I18n = I18n {
     perf_parallel: "สแกน OCR แบบขนาน",
     perf_batching: "การรวมกลุ่มข้อความแปล (Batching)",
     perf_cache: "ขนาดสูงสุดของแคช",
-    perf_clear_cache: "ล้างแคช",
     perf_vram: "ขีดจำกัดหน่วยความจำ VRAM",
     ocr_engine_mode_setup: "ตั้งค่าเอนจินตามโหมดการใช้งาน",
     txt_pre_trans: "การทำความสะอาดข้อความก่อนแปล",
@@ -874,7 +871,11 @@ impl I18n {
         if !self.is_thai {
             return message.to_owned();
         }
-        let mut text = message.to_owned();
+        // Provider JSON may contain arbitrary user text or machine-readable codes.
+        // Translate the app's prefix only and keep the payload byte-for-byte.
+        let payload_start = message.find('{').unwrap_or(message.len());
+        let (prefix, payload) = message.split_at(payload_start);
+        let mut text = prefix.to_owned();
         for (en, th) in [
             (
                 "API quota, credit, or spending limit",
@@ -911,6 +912,14 @@ impl I18n {
                 "ประวัติคำแปลไม่สมบูรณ์ที่บรรทัด",
             ),
             ("History writing is paused", "หยุดบันทึกประวัติชั่วคราว"),
+            ("History recorder has stopped", "ตัวบันทึกประวัติหยุดทำงาน"),
+            ("History recorder stopped while flushing", "ตัวบันทึกประวัติหยุดก่อนบันทึกข้อมูลครบ"),
+            ("History recorder worker failed", "งานบันทึกประวัติขัดข้อง"),
+            ("Cannot start history recorder", "เริ่มตัวบันทึกประวัติไม่สำเร็จ"),
+            ("Cannot create history recovery backup", "สร้างไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ"),
+            ("Cannot back up history before recovery", "สำรองประวัติก่อนกู้คืนไม่สำเร็จ"),
+            ("Cannot preserve history recovery backup", "เก็บไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ"),
+            ("Cannot replace recovered history", "บันทึกประวัติที่กู้คืนแล้วไม่สำเร็จ"),
             ("Cannot create history folder", "สร้างโฟลเดอร์ประวัติไม่สำเร็จ"),
             ("History path has no parent", "ไม่พบโฟลเดอร์ของไฟล์ประวัติ"),
             (
@@ -1413,6 +1422,7 @@ impl I18n {
                 text = text.replace(en, th);
             }
         }
+        text.push_str(payload);
         text
     }
 }
@@ -1439,6 +1449,8 @@ mod tests {
             "พื้นที่ 1: เกินอัตราการเรียก API (429)"
         );
         assert_eq!(th.error("Google error: HTTP 503"), "Google error: HTTP 503");
+        let raw = r#"Region 1: OpenAI API error: {"error":{"message":"Region 2: invalid"}}"#;
+        assert!(th.error(raw).ends_with(r#"{"error":{"message":"Region 2: invalid"}}"#));
     }
 
     #[test]

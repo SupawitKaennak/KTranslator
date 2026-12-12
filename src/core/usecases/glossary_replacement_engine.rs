@@ -129,28 +129,30 @@ impl GlossaryEngine {
                 && entry.entry_type == GlossaryType::ProtectedWord
                 && !entry.source.is_empty()
             {
+                let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(&entry.source))
+                    .case_insensitive(true)
+                    .build()
+                else {
+                    continue;
+                };
                 let mut temp = String::new();
                 let mut start = 0;
-                let target_lower = entry.source.to_lowercase();
-                let text_lower = current_text.to_lowercase();
 
-                while let Some(pos) = text_lower[start..].find(&target_lower) {
-                    let actual_start = start + pos;
-                    let actual_end = actual_start + entry.source.len();
-                    temp.push_str(&current_text[start..actual_start]);
+                for matched in pattern.find_iter(&current_text) {
+                    temp.push_str(&current_text[start..matched.start()]);
 
                     let placeholder = format!("[[GPROT_{}]]", g_counter);
                     // Use target as override if specified, otherwise keep original
                     let override_val = if !entry.target.is_empty() {
                         entry.target.clone()
                     } else {
-                        current_text[actual_start..actual_end].to_string()
+                        matched.as_str().to_string()
                     };
                     protected_map.insert(placeholder.clone(), override_val);
                     temp.push_str(&placeholder);
 
                     g_counter += 1;
-                    start = actual_end;
+                    start = matched.end();
                 }
                 temp.push_str(&current_text[start..]);
                 current_text = temp;
@@ -191,22 +193,13 @@ impl GlossaryEngine {
 
         for entry in active_rules {
             // Apply case-insensitive replacements in the final translated text
-            let source_lower = entry.source.to_lowercase();
-            let mut start = 0;
-            let mut temp = String::new();
-
-            let text_lower = current_text.to_lowercase();
-            while let Some(pos) = text_lower[start..].find(&source_lower) {
-                let actual_start = start + pos;
-                let actual_end = actual_start + entry.source.len();
-                temp.push_str(&current_text[start..actual_start]);
-                temp.push_str(&entry.target); // Insert the target custom translation
-                start = actual_end;
-            }
-
-            if start > 0 {
-                temp.push_str(&current_text[start..]);
-                current_text = temp;
+            if let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(&entry.source))
+                .case_insensitive(true)
+                .build()
+            {
+                current_text = pattern
+                    .replace_all(&current_text, regex::NoExpand(&entry.target))
+                    .into_owned();
             }
         }
 
@@ -233,5 +226,20 @@ mod machine_glossary_tests {
     #[test]
     fn handles_cjk_terms_without_whitespace() {
         assert_eq!(GlossaryEngine::apply_machine_glossary("花園さん", &[name("花園", "ฮานาโซโนะ", 0)]), "ฮานาโซโนะさん");
+    }
+
+    #[test]
+    fn unicode_case_mapping_uses_original_byte_offsets() {
+        let protected = GlossaryEntry {
+            entry_type: GlossaryType::ProtectedWord,
+            ..name("Hana", "", 0)
+        };
+        let (masked, map) = GlossaryEngine::apply_pre_override("İHANA and Hana", &[protected]);
+        assert_eq!(masked, "İ[[GPROT_0]] and [[GPROT_1]]");
+        assert_eq!(GlossaryEngine::apply_post_override(&masked, &map), "İHANA and Hana");
+        assert_eq!(
+            GlossaryEngine::apply_post_glossary_overrides("İHANA and Hana", &[name("Hana", "$1", 0)]),
+            "İ$1 and $1"
+        );
     }
 }

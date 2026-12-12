@@ -1,6 +1,28 @@
 use crate::core::ports::OcrTextLine;
 use std::sync::mpsc;
 
+/// Machine-readable worker phase; presentation text is derived at the UI boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerPhase {
+    Scanning,
+    CorrectingOcr,
+    Translating,
+}
+
+impl WorkerPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scanning => "Scanning Text...",
+            Self::CorrectingOcr => "Correcting OCR with LLM...",
+            Self::Translating => "AI Translating...",
+        }
+    }
+
+    pub fn shows_processing(self) -> bool {
+        matches!(self, Self::Scanning | Self::Translating)
+    }
+}
+
 /// Background workers run outside an egui pass, where the current viewport is
 /// unspecified. Wake the root explicitly so it drains worker results and then
 /// schedules the affected popup and overlay viewports.
@@ -69,12 +91,12 @@ pub enum BgResult {
     /// Recognized source text is available while this task continues translating.
     OcrPreview { slot_idx: usize, language_version: u32, ocr_text: String },
     /// Direct status update for the UI spinner/label
-    StatusUpdate { slot_idx: usize, language_version: u32, status: String },
+    StatusUpdate { slot_idx: usize, language_version: u32, phase: WorkerPhase },
     /// An error occurred during OCR / Translation.
     Error {
         slot_idx: usize,
         language_version: u32,
-        err: String,
+        err: crate::core::provider_error::ProviderError,
     },
 }
 

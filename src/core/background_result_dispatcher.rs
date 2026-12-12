@@ -1,6 +1,7 @@
 use crate::core::{
-    pipeline_execution_result::{BgResult, WorkerMessage},
+    pipeline_execution_result::{BgResult, WorkerMessage, WorkerPhase},
     ports::OcrTextLine,
+    provider_error::{ProviderError, ProviderErrorKind},
     region_slot_state::{AppModel, PendingStableResult, RegionSlot, SlotRuntimeState},
 };
 use parking_lot::Mutex;
@@ -22,30 +23,6 @@ const DEFAULT_ERROR_BASE_MS: u64 = 3_000;
 const MAX_RETRY_DELAY_MS: u64 = 120_000;
 /// Bad request retry delay (milliseconds) — fixed, no backoff.
 const BAD_REQUEST_RETRY_MS: u64 = 10_000;
-
-/// Extract a provider's machine-readable error code without displaying or
-/// logging the response body, which can contain private request details.
-fn provider_error_field(error: &str, field: &str) -> Option<String> {
-    let start = error.find('{')?;
-    let body: serde_json::Value = serde_json::from_str(&error[start..]).ok()?;
-    let data = body.get("error")?;
-    let code = data.get(field).and_then(|value| value.as_str())?;
-    if code.is_empty() || code.len() > 80 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return None;
-    }
-    Some(code.to_ascii_lowercase())
-}
-
-fn provider_error_code(error: &str) -> Option<String> {
-    provider_error_field(error, "code").or_else(|| provider_error_field(error, "type"))
-}
-
-fn is_billing_quota_error(code: &str) -> bool {
-    matches!(code,
-        "insufficient_quota" | "credit_balance_exhausted" | "billing_hard_limit_reached"
-        | "organization_usage_limit_exceeded" | "organization_spend_limit_exceeded"
-        | "project_spend_limit_exceeded" | "api_key_spend_limit_exceeded")
-}
 
 pub struct ResultDispatcher;
 
@@ -154,8 +131,8 @@ impl ResultDispatcher {
                     yolo_bubbles,
                     detected_source_lang,
                 ),
-                BgResult::StatusUpdate { slot_idx, status, .. } => {
-                    Self::handle_status_update(slots_runtime, slot_idx, status);
+                BgResult::StatusUpdate { slot_idx, phase, .. } => {
+                    Self::handle_status_update(slots_runtime, slot_idx, phase);
                 }
                 BgResult::OcrPreview { slot_idx, ocr_text, .. } => {
                     if let Some(slot) = model_arc.lock().slots.get_mut(slot_idx) {
@@ -605,11 +582,11 @@ impl ResultDispatcher {
     fn handle_status_update(
         slots_runtime: &mut [SlotRuntimeState],
         slot_idx: usize,
-        status: String,
+        phase: WorkerPhase,
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
-            runtime.status = status;
-            if runtime.status.contains("Scanning") || runtime.status.contains("AI") {
+            runtime.status = phase.label().to_string();
+            if phase.shows_processing() {
                 runtime.processing = true;
             }
         }
@@ -621,7 +598,7 @@ impl ResultDispatcher {
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
         slot_idx: usize,
         language_version: u32,
-        err: String,
+        err: ProviderError,
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             let mut model = model_arc.lock();
@@ -637,19 +614,9 @@ impl ResultDispatcher {
             slot.pending_translation = false;
             runtime.error_streak = runtime.error_streak.saturating_add(1);
 
-            let code = provider_error_code(&err);
-            let error_type = provider_error_field(&err, "type");
-            let is_billing = code.as_deref().is_some_and(is_billing_quota_error)
-                || error_type.as_deref().is_some_and(is_billing_quota_error);
-            let is_rate_limit = err.contains("429") || err.contains("Too Many Requests");
-            let is_bad_request =
-                err.contains("400") || err.contains("parse") || err.contains("invalid");
-            let is_server_err = err.contains("500")
-                || err.contains("502")
-                || err.contains("503")
-                || err.contains("timeout");
+            let code = &err.code;
 
-            let (retry_delay_ms, friendly) = if is_billing {
+            let (retry_delay_ms, friendly) = if err.kind == ProviderErrorKind::Billing {
                 runtime.status = "API quota or billing limit".to_string();
                 (
                     u64::MAX,
@@ -659,7 +626,7 @@ impl ResultDispatcher {
                         code.as_deref().unwrap_or("quota")
                     ),
                 )
-            } else if is_rate_limit {
+            } else if err.kind == ProviderErrorKind::RateLimited {
                 let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
                 let delay_ms = (RATE_LIMIT_BASE_SECS * multiplier * 1000).min(MAX_RETRY_DELAY_MS);
                 let secs = delay_ms / 1000;
@@ -671,7 +638,7 @@ impl ResultDispatcher {
                         code.as_ref().map(|c| format!(" ({c})")).unwrap_or_default()
                     ),
                 )
-            } else if is_bad_request {
+            } else if err.kind == ProviderErrorKind::BadRequest {
                 (
                     BAD_REQUEST_RETRY_MS,
                     format!(
@@ -680,7 +647,7 @@ impl ResultDispatcher {
                         BAD_REQUEST_RETRY_MS / 1000
                     ),
                 )
-            } else if is_server_err {
+            } else if err.kind == ProviderErrorKind::ServerOrNetwork {
                 // Exponential backoff: 5s → 10s → 20s → 40s → 80s → 120s (cap)
                 let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
                 let delay_ms = (SERVER_ERROR_BASE_MS * multiplier).min(MAX_RETRY_DELAY_MS);
@@ -696,7 +663,7 @@ impl ResultDispatcher {
                 // Exponential backoff for unknown errors: 3s → 6s → 12s → … → 120s (cap)
                 let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
                 let delay_ms = (DEFAULT_ERROR_BASE_MS * multiplier).min(MAX_RETRY_DELAY_MS);
-                let first_line = err.lines().next().unwrap_or(&err).trim().to_string();
+                let first_line = err.detail.lines().next().unwrap_or(&err.detail).trim().to_string();
                 (
                     delay_ms,
                     format!("Region {}: {first_line}", slot_idx + 1),
@@ -710,7 +677,7 @@ impl ResultDispatcher {
             runtime.active_error_id = Some(error_id);
 
             if language_version == slot.language_version {
-                slot.next_tick_at_ms = if is_billing { u64::MAX } else {
+                slot.next_tick_at_ms = if err.kind == ProviderErrorKind::Billing { u64::MAX } else {
                     crate::core::utils::now_ms().saturating_add(retry_delay_ms)
                 };
             }
@@ -720,6 +687,7 @@ impl ResultDispatcher {
 
 #[cfg(test)]
 mod tests {
+    use crate::core::provider_error::{is_billing_quota_error, provider_error_code};
     use super::*;
     use crate::core::{
         ports::OcrTextLine,
