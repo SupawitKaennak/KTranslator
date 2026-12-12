@@ -609,6 +609,10 @@ impl TranslationPipeline {
         };
         let pre_block_lines: Vec<&str> = ocr_text.lines().collect();
         let provider_block_lines: Vec<&str> = machine_ocr_text.lines().collect();
+        // Use the cleaned original text as the history key, before glossary placeholders.
+        let history_source_lines: Vec<&str> = ocr_text_base.lines().collect();
+        let history_lang = effective_source_lang.map(|lang| lang.as_str()).unwrap_or("und");
+        let history_aligned = history_source_lines.len() == blocks.len();
         let can_use_block_cache = !contextual_translation
             && pre_block_lines.len() == blocks.len()
             && !blocks.is_empty();
@@ -618,6 +622,14 @@ impl TranslationPipeline {
         if can_use_block_cache {
             let bc = block_cache_arc.lock();
             for (b_idx, line) in pre_block_lines.iter().enumerate() {
+                if history_aligned {
+                    if let Ok(history) = crate::infrastructure::translation_history::shared() {
+                        if let Some(hit) = history.lock().approved(history_lang, target_lang.as_str(), history_source_lines[b_idx]) {
+                            resolved_blocks[b_idx] = Some(hit);
+                            continue;
+                        }
+                    }
+                }
                 let is_unmasked = !line.trim().is_empty()
                     && !line.contains("[[PROT_")
                     && !line.contains("[[GPROT_");
@@ -769,6 +781,15 @@ impl TranslationPipeline {
             }
             translated_blocks
         };
+
+        if history_aligned && block_translations.len() == history_source_lines.len() {
+            if let Ok(history) = crate::infrastructure::translation_history::shared() {
+                let pairs: Vec<_> = history_source_lines.iter().copied().zip(block_translations.iter().map(String::as_str)).collect();
+                if let Err(error) = history.lock().record(history_lang, target_lang.as_str(), &pairs) {
+                    tracing::warn!("Failed to save translation history: {error:#}");
+                }
+            }
+        }
 
         let trans_lines = align_blocks_to_lines(&block_translations, &block_sizes);
         let translated = build_joined_translation(&block_translations);
@@ -931,6 +952,42 @@ mod tests {
             quad: None,
             bubble_idx: None,
         }
+    }
+
+    #[test]
+    fn reviewed_history_replaces_matching_block_without_calling_translator() {
+        let source_text = "Reviewed memory pipeline unique sample";
+        let frame = mk_frame(67);
+        let translator = Arc::new(MockTranslator {
+            calls: AtomicUsize::new(0), seen_inputs: Mutex::new(Vec::new()),
+            seen_sources: Mutex::new(Vec::new()), responses: Mutex::new(vec!["machine result".into()]),
+        });
+        let build_context = || PipelineContext {
+            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
+            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 0,
+            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))),
+            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line(source_text, 10.0, 10.0, 250.0, 20.0)]]))),
+            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
+            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
+            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
+            smart_merge: false, manga_layout: false, debounce_timeout_ms: 0,
+            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
+            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
+            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
+            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
+            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
+        };
+        assert!(matches!(TranslationPipeline::execute_slot(build_context()).unwrap(), BgResult::Done { .. }));
+        let history = crate::infrastructure::translation_history::shared().unwrap();
+        let entry = history.lock().recent(source_text, 1).pop().unwrap();
+        assert!(!entry.approved);
+        history.lock().review(&entry, "reviewed translation", true).unwrap();
+        let result = TranslationPipeline::execute_slot(build_context()).unwrap();
+        assert!(matches!(result, BgResult::Done { translated, .. } if translated == "reviewed translation"));
+        assert_eq!(translator.calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

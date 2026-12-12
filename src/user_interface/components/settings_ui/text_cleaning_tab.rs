@@ -1,22 +1,55 @@
 use crate::infrastructure::settings::{OcrMode, Settings, TextDetectorMode};
 use eframe::egui;
 
-fn render_layout_sliders(ui: &mut egui::Ui, layout: &mut crate::infrastructure::settings::TextLayoutSettings, enabled: bool) -> [egui::Response; 3] {
+fn render_layout_sliders(
+    ui: &mut egui::Ui,
+    layout: &mut crate::infrastructure::settings::TextLayoutSettings,
+    enabled: bool,
+    i18n: &crate::user_interface::i18n::I18n,
+) -> [egui::Response; 3] {
     ui.add_enabled_ui(enabled, |ui| {
-        let x = ui.horizontal(|ui| {
-            ui.label("Horizontal Merge Tolerance (X-Gap):");
-            ui.add(egui::Slider::new(&mut layout.merge_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
-        }).inner;
-        let y = ui.horizontal(|ui| {
-            ui.label("Vertical Merge Tolerance (Y-Gap):");
-            ui.add(egui::Slider::new(&mut layout.merge_y_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
-        }).inner;
-        let inline = ui.horizontal(|ui| {
-            ui.label("Inline Merge Tolerance (Same-Line X-Gap):");
-            ui.add(egui::Slider::new(&mut layout.inline_x_gap, 0.0..=5.0).step_by(0.01).max_decimals(2).text("x char size"))
-        }).inner;
+        let x = ui
+            .horizontal(|ui| {
+                ui.label(i18n.tr(
+                    "Horizontal Merge Tolerance (X-Gap):",
+                    "ระยะรวมแนวนอน (X-Gap):",
+                ));
+                ui.add(
+                    egui::Slider::new(&mut layout.merge_x_gap, 0.0..=5.0)
+                        .step_by(0.01)
+                        .max_decimals(2)
+                        .text(i18n.tr("x char size", "เท่าของขนาดตัวอักษร")),
+                )
+            })
+            .inner;
+        let y = ui
+            .horizontal(|ui| {
+                ui.label(i18n.tr("Vertical Merge Tolerance (Y-Gap):", "ระยะรวมแนวตั้ง (Y-Gap):"));
+                ui.add(
+                    egui::Slider::new(&mut layout.merge_y_gap, 0.0..=5.0)
+                        .step_by(0.01)
+                        .max_decimals(2)
+                        .text(i18n.tr("x char size", "เท่าของขนาดตัวอักษร")),
+                )
+            })
+            .inner;
+        let inline = ui
+            .horizontal(|ui| {
+                ui.label(i18n.tr(
+                    "Inline Merge Tolerance (Same-Line X-Gap):",
+                    "ระยะรวมข้อความบรรทัดเดียวกัน:",
+                ));
+                ui.add(
+                    egui::Slider::new(&mut layout.inline_x_gap, 0.0..=5.0)
+                        .step_by(0.01)
+                        .max_decimals(2)
+                        .text(i18n.tr("x char size", "เท่าของขนาดตัวอักษร")),
+                )
+            })
+            .inner;
         [x, y, inline]
-    }).inner
+    })
+    .inner
 }
 
 pub fn render_tab_text_processing(
@@ -29,10 +62,14 @@ pub fn render_tab_text_processing(
 
     super::section_header(ui, i18n.txt_pre_trans);
     ui.add_space(4.0);
-    ui.checkbox(settings.smart_merge_setting_mut(), i18n.smart_merge).on_hover_text(i18n.smart_merge_hint);
+    ui.checkbox(settings.smart_merge_setting_mut(), i18n.smart_merge)
+        .on_hover_text(i18n.smart_merge_hint);
     ui.checkbox(&mut settings.txt_proc.enable_wordninja, i18n.txt_wordninja);
     ui.checkbox(&mut settings.txt_proc.enable_ocr_merge, i18n.txt_ocr_merge);
-    ui.checkbox(&mut settings.txt_proc.enable_spell_correction, i18n.txt_spell_correction);
+    ui.checkbox(
+        &mut settings.txt_proc.enable_spell_correction,
+        i18n.txt_spell_correction,
+    );
 
     ui.add_space(12.0);
     ui.separator();
@@ -43,7 +80,8 @@ pub fn render_tab_text_processing(
     ui.add_space(6.0);
 
     let merge_enabled = settings.smart_merge_enabled();
-    let manga_yolo = settings.ocr_mode == OcrMode::Manga && settings.text_detector == TextDetectorMode::YoloBubble;
+    let manga_yolo = settings.ocr_mode == OcrMode::Manga
+        && settings.text_detector == TextDetectorMode::YoloBubble;
     let tp = &mut settings.txt_proc;
 
     egui::Grid::new("txt_proc_grid")
@@ -73,7 +111,9 @@ pub fn render_tab_text_processing(
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(format!("{}:", i18n.clean_min_len));
-        ui.add(egui::Slider::new(&mut tp.min_text_length, 1..=10).suffix(" chars"));
+        ui.add(
+            egui::Slider::new(&mut tp.min_text_length, 1..=10).suffix(i18n.tr(" chars", " ตัวอักษร")),
+        );
     });
 
     if tp.remove_garbage {
@@ -91,8 +131,11 @@ pub fn render_tab_text_processing(
     ui.separator();
     ui.add_space(8.0);
 
-    super::section_header(ui, "Text Layout Analysis Heuristics");
-    ui.label(egui::RichText::new("Advanced tuning for bounding box merging. Lower values merge less (stricter), higher values merge more aggressively.").italics());
+    super::section_header(
+        ui,
+        i18n.tr("Text Layout Analysis Heuristics", "ค่าปรับการจัดกลุ่มข้อความ"),
+    );
+    ui.label(egui::RichText::new(i18n.tr("Advanced tuning for bounding box merging. Lower values merge less (stricter), higher values merge more aggressively.", "ปรับระยะรวมกรอบข้อความ ค่าน้อยรวมยากขึ้น ค่ามากรวมง่ายขึ้น")).italics());
     ui.add_space(6.0);
 
     if !merge_enabled {
@@ -100,7 +143,7 @@ pub fn render_tab_text_processing(
     } else if manga_yolo {
         ui.label(egui::RichText::new(i18n.merge_yolo_hint).weak());
     }
-    let _ = render_layout_sliders(ui, &mut tp.layout, merge_enabled);
+    let _ = render_layout_sliders(ui, &mut tp.layout, merge_enabled, i18n);
 
     ui.add_space(16.0);
     ui.separator();
@@ -109,9 +152,10 @@ pub fn render_tab_text_processing(
     // ── Language-Specific Processing Section ──
     super::section_header(ui, i18n.txt_lang_spec);
     ui.label(
-        egui::RichText::new(
+        egui::RichText::new(i18n.tr(
             "Advanced rules optimized for specific writing systems and linguistic nuances:",
-        )
+            "กฎสำหรับระบบตัวเขียนและลักษณะเฉพาะของแต่ละภาษา:",
+        ))
         .italics(),
     );
     ui.add_space(8.0);
@@ -123,12 +167,12 @@ pub fn render_tab_text_processing(
             ui.checkbox(&mut tp.jp_merge_vertical, i18n.jp_merge_v);
             ui.checkbox(&mut tp.jp_kana_normalization, i18n.jp_kana_norm);
             ui.checkbox(&mut tp.jp_remove_furigana, i18n.jp_strip_furi)
-                .on_hover_text("Removes kana enclosed in parentheses; does not detect separate furigana glyphs.");
+                .on_hover_text(i18n.tr("Removes kana enclosed in parentheses; does not detect separate furigana glyphs.", "ลบคานะในวงเล็บ แต่ไม่ตรวจฟุริงานะที่แยกเป็นตัวอักษร"));
         });
         ui.end_row();
 
         // Chinese
-        ui.label(egui::RichText::new("Chinese:").strong());
+        ui.label(egui::RichText::new(i18n.tr("Chinese:", "ภาษาจีน:")).strong());
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("cn_conv_sel")
                 .selected_text(match tp.cn_conversion {
@@ -141,12 +185,12 @@ pub fn render_tab_text_processing(
                     ui.selectable_value(&mut tp.cn_conversion, None, i18n.cn_no_conv);
                     ui.selectable_value(&mut tp.cn_conversion, SimplifiedToTraditional, i18n.cn_s2t);
                     ui.selectable_value(&mut tp.cn_conversion, TraditionalToSimplified, i18n.cn_t2s);
-                }).response.on_hover_text("Uses an internal character mapping; context-dependent and unmapped conversions may be incomplete.");
+                }).response.on_hover_text(i18n.tr("Uses an internal character mapping; context-dependent and unmapped conversions may be incomplete.", "ใช้ตารางแปลงอักษรภายใน คำที่ขึ้นกับบริบทหรือไม่มีในตารางอาจแปลงไม่ครบ"));
         });
         ui.end_row();
 
         // Thai
-        ui.label(egui::RichText::new("Thai:").strong());
+        ui.label(egui::RichText::new(i18n.tr("Thai:", "ภาษาไทย:")).strong());
         ui.vertical(|ui| {
             egui::ComboBox::from_id_salt("th_seg_sel")
                 .selected_text(match tp.th_segmentation {
@@ -180,38 +224,86 @@ mod tests {
     #[test]
     fn disabled_sliders_ignore_pointer_and_keep_values_when_reenabled() {
         let ctx = egui::Context::default();
-        let mut layout = TextLayoutSettings { merge_y_gap: 0.2, ..Default::default() };
+        let mut layout = TextLayoutSettings {
+            merge_y_gap: 0.2,
+            ..Default::default()
+        };
         let mut slider_rect = egui::Rect::NOTHING;
-        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 300.0)));
-        let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let controls = render_layout_sliders(ui, &mut layout, false);
-                assert!(controls.iter().all(|response| !response.enabled()));
-                slider_rect = controls[1].rect;
-            });
-        });
+        let screen = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 300.0),
+        ));
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let controls = render_layout_sliders(
+                        ui,
+                        &mut layout,
+                        false,
+                        crate::user_interface::i18n::get_i18n(
+                            crate::infrastructure::settings::UiLanguage::English,
+                        ),
+                    );
+                    assert!(controls.iter().all(|response| !response.enabled()));
+                    slider_rect = controls[1].rect;
+                });
+            },
+        );
         let pos = slider_rect.center();
         for pressed in [true, false] {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: screen,
-                events: vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                }],
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let controls = render_layout_sliders(ui, &mut layout, false);
-                    assert!(!controls[1].enabled());
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: screen,
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let controls = render_layout_sliders(
+                            ui,
+                            &mut layout,
+                            false,
+                            crate::user_interface::i18n::get_i18n(
+                                crate::infrastructure::settings::UiLanguage::English,
+                            ),
+                        );
+                        assert!(!controls[1].enabled());
+                    });
+                },
+            );
         }
         assert!((layout.merge_y_gap - 0.2).abs() < 0.001);
-        let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let controls = render_layout_sliders(ui, &mut layout, true);
-                assert!(controls.iter().all(|response| response.enabled()));
-            });
-        });
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let controls = render_layout_sliders(
+                        ui,
+                        &mut layout,
+                        true,
+                        crate::user_interface::i18n::get_i18n(
+                            crate::infrastructure::settings::UiLanguage::English,
+                        ),
+                    );
+                    assert!(controls.iter().all(|response| response.enabled()));
+                });
+            },
+        );
         assert!((layout.merge_y_gap - 0.2).abs() < 0.001);
     }
 }

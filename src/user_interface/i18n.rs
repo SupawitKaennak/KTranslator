@@ -1,6 +1,7 @@
 use crate::infrastructure::settings::UiLanguage;
 
 pub struct I18n {
+    pub is_thai: bool,
     pub settings: &'static str,
     pub provider: &'static str,
     pub model: &'static str,
@@ -255,6 +256,7 @@ pub struct I18n {
 }
 
 const EN: I18n = I18n {
+    is_thai: false,
     settings: "Settings",
     provider: "Model LLM",
     model: "Model",
@@ -371,8 +373,7 @@ const EN: I18n = I18n {
     img_antialias: "Anti-alias Removal",
     img_deskew: "Deskew Rotation",
     overlay_customization: "Overlay Customization",
-    show_yolo_debug_borders:
-        "Show YOLO debug borders (Render red outlines around detected bubbles)",
+    show_yolo_debug_borders: "Show YOLO debug borders (Render red outlines around detected bubbles)",
     dbg_telemetry: "Advanced Pipeline Telemetry",
     capture_section: "Capture",
     capture_method_label: "Capture Method",
@@ -407,8 +408,7 @@ const EN: I18n = I18n {
     open_settings_desc: "Open Settings",
     model_name: "Model Name",
     browse_models: "Browse Models",
-    txt_proc_adv_desc:
-        "Advanced filters applied to scrub raw recognized text before entering Translation modules:",
+    txt_proc_adv_desc: "Advanced filters applied to scrub raw recognized text before entering Translation modules:",
     jp_merge_v: "Merge Vertical Text Layouts",
     jp_kana_norm: "Full-width Kana Normalization",
     jp_strip_furi: "Strip Furigana / Reading Rubies",
@@ -420,10 +420,8 @@ const EN: I18n = I18n {
     th_syllable: "Syllable-Level Tokenization",
     th_zw_cleanup: "Scrub Zero-Width / Floating Tone Marks",
     ar_rtl_fix: "Right-to-Left (RTL) Glyph Re-ordering Correction",
-    regex_adv_desc:
-        "Advanced regular expression pipeline applied to OCR blocks or output translated text:",
-    gloss_adv_desc:
-        "Enforce specific translations for characters, skills, items, slang, or memory overrides:",
+    regex_adv_desc: "Advanced regular expression pipeline applied to OCR blocks or output translated text:",
+    gloss_adv_desc: "Enforce specific translations for characters, skills, items, slang, or memory overrides:",
     gloss_char_name: "Character Name",
     gloss_game_term: "Game Terminology",
     gloss_slang: "Slang / Jargon",
@@ -433,11 +431,9 @@ const EN: I18n = I18n {
     close_popup: "Close Popup",
     active_hover: "Enable or disable this translation region",
     delete_hover: "Delete this region",
-    select_area_hover:
-        "Pick a new area on screen (release to save). With Show Frame on, drag the frame directly.",
+    select_area_hover: "Pick a new area on screen (release to save). With Show Frame on, drag the frame directly.",
     refresh_hover: "How often to check for screen changes",
-    show_frame_hover:
-        "Green frame on screen — drag title bar or corners to move/resize in real time (Luna-style)",
+    show_frame_hover: "Green frame on screen — drag title bar or corners to move/resize in real time (Luna-style)",
     overlay_mode_hover: "Show translated text directly over the original text on your screen",
     open_popup_hover: "Toggle the in-game translation result window",
     dbg_desc: "Real-time telemetry and debug state for internal workers.",
@@ -479,6 +475,7 @@ const EN: I18n = I18n {
 };
 
 const TH: I18n = I18n {
+    is_thai: true,
     settings: "ตั้งค่า",
     provider: "ผู้ให้บริการ AI(LLM)",
     model: "รุ่น Model",
@@ -508,7 +505,7 @@ const TH: I18n = I18n {
     active: "ทำงานอยู่",
     select_area: "เลือกพื้นที่",
     screen: "หน้าจอ",
-    refresh: "Capture Rate",
+    refresh: "อัตราจับภาพ",
     from: "จาก",
     to: "เป็น",
     show_frame: "แสดงกรอบ",
@@ -600,8 +597,8 @@ const TH: I18n = I18n {
     capture_section: "การจับภาพหน้าจอ",
     capture_method_label: "วิธีการจับภาพ (Capture Method)",
     capture_method_gdi: "GDI (BitBlt) - แนะนำ เสถียร ไม่ชนแอปอื่น",
-    capture_method_wgc: "WGC (Windows Graphics Capture)",
-    capture_method_dxgi: "DXGI (Desktop Duplication)",
+    capture_method_wgc: "WGC (จับภาพด้วย Windows Graphics Capture)",
+    capture_method_dxgi: "DXGI (สำเนาภาพเดสก์ท็อป)",
     capture_overlay_warning: "เมื่อเปิด Allow Snip ภาพที่จับอาจติด overlay และนำไปแปลซ้ำได้ ปิด Allow Snip เพื่อซ่อน overlay จากภาพที่จับ",
     capture_wgc_border: "Windows อาจแสดงสัญลักษณ์หรือเส้นขอบขณะใช้ WGC",
     offline: "ออฟไลน์",
@@ -653,8 +650,7 @@ const TH: I18n = I18n {
     close_popup: "ปิดหน้าต่างแยก",
     active_hover: "เปิดหรือปิดการใช้งานพื้นที่แปลภาษานี้",
     delete_hover: "ลบพื้นที่นี้",
-    select_area_hover:
-        "เลือกพื้นที่ใหม่บนหน้าจอ (ปล่อยเม้าส์เพื่อบันทึก) หากเปิดการแสดงกรอบ สามารถลากกรอบได้โดยตรง",
+    select_area_hover: "เลือกพื้นที่ใหม่บนหน้าจอ (ปล่อยเม้าส์เพื่อบันทึก) หากเปิดการแสดงกรอบ สามารถลากกรอบได้โดยตรง",
     refresh_hover: "ความถี่ในการตรวจสอบความเปลี่ยนแปลงของหน้าจอ",
     show_frame_hover: "แสดงกรอบสีเขียวบนหน้าจอ — สามารถลากและปรับขนาดได้แบบเรียลไทม์",
     overlay_mode_hover: "แสดงข้อความแปลทับลงบนข้อความต้นฉบับโดยตรง",
@@ -703,11 +699,758 @@ pub fn get_i18n(lang: UiLanguage) -> &'static I18n {
         UiLanguage::English => &EN,
         UiLanguage::System => {
             let locale = sys_locale::get_locale().unwrap_or_else(|| "en".to_string());
-            if locale.starts_with("th") {
+            if locale.to_ascii_lowercase().starts_with("th") {
                 &TH
             } else {
                 &EN
             }
+        }
+    }
+}
+
+impl I18n {
+    /// Choose a UI label without changing translated content or provider prompts.
+    pub fn tr<'a>(&self, en: &'a str, th: &'a str) -> &'a str {
+        if self.is_thai { th } else { en }
+    }
+
+    pub fn language_name<'a>(&self, code: &str, english: &'a str) -> &'a str {
+        if !self.is_thai {
+            return english;
+        }
+        match code {
+            "abq" => "อาบาซา",
+            "af" => "แอฟริคานส์",
+            "sq" => "แอลเบเนีย",
+            "ang" => "อังคิกา",
+            "ar" => "อาหรับ",
+            "av" => "อาวาร์",
+            "az" => "อาเซอร์ไบจาน",
+            "be" => "เบลารุส",
+            "bh" => "พิหาร",
+            "bho" => "โภชปุรี",
+            "bs" => "บอสเนีย",
+            "bg" => "บัลแกเรีย",
+            "ce" => "เชเชน",
+            "zh-Hans" => "จีนตัวย่อ",
+            "zh-Hant" => "จีนตัวเต็ม",
+            "hr" => "โครเอเชีย",
+            "cs" => "เช็ก",
+            "da" => "เดนมาร์ก",
+            "dar" => "ดาร์กวา",
+            "nl" => "ดัตช์",
+            "en" => "อังกฤษ",
+            "et" => "เอสโตเนีย",
+            "fr" => "ฝรั่งเศส",
+            "de" => "เยอรมัน",
+            "el" => "กรีก",
+            "bgc" => "หรยาณวี",
+            "hi" => "ฮินดี",
+            "hu" => "ฮังการี",
+            "is" => "ไอซ์แลนด์",
+            "id" => "อินโดนีเซีย",
+            "inh" => "อินกุช",
+            "ga" => "ไอริช",
+            "it" => "อิตาลี",
+            "ja" => "ญี่ปุ่น",
+            "kbd" => "คาบาร์เดียน",
+            "kn" => "กันนาดา",
+            "gom" => "กงกณี",
+            "ko" => "เกาหลี",
+            "ku" => "เคิร์ด",
+            "lbe" => "ลัก",
+            "la" => "ละติน",
+            "lv" => "ลัตเวีย",
+            "lez" => "เลซเกียน",
+            "lt" => "ลิทัวเนีย",
+            "mag" => "มคหี",
+            "mai" => "ไมถิลี",
+            "ms" => "มลายู",
+            "mt" => "มอลตา",
+            "mi" => "เมารี",
+            "mr" => "มราฐี",
+            "mn" => "มองโกเลีย",
+            "ne" => "เนปาล",
+            "new" => "เนวารี",
+            "no" => "นอร์เวย์",
+            "oc" => "อ็อกซิตัน",
+            "fa" => "เปอร์เซีย",
+            "pl" => "โปแลนด์",
+            "pt" => "โปรตุเกส",
+            "ro" => "โรมาเนีย",
+            "ru" => "รัสเซีย",
+            "sa" => "สันสกฤต",
+            "sr" => "เซอร์เบีย",
+            "sk" => "สโลวัก",
+            "sl" => "สโลวีเนีย",
+            "es" => "สเปน",
+            "sw" => "สวาฮีลี",
+            "sv" => "สวีเดน",
+            "tab" => "ทาบาซารัน",
+            "tl" => "ตากาล็อก",
+            "ta" => "ทมิฬ",
+            "te" => "เตลูกู",
+            "th" => "ไทย",
+            "tr" => "ตุรกี",
+            "uk" => "ยูเครน",
+            "ur" => "อูรดู",
+            "ug" => "อุยกูร์",
+            "uz" => "อุซเบก",
+            "vi" => "เวียดนาม",
+            "cy" => "เวลส์",
+            "ady" => "อะดีเก",
+            _ => english,
+        }
+    }
+
+    pub fn download_name<'a>(&self, name: &'a str) -> &'a str {
+        if !self.is_thai {
+            return name;
+        }
+        match name {
+            "Preparing model download" => "กำลังเตรียมดาวน์โหลดโมเดล",
+            "Model download failed" => "ดาวน์โหลดโมเดลไม่สำเร็จ",
+            "YOLO Text Detector" => "โมเดลตรวจจับข้อความ YOLO",
+            "Manga-OCR Encoder" => "Manga-OCR ตัวเข้ารหัส",
+            "Manga-OCR Decoder" => "Manga-OCR ตัวถอดรหัส",
+            "Manga-OCR Tokenizer" => "Manga-OCR ตัวแบ่งโทเคน",
+            "Manga-OCR Config" => "Manga-OCR การตั้งค่า",
+            "Manga-OCR Preprocessor" => "Manga-OCR ตัวเตรียมภาพ",
+            "Manga-OCR Generation Config" => "Manga-OCR การตั้งค่าการสร้างข้อความ",
+            "Manga-OCR Special Tokens" => "Manga-OCR โทเคนพิเศษ",
+            "Manga-OCR Tokenizer Config" => "Manga-OCR การตั้งค่าตัวแบ่งโทเคน",
+            "Manga-OCR Vocab" => "Manga-OCR คลังคำศัพท์",
+            "PP-OCR Detection" => "PP-OCR ตรวจจับข้อความ",
+            "PP-OCR Recognition" => "PP-OCR อ่านข้อความ",
+            "PP-OCR Dictionary" => "PP-OCR พจนานุกรม",
+            "PP-OCRv6 Detection (Small)" => "PP-OCRv6 ตรวจจับข้อความ (ขนาดเล็ก)",
+            "PP-OCRv6 Recognition (Small)" => "PP-OCRv6 อ่านข้อความ (ขนาดเล็ก)",
+            "PP-OCRv6 Dictionary" => "PP-OCRv6 พจนานุกรม",
+            "YOLO Bubble Detector (Manga-Bubble-YOLO)" => "YOLO ตรวจจับกรอบคำพูด (Manga-Bubble-YOLO)",
+            "All files downloaded!" => "ดาวน์โหลดทุกไฟล์เสร็จแล้ว",
+            "Hayai Inpaint Nano downloaded successfully!" => "ดาวน์โหลด Hayai Inpaint Nano เสร็จแล้ว",
+            "Bubble YOLO model downloaded successfully!" => "ดาวน์โหลดโมเดล YOLO กรอบคำพูดเสร็จแล้ว",
+            _ => name,
+        }
+    }
+
+    /// Display worker status in the selected language without modifying the
+    /// internal English status used by the coordinator.
+    pub fn status<'a>(&self, status: &'a str) -> std::borrow::Cow<'a, str> {
+        use std::borrow::Cow;
+        if !self.is_thai {
+            return Cow::Borrowed(status);
+        }
+        for (english, thai) in [
+            ("Ready (Cached)", "พร้อม (จากแคช)"),
+            ("Ready", "พร้อม"),
+            ("Still processing…", "ยังประมวลผลอยู่…"),
+            ("Scanning Text...", "กำลังอ่านข้อความ..."),
+            ("Correcting OCR with LLM...", "กำลังแก้ข้อความ OCR ด้วย LLM..."),
+            ("AI Translating...", "กำลังแปล..."),
+            ("API quota or billing limit", "โควตา API หรือวงเงินหมด"),
+            ("Error", "ข้อผิดพลาด"),
+            ("Idle", "พร้อมทำงาน"),
+        ] {
+            if let Some(rest) = status.strip_prefix(english) {
+                // Nested status strings can occur in the still-processing state.
+                let rest = if english == "Still processing…"
+                    && rest.starts_with(" (")
+                    && rest.ends_with(')')
+                {
+                    format!(" ({})", self.status(&rest[2..rest.len() - 1]))
+                } else {
+                    rest.to_owned()
+                };
+                return Cow::Owned(format!("{thai}{rest}"));
+            }
+        }
+        Cow::Borrowed(status)
+    }
+
+    /// Translate messages generated by the app while preserving provider and
+    /// operating-system details that may be needed for troubleshooting.
+    pub fn error(&self, message: &str) -> String {
+        if !self.is_thai {
+            return message.to_owned();
+        }
+        let mut text = message.to_owned();
+        for (en, th) in [
+            (
+                "API quota, credit, or spending limit",
+                "โควตา เครดิต หรือวงเงิน API หมด",
+            ),
+            (
+                "check the provider's billing and usage limits. Automatic retries paused; stop and start translation after resolving it.",
+                "ตรวจสอบการชำระเงินและขีดจำกัดของผู้ให้บริการ ระบบหยุดลองซ้ำแล้ว ให้หยุดและเริ่มแปลใหม่หลังแก้ไข",
+            ),
+            ("API rate limit hit", "เกินอัตราการเรียก API"),
+            ("Data format error", "รูปแบบข้อมูลผิดพลาด"),
+            ("Server/Network error", "เซิร์ฟเวอร์หรือเครือข่ายผิดพลาด"),
+            ("retrying in", "จะลองใหม่ใน"),
+            ("Region ", "พื้นที่ "),
+            ("Background task failed", "งานเบื้องหลังล้มเหลว"),
+            ("Failed to save settings on exit", "บันทึกการตั้งค่าเมื่อปิดไม่สำเร็จ"),
+            ("Failed to save settings", "บันทึกการตั้งค่าไม่สำเร็จ"),
+            (
+                "Cannot open translation history for writing",
+                "ไม่สามารถเปิดประวัติเพื่อบันทึก",
+            ),
+            ("Cannot open translation history", "ไม่สามารถเปิดประวัติคำแปล"),
+            ("Cannot read translation history", "ไม่สามารถอ่านประวัติคำแปล"),
+            (
+                "Translation history has an incomplete final record",
+                "รายการสุดท้ายในประวัติคำแปลไม่สมบูรณ์",
+            ),
+            (
+                "Invalid translation history at line",
+                "ประวัติคำแปลไม่ถูกต้องที่บรรทัด",
+            ),
+            (
+                "Incomplete translation history at line",
+                "ประวัติคำแปลไม่สมบูรณ์ที่บรรทัด",
+            ),
+            ("History writing is paused", "หยุดบันทึกประวัติชั่วคราว"),
+            ("Cannot create history folder", "สร้างโฟลเดอร์ประวัติไม่สำเร็จ"),
+            ("History path has no parent", "ไม่พบโฟลเดอร์ของไฟล์ประวัติ"),
+            (
+                "Cannot locate application data directory",
+                "ไม่พบโฟลเดอร์ข้อมูลของโปรแกรม",
+            ),
+            (
+                "Cannot create temporary history file",
+                "สร้างไฟล์ประวัติชั่วคราวไม่สำเร็จ",
+            ),
+            ("Cannot write translation history", "บันทึกประวัติคำแปลไม่สำเร็จ"),
+            (
+                "Cannot flush translation history",
+                "บันทึกข้อมูลประวัติลงไฟล์ไม่สำเร็จ",
+            ),
+            ("Cannot write history", "เขียนประวัติไม่สำเร็จ"),
+            ("Cannot flush history", "บันทึกประวัติลงไฟล์ไม่สำเร็จ"),
+            ("Cannot replace history", "แทนที่ไฟล์ประวัติไม่สำเร็จ"),
+            ("History entry no longer exists", "ไม่พบรายการประวัตินี้แล้ว"),
+            ("Translation cannot be empty", "คำแปลต้องไม่ว่าง"),
+            (
+                "Cannot approve an empty translation",
+                "ไม่สามารถอนุมัติคำแปลว่าง",
+            ),
+            (
+                "Imported history contains an incomplete entry",
+                "ประวัติที่นำเข้ามีรายการไม่สมบูรณ์",
+            ),
+            (
+                "History backup exceeds 16 MB",
+                "ไฟล์สำรองประวัติมีขนาดเกิน 16 MB",
+            ),
+            ("Cannot save history backup", "บันทึกไฟล์สำรองประวัติไม่สำเร็จ"),
+            ("Invalid history backup", "ไฟล์สำรองประวัติไม่ถูกต้อง"),
+            (
+                "Unsupported history backup format or version",
+                "ไม่รองรับรูปแบบหรือเวอร์ชันไฟล์สำรองประวัติ",
+            ),
+            (
+                "History backup has an incomplete entry",
+                "ไฟล์สำรองประวัติมีรายการไม่สมบูรณ์",
+            ),
+            ("Invalid dictionary JSON", "ไฟล์ JSON ของพจนานุกรมไม่ถูกต้อง"),
+            (
+                "Unsupported dictionary format or version",
+                "ไม่รองรับรูปแบบหรือเวอร์ชันไฟล์พจนานุกรม",
+            ),
+            (
+                "A dictionary entry has an empty source or target",
+                "รายการพจนานุกรมมีต้นฉบับหรือคำแปลว่าง",
+            ),
+            ("Could not open dictionary", "เปิดไฟล์พจนานุกรมไม่สำเร็จ"),
+            (
+                "Dictionary exceeds the 16 MB limit",
+                "ไฟล์พจนานุกรมมีขนาดเกิน 16 MB",
+            ),
+            (
+                "Cannot export an incomplete dictionary entry",
+                "ส่งออกรายการพจนานุกรมที่กรอกไม่ครบไม่ได้",
+            ),
+            ("Could not create temporary file", "สร้างไฟล์ชั่วคราวไม่สำเร็จ"),
+            ("Could not save dictionary", "บันทึกพจนานุกรมไม่สำเร็จ"),
+            ("File dialog failed", "เปิดหน้าต่างเลือกไฟล์ไม่สำเร็จ"),
+            (
+                "Dictionary file selection is currently supported on Windows",
+                "การเลือกไฟล์พจนานุกรมรองรับบน Windows",
+            ),
+            (
+                "File selection is currently supported on Windows",
+                "การเลือกไฟล์รองรับบน Windows",
+            ),
+            (
+                "Selected display is no longer available",
+                "ไม่พบจอภาพที่เลือกแล้ว",
+            ),
+            ("Invalid display size", "ขนาดจอภาพไม่ถูกต้อง"),
+            ("Invalid image dimensions", "ขนาดภาพไม่ถูกต้อง"),
+            ("Invalid image resize scale", "อัตราย่อขยายภาพไม่ถูกต้อง"),
+            ("Source image is", "ภาพต้นฉบับมีขนาด"),
+            ("Processed image would be", "ภาพหลังประมวลผลจะมีขนาด"),
+            (
+                "exceeding the 32 million pixel limit. Select a smaller region or reduce upscale.",
+                "เกินขีดจำกัด 32 ล้านพิกเซล เลือกพื้นที่ให้เล็กลงหรือลดการขยายภาพ",
+            ),
+            (
+                "exceeding the 32 million pixel limit. Select a smaller region.",
+                "เกินขีดจำกัด 32 ล้านพิกเซล กรุณาเลือกพื้นที่ให้เล็กลง",
+            ),
+            (
+                "Downloaded model file is incomplete or too small",
+                "ไฟล์โมเดลที่ดาวน์โหลดไม่สมบูรณ์หรือมีขนาดเล็กเกินไป",
+            ),
+            ("Could not install model at", "ติดตั้งโมเดลในตำแหน่งนี้ไม่สำเร็จ"),
+            ("Invalid inpaint output crop", "พื้นที่ผลลัพธ์ Inpaint ไม่ถูกต้อง"),
+            (
+                "Could not prepare the native-scale inpaint context",
+                "เตรียมพื้นที่ Inpaint ขนาดต้นฉบับไม่สำเร็จ",
+            ),
+            (
+                "Adaptive inpainting worker panicked",
+                "งาน Inpaint เบื้องหลังขัดข้อง",
+            ),
+            (
+                "Inpaint worker stopped unexpectedly",
+                "งาน Inpaint หยุดโดยไม่คาดคิด",
+            ),
+            ("Inpaint model:", "โมเดล Inpaint:"),
+            (
+                "Capture area is outside the selected display; select the area again",
+                "พื้นที่จับภาพอยู่นอกจอที่เลือก กรุณาเลือกพื้นที่ใหม่",
+            ),
+            (
+                "Capture area exceeds the 64 million pixel limit",
+                "พื้นที่จับภาพเกินขีดจำกัด 64 ล้านพิกเซล",
+            ),
+            (
+                "Google Translate returned an empty translation",
+                "Google Translate ส่งคำแปลว่างกลับมา",
+            ),
+            ("No translator provider selected", "ยังไม่ได้เลือกผู้ให้บริการแปล"),
+            (
+                "DXGI did not create a D3D11 device",
+                "DXGI ไม่สามารถสร้างอุปกรณ์ D3D11",
+            ),
+            (
+                "DXGI did not create a D3D11 context",
+                "DXGI ไม่สามารถสร้างบริบท D3D11",
+            ),
+            (
+                "Could not start DXGI Desktop Duplication on the selected display",
+                "เริ่มจับภาพ DXGI บนจอที่เลือกไม่สำเร็จ",
+            ),
+            (
+                "DXGI output for the selected monitor was not found",
+                "ไม่พบเอาต์พุต DXGI ของจอที่เลือก",
+            ),
+            ("DXGI returned an empty frame", "DXGI ส่งภาพว่างกลับมา"),
+            ("DXGI did not provide a frame", "DXGI ไม่ส่งภาพกลับมา"),
+            (
+                "DXGI could not recover after a display change",
+                "DXGI กลับมาทำงานไม่ได้หลังจอภาพเปลี่ยน",
+            ),
+            ("DXGI capture failed", "จับภาพด้วย DXGI ไม่สำเร็จ"),
+            (
+                "Could not start Windows Graphics Capture",
+                "เริ่ม Windows Graphics Capture ไม่สำเร็จ",
+            ),
+            (
+                "Windows Graphics Capture did not provide a frame",
+                "Windows Graphics Capture ไม่ส่งภาพกลับมา",
+            ),
+            (
+                "Windows Graphics Capture display was closed",
+                "จอของ Windows Graphics Capture ถูกปิด",
+            ),
+            (
+                "Windows Graphics Capture session ended",
+                "เซสชัน Windows Graphics Capture สิ้นสุดแล้ว",
+            ),
+            (
+                "Windows Graphics Capture could not recover after a display change",
+                "Windows Graphics Capture กลับมาทำงานไม่ได้หลังจอภาพเปลี่ยน",
+            ),
+            (
+                "Windows Graphics Capture failed",
+                "Windows Graphics Capture ทำงานไม่สำเร็จ",
+            ),
+            ("Capture is stopped", "หยุดการจับภาพแล้ว"),
+            ("no display found", "ไม่พบจอภาพ"),
+            ("GDI/Cross-platform capture failed", "จับภาพด้วย GDI ไม่สำเร็จ"),
+            ("enumerate screens", "ค้นหารายการจอภาพ"),
+            ("Unsupported display rotation", "ไม่รองรับมุมหมุนของจอภาพ"),
+            ("enumerating displays", "กำลังค้นหารายการจอภาพ"),
+            ("Capture coordinates must be finite", "พิกัดจับภาพต้องเป็นค่าจำกัด"),
+            (
+                "Captured frame dimensions do not match the selected display",
+                "ขนาดภาพที่จับไม่ตรงกับจอที่เลือก",
+            ),
+            ("capture buffer overflow", "บัฟเฟอร์จับภาพมีขนาดเกินกำหนด"),
+            (
+                "Invalid GPU capture row pitch",
+                "ระยะแถวของบัฟเฟอร์จับภาพ GPU ไม่ถูกต้อง",
+            ),
+            (
+                "Unsupported capture texture format or size",
+                "ไม่รองรับรูปแบบหรือขนาด texture สำหรับจับภาพ",
+            ),
+            (
+                "CreateTexture2D returned no staging texture",
+                "CreateTexture2D ไม่ส่ง staging texture กลับมา",
+            ),
+            (
+                "CreateTexture2D returned no texture",
+                "CreateTexture2D ไม่ส่ง texture กลับมา",
+            ),
+            (
+                "GPU returned an empty capture buffer",
+                "GPU ส่งบัฟเฟอร์จับภาพว่างกลับมา",
+            ),
+            ("GPU failed:", "GPU ทำงานไม่สำเร็จ:"),
+            ("CPU retry failed", "ลองด้วย CPU ไม่สำเร็จ"),
+            ("Invalid inpainting image", "ภาพสำหรับ Inpaint ไม่ถูกต้อง"),
+            ("Invalid inpainting mask", "mask สำหรับ Inpaint ไม่ถูกต้อง"),
+            (
+                "PP-OCR recognition model not found at",
+                "ไม่พบโมเดลอ่านข้อความ PP-OCR ที่",
+            ),
+            (
+                "PP-OCR dictionary file not found at",
+                "ไม่พบไฟล์พจนานุกรม PP-OCR ที่",
+            ),
+            (
+                "Failed to initialize Built-in PaddleOCR pipeline",
+                "เริ่มระบบ Built-in PaddleOCR ไม่สำเร็จ",
+            ),
+            (
+                "Failed to construct high-speed RGB buffer",
+                "สร้างบัฟเฟอร์ RGB ไม่สำเร็จ",
+            ),
+            (
+                "BuiltinPaddleOcr pipeline not initialized",
+                "ระบบ Built-in PaddleOCR ยังไม่พร้อมใช้งาน",
+            ),
+            (
+                "Built-in PaddleOCR inference failed",
+                "Built-in PaddleOCR ประมวลผลไม่สำเร็จ",
+            ),
+            (
+                "Manga-OCR model files are incomplete. Download them in Settings > OCR. Checked:",
+                "ไฟล์โมเดล Manga-OCR ไม่ครบ กรุณาดาวน์โหลดใน Settings > OCR ตำแหน่งที่ตรวจสอบ:",
+            ),
+            ("Tokenizer Error", "ตัวแบ่งโทเคนผิดพลาด"),
+            ("YOLO input error", "ข้อมูลเข้า YOLO ผิดพลาด"),
+            ("YOLO session not initialized", "ระบบ YOLO ยังไม่พร้อมใช้งาน"),
+            ("YOLO run error", "YOLO ประมวลผลผิดพลาด"),
+            ("YOLO extract error", "อ่านผล YOLO ผิดพลาด"),
+            ("Value creation error", "สร้างข้อมูลไม่สำเร็จ"),
+            ("Encoder session not initialized", "ตัวเข้ารหัสยังไม่พร้อมใช้งาน"),
+            ("Encoder run error", "ตัวเข้ารหัสทำงานผิดพลาด"),
+            ("Encoder extract error", "อ่านผลตัวเข้ารหัสผิดพลาด"),
+            ("Decoder session not initialized", "ตัวถอดรหัสยังไม่พร้อมใช้งาน"),
+            ("Decoder run error", "ตัวถอดรหัสทำงานผิดพลาด"),
+            ("Decoder extract error", "อ่านผลตัวถอดรหัสผิดพลาด"),
+            ("Tokenizer not initialized", "ตัวแบ่งโทเคนยังไม่พร้อมใช้งาน"),
+            ("Decode error", "ถอดรหัสผิดพลาด"),
+            ("Failed to create image from frame", "สร้างภาพจากเฟรมไม่สำเร็จ"),
+            (
+                "Manga109 OCR text box detection failed",
+                "Manga109 ตรวจจับกรอบข้อความไม่สำเร็จ",
+            ),
+            (
+                "Manga109 OCR box text recognize failed",
+                "Manga109 อ่านข้อความในกรอบไม่สำเร็จ",
+            ),
+            (
+                "Failed to initialize shared ORT environment",
+                "เริ่มสภาพแวดล้อม ONNX Runtime ไม่สำเร็จ",
+            ),
+            ("ORT Builder Error", "สร้าง ONNX Runtime ผิดพลาด"),
+            ("ORT Thread Config Error", "ตั้งค่าเธรด ONNX Runtime ผิดพลาด"),
+            (
+                "ORT Memory Config Error",
+                "ตั้งค่าหน่วยความจำ ONNX Runtime ผิดพลาด",
+            ),
+            (
+                "ORT Execution Provider Error",
+                "ตั้งค่าอุปกรณ์ประมวลผล ONNX Runtime ผิดพลาด",
+            ),
+            ("ORT Commit Error", "เริ่มเซสชัน ONNX Runtime ผิดพลาด"),
+            ("WinRT error", "WinRT ผิดพลาด"),
+            ("DataWriter::new failed", "สร้าง DataWriter ไม่สำเร็จ"),
+            ("WriteBytes failed", "เขียนข้อมูลภาพไม่สำเร็จ"),
+            ("DetachBuffer failed", "แยกบัฟเฟอร์ภาพไม่สำเร็จ"),
+            (
+                "CreateCopyFromBuffer failed",
+                "สร้างสำเนาภาพจากบัฟเฟอร์ไม่สำเร็จ",
+            ),
+            (
+                "Windows OCR does not have the language pack for",
+                "Windows OCR ยังไม่ได้ติดตั้งชุดภาษาสำหรับ",
+            ),
+            ("installed.\n\nAvailable languages:", "\n\nภาษาที่ใช้ได้:"),
+            (
+                "Please go to Windows Settings -> Time & Language -> Language & Region and add the language pack for",
+                "ไปที่ Windows Settings -> Time & Language -> Language & Region แล้วเพิ่มชุดภาษาสำหรับ",
+            ),
+            (
+                "(ensure Optical Character Recognition is installed).",
+                "(ตรวจสอบว่าติดตั้ง Optical Character Recognition แล้ว)",
+            ),
+            (
+                "Failed to create Windows OCR engine for",
+                "สร้าง Windows OCR สำหรับภาษานี้ไม่สำเร็จ:",
+            ),
+            (
+                "No Windows OCR languages installed. Please install a Language Pack in Windows Settings.",
+                "ยังไม่มีภาษา Windows OCR กรุณาติดตั้งชุดภาษาใน Windows Settings",
+            ),
+            (
+                "Could not query Windows OCR image size limit",
+                "ตรวจสอบขนาดภาพสูงสุดของ Windows OCR ไม่สำเร็จ",
+            ),
+            (
+                "Windows OCR supports images up to",
+                "Windows OCR รองรับขนาดภาพสูงสุด",
+            ),
+            (
+                "pixels per side. Reduce the selected region or upscale.",
+                "พิกเซลต่อด้าน กรุณาลดพื้นที่ที่เลือกหรืออัตราขยายภาพ",
+            ),
+            (
+                "YOLO Speech Bubble detector model not found at",
+                "ไม่พบโมเดล YOLO ตรวจจับกรอบคำพูดที่",
+            ),
+            (
+                "Please download it in settings first.",
+                "กรุณาดาวน์โหลดโมเดลในการตั้งค่าก่อน",
+            ),
+            (
+                "YOLO model does not have a tensor input",
+                "โมเดล YOLO ไม่มี tensor ขาเข้า",
+            ),
+            ("Unsupported YOLO input shape", "ไม่รองรับรูปแบบข้อมูลเข้า YOLO"),
+            (
+                "Cannot detect bubbles in an empty image",
+                "ไม่สามารถตรวจจับกรอบคำพูดในภาพว่าง",
+            ),
+            ("YOLO input tensor error", "tensor ขาเข้า YOLO ผิดพลาด"),
+            ("YOLO inference error", "YOLO ประมวลผลผิดพลาด"),
+            ("YOLO output extract error", "อ่านผลลัพธ์ YOLO ผิดพลาด"),
+            (
+                "Unsupported YOLO output tensor shape",
+                "ไม่รองรับรูปแบบ tensor ผลลัพธ์ YOLO",
+            ),
+            (
+                "Azure OpenAI configuration is incomplete",
+                "ตั้งค่า Azure OpenAI ไม่ครบ",
+            ),
+            ("Claude API key is empty", "ยังไม่ได้ใส่ Claude API Key"),
+            ("DeepL API key is empty", "ยังไม่ได้ใส่ DeepL API Key"),
+            (
+                "Gemini API key is empty (open Settings and set it)",
+                "ยังไม่ได้ใส่ Gemini API Key ในการตั้งค่า",
+            ),
+            ("Gemini API key is empty", "ยังไม่ได้ใส่ Gemini API Key"),
+            (
+                "Groq API key is empty (obtain it from console.groq.com)",
+                "ยังไม่ได้ใส่ Groq API Key จาก console.groq.com",
+            ),
+            ("Groq API key is empty", "ยังไม่ได้ใส่ Groq API Key"),
+            (
+                "Custom OpenAI Base URL is empty",
+                "ยังไม่ได้ใส่ Base URL ของ OpenAI ที่กำหนดเอง",
+            ),
+            ("Failed to list models", "ดึงรายการโมเดลไม่สำเร็จ"),
+            (
+                "Failed to send request to Ollama API",
+                "ส่งคำขอไป Ollama API ไม่สำเร็จ",
+            ),
+            (
+                "Failed to parse Ollama JSON response",
+                "อ่านผลลัพธ์ JSON จาก Ollama ไม่สำเร็จ",
+            ),
+            (
+                "Gemini returned no candidates (Safety filter?)",
+                "Gemini ไม่ส่งคำแปลกลับมา (อาจถูกกรองเนื้อหา)",
+            ),
+            (
+                "Gemini returned no candidates during OCR correction",
+                "Gemini ไม่ส่งข้อความแก้ OCR กลับมา",
+            ),
+            (
+                "Google Translate failed after 3 attempts. Last error:",
+                "Google Translate ล้มเหลวหลังลอง 3 ครั้ง ข้อผิดพลาดล่าสุด:",
+            ),
+            ("OCR correction request failed", "ส่งคำขอแก้ OCR ไม่สำเร็จ"),
+            (
+                "Invalid frame data for YOLO detection",
+                "ข้อมูลภาพสำหรับตรวจจับ YOLO ไม่ถูกต้อง",
+            ),
+            (
+                "YOLO detector is not available",
+                "ตัวตรวจจับ YOLO ไม่พร้อมใช้งาน",
+            ),
+            (
+                "OCR failed on detected speech bubble",
+                "OCR อ่านข้อความในกรอบคำพูดไม่สำเร็จ",
+            ),
+            (
+                "OCR Engine failed to recognize text",
+                "OCR อ่านข้อความไม่สำเร็จ",
+            ),
+            (
+                "Translation provider returned an empty block",
+                "ผู้ให้บริการแปลส่งผลลัพธ์ว่างกลับมา",
+            ),
+            ("Translation retry worker failed", "งานลองแปลใหม่ล้มเหลว"),
+            (
+                "Translation retry did not finish every block",
+                "ลองแปลใหม่ได้ไม่ครบทุกบล็อก",
+            ),
+            (
+                "Azure OpenAI request failed during OCR correction",
+                "คำขอ Azure OpenAI สำหรับแก้ OCR ล้มเหลว",
+            ),
+            (
+                "Azure OpenAI API error during OCR correction",
+                "Azure OpenAI API ผิดพลาดขณะแก้ OCR",
+            ),
+            ("Azure OpenAI request failed", "คำขอ Azure OpenAI ล้มเหลว"),
+            ("Azure OpenAI API error", "Azure OpenAI API ผิดพลาด"),
+            (
+                "Failed to parse Azure OpenAI API response",
+                "อ่านคำตอบ Azure OpenAI API ไม่สำเร็จ",
+            ),
+            (
+                "Claude request failed during OCR correction",
+                "คำขอ Claude สำหรับแก้ OCR ล้มเหลว",
+            ),
+            (
+                "Claude API error during OCR correction",
+                "Claude API ผิดพลาดขณะแก้ OCR",
+            ),
+            ("Claude request failed", "คำขอ Claude ล้มเหลว"),
+            ("Claude API error", "Claude API ผิดพลาด"),
+            (
+                "Failed to parse Claude API response",
+                "อ่านคำตอบ Claude API ไม่สำเร็จ",
+            ),
+            ("DeepL request failed", "คำขอ DeepL ล้มเหลว"),
+            ("DeepL API error", "DeepL API ผิดพลาด"),
+            (
+                "Failed to parse DeepL API response",
+                "อ่านคำตอบ DeepL API ไม่สำเร็จ",
+            ),
+            (
+                "Gemini API error during OCR correction",
+                "Gemini API ผิดพลาดขณะแก้ OCR",
+            ),
+            ("Gemini listModels error", "ดึงรายการโมเดล Gemini ผิดพลาด"),
+            ("Gemini API error", "Gemini API ผิดพลาด"),
+            ("send generateContent request", "ส่งคำขอ Gemini ไม่สำเร็จ"),
+            ("parse generateContent response", "อ่านคำตอบ Gemini ไม่สำเร็จ"),
+            ("Groq error during OCR correction", "Groq ผิดพลาดขณะแก้ OCR"),
+            ("Groq listModels error", "ดึงรายการโมเดล Groq ผิดพลาด"),
+            ("Groq error", "Groq ผิดพลาด"),
+            (
+                "send groq correction request",
+                "ส่งคำขอ Groq เพื่อแก้ OCR ไม่สำเร็จ",
+            ),
+            (
+                "parse groq correction response",
+                "อ่านคำตอบ Groq สำหรับแก้ OCR ไม่สำเร็จ",
+            ),
+            (
+                "send groq listModels request",
+                "ส่งคำขอรายการโมเดล Groq ไม่สำเร็จ",
+            ),
+            ("parse groq models response", "อ่านรายการโมเดล Groq ไม่สำเร็จ"),
+            ("send groq request", "ส่งคำขอ Groq ไม่สำเร็จ"),
+            ("parse groq response", "อ่านคำตอบ Groq ไม่สำเร็จ"),
+            ("Ollama listModels error", "ดึงรายการโมเดล Ollama ผิดพลาด"),
+            ("Ollama error", "Ollama ผิดพลาด"),
+            (
+                "send ollama listModels request",
+                "ส่งคำขอรายการโมเดล Ollama ไม่สำเร็จ",
+            ),
+            (
+                "parse ollama models response",
+                "อ่านรายการโมเดล Ollama ไม่สำเร็จ",
+            ),
+            (
+                "OpenAI compatible request failed during OCR correction",
+                "คำขอ OpenAI-compatible สำหรับแก้ OCR ล้มเหลว",
+            ),
+            (
+                "OpenAI API error during OCR correction",
+                "OpenAI API ผิดพลาดขณะแก้ OCR",
+            ),
+            (
+                "OpenAI compatible request failed",
+                "คำขอ OpenAI-compatible ล้มเหลว",
+            ),
+            ("OpenAI API error", "OpenAI API ผิดพลาด"),
+            (
+                "Failed to parse OpenAI API response",
+                "อ่านคำตอบ OpenAI API ไม่สำเร็จ",
+            ),
+            ("response was:", "คำตอบที่ได้รับ:"),
+            ("build http client", "สร้าง HTTP client ไม่สำเร็จ"),
+            ("send listModels request", "ส่งคำขอรายการโมเดลไม่สำเร็จ"),
+            ("parse listModels response", "อ่านรายการโมเดลไม่สำเร็จ"),
+            (
+                "Unable to initialize overlay bitmap",
+                "เริ่ม bitmap สำหรับ overlay ไม่สำเร็จ",
+            ),
+            ("overlay size overflow", "ขนาด overlay เกินขีดจำกัด"),
+        ] {
+            if text.contains(en) {
+                text = text.replace(en, th);
+            }
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_labels_and_statuses_follow_selected_language() {
+        let en = get_i18n(UiLanguage::English);
+        let th = get_i18n(UiLanguage::Thai);
+        assert_eq!(en.tr("Search", "ค้นหา"), "Search");
+        assert_eq!(th.tr("Search", "ค้นหา"), "ค้นหา");
+        assert_eq!(th.status("Ready (Cached) [EN]"), "พร้อม (จากแคช) [EN]");
+        assert_eq!(
+            th.status("Still processing… (AI Translating...)"),
+            "ยังประมวลผลอยู่… (กำลังแปล...)"
+        );
+        assert_eq!(en.status("Ready [EN]"), "Ready [EN]");
+        assert_eq!(th.language_name("th", "Thai"), "ไทย");
+        assert_eq!(
+            th.error("Region 1: API rate limit hit (429)"),
+            "พื้นที่ 1: เกินอัตราการเรียก API (429)"
+        );
+        assert_eq!(th.error("Google error: HTTP 503"), "Google error: HTTP 503");
+    }
+
+    #[test]
+    fn every_ocr_language_has_a_thai_label() {
+        let th = get_i18n(UiLanguage::Thai);
+        for language in crate::core::ocr_languages::PADDLE_LANGUAGES {
+            assert_ne!(
+                th.language_name(language.code, language.name),
+                language.name,
+                "missing Thai label: {}",
+                language.code
+            );
         }
     }
 }
