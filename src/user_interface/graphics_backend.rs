@@ -30,6 +30,10 @@ pub(crate) fn requested_label(backend: GraphicsBackend) -> &'static str {
     }
 }
 
+pub(crate) fn needs_native_frame_glass(backend: Option<wgpu::Backend>) -> bool {
+    cfg!(target_os = "windows") && matches!(backend, Some(wgpu::Backend::Dx12 | wgpu::Backend::Gl))
+}
+
 fn requested_wgpu_backend(backend: GraphicsBackend) -> Option<wgpu::Backend> {
     match backend {
         GraphicsBackend::Auto => None,
@@ -112,6 +116,14 @@ pub(crate) fn wgpu_configuration(requested: GraphicsBackend) -> egui_wgpu::WgpuC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dx12_and_opengl_use_native_frame_glass() {
+        assert_eq!(needs_native_frame_glass(Some(wgpu::Backend::Dx12)), cfg!(target_os = "windows"));
+        assert_eq!(needs_native_frame_glass(Some(wgpu::Backend::Gl)), cfg!(target_os = "windows"));
+        assert!(!needs_native_frame_glass(Some(wgpu::Backend::Vulkan)));
+        assert!(!needs_native_frame_glass(None));
+    }
 
     #[test]
     fn requested_backend_wins_then_prefers_discrete_gpu() {

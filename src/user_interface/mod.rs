@@ -3,7 +3,7 @@ pub mod application_initializer;
 pub mod application_services;
 mod adaptive_inpaint;
 #[cfg(target_os = "windows")]
-mod dx12_frame_glass;
+mod native_frame_glass;
 #[cfg(target_os = "windows")]
 mod alpha_overlay_presenter;
 pub mod components;

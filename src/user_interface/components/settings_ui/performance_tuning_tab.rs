@@ -203,8 +203,8 @@ pub(crate) fn render_tab_performance(
                 if let Some(actual) = graphics_runtime.actual {
                     let name = graphics_runtime.adapter_name.as_deref().unwrap_or("");
                     ui.small(format!("{}: {} ({name})", i18n.tr("Currently using", "กำลังใช้"), crate::user_interface::graphics_backend::backend_label(actual)));
-                    if actual == eframe::wgpu::Backend::Dx12 {
-                        ui.small(i18n.tr("DirectX 12: drag inside the frame to move it, or drag a corner to resize.", "DirectX 12: ลากภายในกรอบเพื่อย้าย หรือลากที่มุมเพื่อปรับขนาด"));
+                    if crate::user_interface::graphics_backend::needs_native_frame_glass(Some(actual)) {
+                        ui.small(format!("{}: {}", crate::user_interface::graphics_backend::backend_label(actual), i18n.tr("drag inside the frame to move it, or drag a corner to resize.", "ลากภายในกรอบเพื่อย้าย หรือลากที่มุมเพื่อปรับขนาด")));
                     }
                 }
                 if settings.perf.graphics_backend != graphics_runtime.requested {

@@ -306,10 +306,10 @@ impl App {
                 .collect();
             crate::user_interface::alpha_overlay_presenter::retain(ctx, &active);
             let active_frames = snapshot.slots.iter().enumerate()
-                .filter(|(_, slot)| self.graphics_runtime.actual == Some(eframe::wgpu::Backend::Dx12) && slot.enabled && slot.show_frame && slot.rect.is_some())
+                .filter(|(_, slot)| crate::user_interface::graphics_backend::needs_native_frame_glass(self.graphics_runtime.actual) && slot.enabled && slot.show_frame && slot.rect.is_some())
                 .map(|(index, _)| egui::ViewportId::from_hash_of(format!("frame_live_{index}")))
                 .collect();
-            crate::user_interface::dx12_frame_glass::retain(ctx, &active_frames);
+            crate::user_interface::native_frame_glass::retain(ctx, &active_frames);
         }
         for (i, slot) in snapshot.slots.iter().enumerate() {
             if !slot.enabled {
@@ -342,7 +342,7 @@ impl App {
                 &self.slots_runtime[i],
                 &self.settings,
                 &self.services.platform,
-                self.graphics_runtime.actual == Some(eframe::wgpu::Backend::Dx12),
+                crate::user_interface::graphics_backend::needs_native_frame_glass(self.graphics_runtime.actual),
             );
         }
     }

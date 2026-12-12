@@ -309,9 +309,8 @@ pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) -> boo
     { let _ = (hwnd_raw, hide_from_capture); true }
 }
 
-/// Restrict the DirectX frame window to its visible border. DX12's HWND
-/// swapchain may ignore layered-window transparency and otherwise cover the
-/// entire capture area with opaque black.
+/// Restrict the native frame window to its visible border. Opaque swapchains
+/// may otherwise cover the entire capture area with black.
 #[cfg(target_os = "windows")]
 pub fn apply_live_frame_border_region(
     hwnd_raw: isize,

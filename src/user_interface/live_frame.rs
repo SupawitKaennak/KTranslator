@@ -15,9 +15,13 @@ use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
 const BORDER: f32 = 4.0;
-// The DX12 frame has a hollow native window, so a wider border is its drag target.
-const DX12_BORDER: f32 = 8.0;
+// Pure black is reserved as the Windows transparency key.
+const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(8, 8, 8);
 const HANDLE: f32 = 14.0;
+
+fn frame_alpha(is_hovered: bool, native_glass: bool) -> u8 {
+    if is_hovered && !native_glass { 120 } else { 255 }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Zone {
@@ -110,7 +114,7 @@ pub fn render_live_frame_viewport(
     runtime: &SlotRuntimeState,
     settings: &Settings,
     platform: &Arc<dyn PlatformServices>,
-    dx12_border_region: bool,
+    native_glass: bool,
 ) {
     let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
 
@@ -185,25 +189,25 @@ pub fn render_live_frame_viewport(
             }
 
             #[cfg(target_os = "windows")]
-            if dx12_border_region {
+            if native_glass {
                 let Some(raw) = platform_svc.find_window_by_title(&title) else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     return;
                 };
                 let region_id = egui::Id::new(("live_border_region", slot_idx));
                 let previous = ctx.data(|d| d.get_temp::<(isize, i32, i32, i32)>(region_id));
-                let border_pixels = (DX12_BORDER * ctx.pixels_per_point()).ceil() as i32;
+                let border_pixels = (BORDER * ctx.pixels_per_point()).ceil() as i32;
                 match crate::infrastructure::win32::apply_live_frame_border_region(raw, border_pixels, previous) {
                     Ok(key) => ctx.data_mut(|d| d.insert_temp(region_id, key)),
                     Err(error) => {
-                        tracing::warn!(?error, "Could not apply DirectX live-frame border region");
+                        tracing::warn!(?error, "Could not apply native live-frame border region");
                         ctx.request_repaint_after(std::time::Duration::from_millis(200));
                         return;
                     }
                 }
             }
             #[cfg(not(target_os = "windows"))]
-            let _ = dx12_border_region;
+            let _ = native_glass;
 
             let first_frame = ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(("live_first_frame", slot_idx))))
@@ -233,10 +237,10 @@ pub fn render_live_frame_viewport(
                     }
                 }
                 #[cfg(target_os = "windows")]
-                if dx12_border_region {
-                    let border = (DX12_BORDER * ctx.pixels_per_point()).ceil() as i32;
-                    if let Err(error) = crate::user_interface::dx12_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered) {
-                        tracing::warn!(?error, "Could not update DirectX frame glass");
+                if native_glass {
+                    let border = (BORDER * ctx.pixels_per_point()).ceil() as i32;
+                    if let Err(error) = crate::user_interface::native_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered) {
+                        tracing::warn!(?error, "Could not update native frame glass");
                         ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     }
                 }
@@ -260,22 +264,18 @@ pub fn render_live_frame_viewport(
             let poll_ms = if is_hovered || resizing { 30 } else { 120 };
             ctx.request_repaint_after(std::time::Duration::from_millis(poll_ms));
 
-            let accent = egui::Color32::from_rgb(0, 255, 128);
-
-            // A dark rim stays visible on white pages; avoid pure black because
-            // it is the Windows transparency key for this window.
-            let border_width = (if dx12_border_region { DX12_BORDER } else { BORDER })
-                .min(full.width().min(full.height()) * 0.2);
+            // A narrow white outline keeps the black frame visible on dark pages.
+            let border_width = BORDER.min(full.width().min(full.height()) * 0.2);
             painter.rect_stroke(
                 full,
                 0.0,
-                egui::Stroke::new(border_width, egui::Color32::from_rgb(20, 20, 20)),
+                egui::Stroke::new(border_width, egui::Color32::WHITE),
                 egui::StrokeKind::Inside,
             );
             painter.rect_stroke(
                 full.shrink(border_width * 0.25),
                 0.0,
-                egui::Stroke::new(border_width * 0.5, accent),
+                egui::Stroke::new(border_width * 0.5, BORDER_COLOR),
                 egui::StrokeKind::Inside,
             );
 
@@ -293,7 +293,7 @@ pub fn render_live_frame_viewport(
             if let Some(p) = pressed_at {
                 if let Some(z) = hit_zone(full, p) {
                     match z {
-                        Zone::Move if !dx12_border_region => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
+                        Zone::Move if !native_glass => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
                         _ => {
                             if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
                                 let cursor = egui::pos2((outer.min.x + p.x) * ppp, (outer.min.y + p.y) * ppp);
@@ -472,7 +472,9 @@ pub fn render_live_frame_viewport(
                     }
                 }
 
-                let alpha = if is_hovered { 120 } else { 255 };
+                // The native glass handles hover opacity separately, leaving the
+                // border fully opaque on OpenGL and DX12.
+                let alpha = frame_alpha(is_hovered, native_glass);
                 let last_alpha_id = egui::Id::new(("last_alpha", slot_idx));
                 let last_alpha = ctx.data(|d| d.get_temp::<u8>(last_alpha_id));
                 if last_alpha != Some(alpha) {
@@ -487,6 +489,13 @@ pub fn render_live_frame_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_glass_keeps_border_opaque_while_hovered() {
+        assert_eq!(frame_alpha(true, true), 255);
+        assert_eq!(frame_alpha(false, true), 255);
+        assert_eq!(frame_alpha(true, false), 120);
+    }
 
     #[test]
     fn small_frame_keeps_separate_move_and_resize_targets() {

@@ -1,5 +1,5 @@
-//! Interactive glass for the hollow DX12 frame. The native layered window is
-//! separate from the opaque DX12 swapchain and occupies only the frame center.
+//! Interactive glass for frame backends without native window transparency.
+//! The layered window is separate from the swapchain and covers the frame center.
 use eframe::egui;
 use parking_lot::Mutex;
 use std::{
@@ -148,7 +148,7 @@ impl Drop for GlassWindow {
 type Registry = Arc<Mutex<HashMap<egui::ViewportId, GlassWindow>>>;
 
 fn registry(ctx: &egui::Context) -> Registry {
-    let id = egui::Id::new("dx12_frame_glass_registry");
+    let id = egui::Id::new("native_frame_glass_registry");
     ctx.data_mut(|data| {
         data.get_temp::<Registry>(id).unwrap_or_else(|| {
             let registry = Arc::new(Mutex::new(HashMap::new()));
@@ -167,17 +167,17 @@ fn create(host: isize) -> anyhow::Result<GlassWindow> {
             !brush.0.is_null()
                 && RegisterClassW(&WNDCLASSW {
                     hInstance: instance,
-                    lpszClassName: w!("KTranslatorDx12Glass"),
+                    lpszClassName: w!("KTranslatorNativeFrameGlass"),
                     lpfnWndProc: Some(glass_wndproc),
                     hbrBackground: brush,
                     ..Default::default()
                 }) != 0
         });
-        anyhow::ensure!(*registered, "Cannot register DirectX glass window");
+        anyhow::ensure!(*registered, "Cannot register native frame glass window");
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-            w!("KTranslatorDx12Glass"),
-            w!("KTranslator DX12 Frame Glass"),
+            w!("KTranslatorNativeFrameGlass"),
+            w!("KTranslator Frame Glass"),
             WS_POPUP,
             0,
             0,
@@ -293,7 +293,7 @@ mod tests {
             )
             .unwrap();
             let ctx = egui::Context::default();
-            let viewport = egui::ViewportId::from_hash_of("test_dx12_glass");
+            let viewport = egui::ViewportId::from_hash_of("test_native_frame_glass");
             sync(&ctx, viewport, host.0 as isize, 8, false, false).unwrap();
             let glass = HWND(registry(&ctx).lock()[&viewport].hwnd as *mut _);
             let mut alpha = 0;
