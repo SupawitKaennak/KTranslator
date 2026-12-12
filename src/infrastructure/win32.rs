@@ -295,16 +295,10 @@ pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) -> boo
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED.0 as i32);
         }
 
-        // Exclude from capture if requested to prevent OCR feedback loops.
-        // NOTE: WDA_EXCLUDEFROMCAPTURE has a known Windows bug where it turns the transparent background completely black.
-        // To work around this, we MUST use LWA_COLORKEY with Black (0) so Windows punches holes in the black background.
-        let style_result = if hide_from_capture {
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY | LWA_ALPHA)
-        } else {
-            // When capture exclusion is off, we don't need the color key workaround.
-            // We use LWA_ALPHA to disable the color key, allowing standard DWM per-pixel alpha composition to work flawlessly.
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)
-        };
+        // Live frames and legacy overlay fallbacks render transparent pixels as
+        // black on opaque DX12/OpenGL swapchains. A Windows color key makes the
+        // background transparent independently of swapchain alpha support.
+        let style_result = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_COLORKEY | LWA_ALPHA);
         if let Err(error) = style_result {
             tracing::debug!(?error, "Could not apply frame transparency");
             return false;
@@ -313,6 +307,51 @@ pub fn apply_overlay_attributes(hwnd_raw: isize, hide_from_capture: bool) -> boo
     }
     #[cfg(not(target_os = "windows"))]
     { let _ = (hwnd_raw, hide_from_capture); true }
+}
+
+/// Restrict the DirectX frame window to its visible border. DX12's HWND
+/// swapchain may ignore layered-window transparency and otherwise cover the
+/// entire capture area with opaque black.
+#[cfg(target_os = "windows")]
+pub fn apply_live_frame_border_region(
+    hwnd_raw: isize,
+    border_pixels: i32,
+    previous: Option<(isize, i32, i32, i32)>,
+) -> anyhow::Result<(isize, i32, i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, RGN_ERROR, SetWindowRgn};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect)?;
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        anyhow::ensure!(width > 0 && height > 0, "Invalid live-frame window size");
+        let border = border_pixels.max(1).min(width.min(height) / 2);
+        anyhow::ensure!(border > 0, "Invalid live-frame border size");
+        let key = (hwnd_raw, width, height, border);
+        if previous == Some(key) { return Ok(key); }
+        let outer = CreateRectRgn(0, 0, width, height);
+        anyhow::ensure!(!outer.0.is_null(), "Cannot create live-frame outer region");
+        let inner = CreateRectRgn(border, border, width - border, height - border);
+        if inner.0.is_null() {
+            let _ = DeleteObject(HGDIOBJ(outer.0));
+            anyhow::bail!("Cannot create live-frame inner region");
+        }
+        let combined = CombineRgn(Some(outer), Some(outer), Some(inner), RGN_DIFF);
+        let _ = DeleteObject(HGDIOBJ(inner.0));
+        if combined == RGN_ERROR {
+            let _ = DeleteObject(HGDIOBJ(outer.0));
+            anyhow::bail!("Cannot combine live-frame regions");
+        }
+        // Windows owns the region after a successful SetWindowRgn call.
+        if SetWindowRgn(hwnd, Some(outer), true) == 0 {
+            let _ = DeleteObject(HGDIOBJ(outer.0));
+            anyhow::bail!("Cannot apply live-frame border region");
+        }
+        Ok(key)
+    }
 }
 
 /// Excludes the window from screen capture without making it color-keyed transparent.
@@ -363,6 +402,54 @@ mod capture_visibility_tests {
 
     #[test]
     #[ignore = "requires an interactive Windows desktop"]
+    fn live_frame_keeps_color_key_when_capture_visibility_or_opacity_changes() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetLayeredWindowAttributes, LAYERED_WINDOW_ATTRIBUTES_FLAGS};
+        unsafe {
+            let frame = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("KTranslator frame transparency test"),
+                WS_POPUP, 0, 0, 80, 50, None, None, None, None).unwrap();
+            for hide in [false, true, false] {
+                assert!(apply_overlay_attributes(frame.0 as isize, hide));
+                for opacity in [120, 255] {
+                    set_window_alpha(frame.0 as isize, opacity);
+                    let mut color = COLORREF(u32::MAX);
+                    let mut actual_alpha = 0;
+                    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+                    GetLayeredWindowAttributes(frame, Some(&mut color), Some(&mut actual_alpha), Some(&mut flags)).unwrap();
+                    assert_eq!(color, COLORREF(0));
+                    assert_eq!(actual_alpha, opacity);
+                    assert!(flags.contains(LWA_COLORKEY | LWA_ALPHA));
+                }
+            }
+            let _ = DestroyWindow(frame);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn dx12_live_frame_region_has_draggable_border_and_empty_center_after_resize() {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, HGDIOBJ, PtInRegion, RGN_ERROR};
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOMOVE, SWP_NOZORDER};
+        unsafe {
+            let frame = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("KTranslator region test"),
+                WS_POPUP, 0, 0, 80, 50, None, None, None, None).unwrap();
+            let first = apply_live_frame_border_region(frame.0 as isize, 4, None).unwrap();
+            let check = CreateRectRgn(0, 0, 1, 1);
+            assert_ne!(GetWindowRgn(frame, check), RGN_ERROR);
+            assert!(PtInRegion(check, 1, 25).as_bool());
+            assert!(!PtInRegion(check, 40, 25).as_bool());
+            SetWindowPos(frame, None, 0, 0, 120, 80, SWP_NOMOVE | SWP_NOZORDER).unwrap();
+            let next = apply_live_frame_border_region(frame.0 as isize, 4, Some(first)).unwrap();
+            assert_ne!(next, first);
+            assert_ne!(GetWindowRgn(frame, check), RGN_ERROR);
+            assert!(PtInRegion(check, 118, 40).as_bool());
+            assert!(!PtInRegion(check, 60, 40).as_bool());
+            let _ = DeleteObject(HGDIOBJ(check.0));
+            let _ = DestroyWindow(frame);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
     fn alpha_overlay_has_no_background_brush_and_renderer_stays_invisible() {
         use windows::Win32::UI::WindowsAndMessaging::{
             GetClassLongPtrW, GetLayeredWindowAttributes, SendMessageW,
@@ -388,8 +475,8 @@ mod capture_visibility_tests {
     }
 }
 
-/// Sets the global window alpha transparency, preserving the color key if needed.
-pub fn set_window_alpha(hwnd_raw: isize, alpha: u8, hide_from_capture: bool) {
+/// Sets live-frame opacity while preserving the black transparency key.
+pub fn set_window_alpha(hwnd_raw: isize, alpha: u8) {
     #[cfg(target_os = "windows")]
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -397,15 +484,10 @@ pub fn set_window_alpha(hwnd_raw: isize, alpha: u8, hide_from_capture: bool) {
         if (ex_style & WS_EX_LAYERED.0 as i32) == 0 {
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED.0 as i32);
         }
-        if hide_from_capture {
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_COLORKEY | LWA_ALPHA);
-        } else {
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
-        }
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_COLORKEY | LWA_ALPHA);
     }
     let _ = hwnd_raw;
     let _ = alpha;
-    let _ = hide_from_capture;
 }
 
 /// Boosts the current process priority to Above Normal to ensure

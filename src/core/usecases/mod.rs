@@ -6,6 +6,7 @@ pub mod inpainting;
 pub mod pipeline;
 pub mod pipeline_cache;
 pub mod pipeline_ocr;
+mod pipeline_stability;
 pub mod regex_replacement_engine;
 pub mod settings_controller;
 pub mod text_formatting_usecase;

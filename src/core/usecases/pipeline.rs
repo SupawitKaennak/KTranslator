@@ -4,19 +4,20 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 
 use crate::core::{
-    pipeline_execution_result::BgResult,
+    pipeline_execution_result::{BgResult, WorkerPhase},
     ports::{FrameSource, OcrEngine, Translator},
     text_cleaning_pipeline::TextCleaner,
     types::{
         BlockTranslationCache, CachedTextTranslation, LanguageTag, Rect, TextTranslationCache,
         TranslationCache,
     },
-    usecases::pipeline_cache::{align_blocks_to_lines, build_joined_translation, store_frame_cache},
+    usecases::{
+        pipeline_cache::{align_blocks_to_lines, build_joined_translation, store_frame_cache},
+        pipeline_stability::{FrameStability, StabilityDecision},
+    },
     utils::{fnv_hash_str, smart_hash},
 };
 
-/// Force-proceed threshold: if a frame has been unstable for this long, proceed anyway.
-const FORCE_PROCEED_MS: u64 = 800;
 /// Orchestrates the end-to-end screen translation flow for a single frame.
 /// Decouples raw infrastructure access and hashing from task concurrency.
 pub struct TranslationPipeline;
@@ -137,22 +138,6 @@ impl TranslationPipeline {
 
         tracing::debug!(slot = slot_idx, hash = %hash, "Frame captured and hashed");
 
-        // Stability Logic
-        let is_changing = hash != stable_hash || stable_since_ms == 0;
-        let unstable_dur = if stable_since_ms == 0 {
-            0
-        } else {
-            now.saturating_sub(stable_since_ms)
-        };
-
-        // If we've been unstable for a long time (e.g. 1.5s), FORCE proceed.
-        let unstable_since_start = if first_unstable_at == 0 {
-            0
-        } else {
-            now.saturating_sub(first_unstable_at)
-        };
-        let force_proceed = unstable_since_start > FORCE_PROCEED_MS;
-
         let configured_src = source_lang.as_ref().map(|l| l.0.clone());
         let frame_size = (frame.width, frame.height);
         let cache_key = (
@@ -162,23 +147,14 @@ impl TranslationPipeline {
             target_lang.0.clone(),
         );
 
-        // 1. Unchanged Check
-        if hash == prev_hash && prev_hash != 0 && !force_proceed {
-            return Ok(BgResult::Unchanged { slot_idx, language_version });
-        }
-
-        // 2. Stability Hash Tracking
-        if is_changing && !force_proceed && debounce_timeout_ms != 0 {
-            return Ok(BgResult::HashChanged {
-                slot_idx,
-                language_version,
-                new_hash: hash,
-            });
-        }
-
-        // 3. Stable Debounce check
-        if unstable_dur < debounce_timeout_ms && !force_proceed {
-            return Ok(BgResult::WaitingDebounce { slot_idx, language_version });
+        match (FrameStability {
+            hash, previous_hash: prev_hash, stable_hash, stable_since_ms,
+            first_unstable_at, now_ms: now, debounce_ms: debounce_timeout_ms,
+        }).decide() {
+            StabilityDecision::Unchanged => return Ok(BgResult::Unchanged { slot_idx, language_version }),
+            StabilityDecision::HashChanged => return Ok(BgResult::HashChanged { slot_idx, language_version, new_hash: hash }),
+            StabilityDecision::WaitingDebounce => return Ok(BgResult::WaitingDebounce { slot_idx, language_version }),
+            StabilityDecision::Ready => {}
         }
 
         if let Some(cache_hit) = crate::core::usecases::pipeline_cache::check_cache(
@@ -195,12 +171,12 @@ impl TranslationPipeline {
         let _ = status_tx.send(BgResult::StatusUpdate {
             slot_idx,
             language_version,
-            status: "Scanning Text...".to_string(),
+            phase: WorkerPhase::Scanning,
         });
         crate::core::pipeline_execution_result::wake_root(&ctx);
 
         let ocr_started = std::time::Instant::now();
-        let (mut grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
+        let (grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
             crate::core::usecases::pipeline_ocr::perform_ocr(
                 &frame,
                 &ocr_engine,
@@ -212,37 +188,11 @@ impl TranslationPipeline {
             )?;
         tracing::debug!(slot = slot_idx, elapsed_ms = ocr_started.elapsed().as_millis(), groups = grouped_ocr_lines.len(), bubbles = yolo_bubbles.len(), "Detection and OCR completed");
 
-        // Line-level Garbage Filtering per group
-        for group in &mut grouped_ocr_lines {
-            group.retain(|l| TextCleaner::is_line_valid(&l.text, &txt_proc_cfg));
-        }
-        grouped_ocr_lines.retain(|g| !g.is_empty());
-
-        let mut blocks = Vec::new();
-        for group in grouped_ocr_lines {
-            let mut group_blocks = if manga_layout {
-                crate::core::text_layout_analyzer::build_manga_blocks(group, smart_merge, jp_merge_vertical, &txt_proc_cfg.layout)
-            } else {
-                crate::core::text_layout_analyzer::build_blocks(group, smart_merge, jp_merge_vertical, &txt_proc_cfg.layout)
-            };
-            blocks.append(&mut group_blocks);
-        }
-
-        let mut ocr_lines = Vec::new();
-        let mut block_sizes = Vec::new();
-        for block in &blocks {
-            block_sizes.push(block.lines.len());
-            for line in &block.lines {
-                ocr_lines.push(line.clone());
-            }
-        }
-
-        let raw_ocr_text = blocks
-            .iter()
-            .map(|b| b.source_text.replace('\n', " "))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut ocr_text_base = TextCleaner::clean(&raw_ocr_text, &txt_proc_cfg);
+        let crate::core::usecases::pipeline_ocr::PreparedOcr {
+            blocks, lines: ocr_lines, block_sizes, text: mut ocr_text_base,
+        } = crate::core::usecases::pipeline_ocr::prepare_layout(
+            grouped_ocr_lines, manga_layout, smart_merge, jp_merge_vertical, &txt_proc_cfg,
+        );
 
         // Publish OCR immediately, independently of any cache lookup or network call.
         let _ = status_tx.send(BgResult::OcrPreview {
@@ -321,7 +271,7 @@ impl TranslationPipeline {
                 let _ = status_tx.send(BgResult::StatusUpdate {
                     slot_idx,
                     language_version,
-                    status: "Correcting OCR with LLM...".to_string(),
+                    phase: WorkerPhase::CorrectingOcr,
                 });
                 tracing::info!(slot = slot_idx, "Applying LLM OCR correction");
                 let corr_hint = source_lang.as_ref().or(detected_source_tag.as_ref());
@@ -348,7 +298,7 @@ impl TranslationPipeline {
                         // A second request cannot fix an exhausted quota or a
                         // rate limit. Preserve the error for the dispatcher so
                         // it can pause or back off instead of sending again.
-                        if detail.contains("429") || detail.contains("Too Many Requests") {
+                        if crate::core::provider_error::is_rate_limited(&detail) {
                             return Err(e.context("OCR correction request failed"));
                         }
                         tracing::warn!(slot = slot_idx, "LLM OCR Correction failed: {:?}", e);
@@ -620,15 +570,18 @@ impl TranslationPipeline {
         let mut resolved_blocks: Vec<Option<String>> = vec![None; blocks.len()];
         let mut missing_indices: Vec<usize> = Vec::new();
         if can_use_block_cache {
+            // Do not hold the block-cache lock while waiting for a history write.
+            let approved = if history_aligned {
+                crate::infrastructure::translation_history::shared().ok().map(|history| {
+                    let history = history.lock();
+                    history_source_lines.iter().map(|line| history.approved(history_lang, target_lang.as_str(), line)).collect::<Vec<_>>()
+                })
+            } else { None };
             let bc = block_cache_arc.lock();
             for (b_idx, line) in pre_block_lines.iter().enumerate() {
-                if history_aligned {
-                    if let Ok(history) = crate::infrastructure::translation_history::shared() {
-                        if let Some(hit) = history.lock().approved(history_lang, target_lang.as_str(), history_source_lines[b_idx]) {
-                            resolved_blocks[b_idx] = Some(hit);
-                            continue;
-                        }
-                    }
+                if let Some(hit) = approved.as_ref().and_then(|entries| entries[b_idx].as_ref()) {
+                    resolved_blocks[b_idx] = Some(hit.clone());
+                    continue;
                 }
                 let is_unmasked = !line.trim().is_empty()
                     && !line.contains("[[PROT_")
@@ -662,7 +615,7 @@ impl TranslationPipeline {
             let _ = status_tx.send(BgResult::StatusUpdate {
                 slot_idx,
                 language_version,
-                status: "AI Translating...".to_string(),
+                phase: WorkerPhase::Translating,
             });
             crate::core::pipeline_execution_result::wake_root(&ctx);
 
@@ -721,7 +674,7 @@ impl TranslationPipeline {
             let _ = status_tx.send(BgResult::StatusUpdate {
                 slot_idx,
                 language_version,
-                status: "AI Translating...".to_string(),
+                phase: WorkerPhase::Translating,
             });
             crate::core::pipeline_execution_result::wake_root(&ctx);
 
@@ -783,11 +736,13 @@ impl TranslationPipeline {
         };
 
         if history_aligned && block_translations.len() == history_source_lines.len() {
-            if let Ok(history) = crate::infrastructure::translation_history::shared() {
-                let pairs: Vec<_> = history_source_lines.iter().copied().zip(block_translations.iter().map(String::as_str)).collect();
-                if let Err(error) = history.lock().record(history_lang, target_lang.as_str(), &pairs) {
-                    tracing::warn!("Failed to save translation history: {error:#}");
-                }
+            let pairs: Vec<_> = history_source_lines.iter().copied().zip(block_translations.iter().map(String::as_str)).collect();
+            let repaint_ctx = ctx.clone();
+            if let Err(error) = crate::infrastructure::history_recorder::record(
+                history_lang, target_lang.as_str(), &pairs,
+                Box::new(move || crate::core::pipeline_execution_result::wake_root(&repaint_ctx)),
+            ) {
+                tracing::warn!("Failed to queue translation history: {error:#}");
             }
         }
 
@@ -981,6 +936,7 @@ mod tests {
             status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
         };
         assert!(matches!(TranslationPipeline::execute_slot(build_context()).unwrap(), BgResult::Done { .. }));
+        crate::infrastructure::history_recorder::flush_pending().unwrap();
         let history = crate::infrastructure::translation_history::shared().unwrap();
         let entry = history.lock().recent(source_text, 1).pop().unwrap();
         assert!(!entry.approved);

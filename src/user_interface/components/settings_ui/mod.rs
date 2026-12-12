@@ -16,6 +16,7 @@ mod ocr_system_tab;
 mod performance_tuning_tab;
 mod text_cleaning_tab;
 mod translation_style_tab;
+mod translation_history_tab;
 
 use ai_provider_tab::render_tab_ai_provider;
 use debugging_tab::render_tab_debugging;
@@ -105,6 +106,7 @@ enum SettingsTab {
 pub struct SettingsViewportData<'a> {
     pub slots_runtime: &'a [crate::core::region_slot_state::SlotRuntimeState],
     pub cache_counts: (usize, usize),
+    pub(crate) graphics_runtime: crate::user_interface::graphics_backend::GraphicsRuntimeInfo,
 }
 
 #[derive(Clone)]
@@ -153,6 +155,7 @@ pub fn show_settings_window(
         })
         .collect();
     let cache_counts = viewport_data.cache_counts;
+    let graphics_runtime = viewport_data.graphics_runtime;
     let inpaint_slots: Vec<InpaintSlotHandles> = viewport_data.slots_runtime.iter().map(|runtime| InpaintSlotHandles {
         state: runtime.adaptive_inpaint.clone(),
         frame: runtime.last_frame.clone(),
@@ -250,7 +253,7 @@ pub fn show_settings_window(
                         render_tab_translation_behavior(ui, &mut settings, i18n)
                     }
                     SettingsTab::Performance => {
-                        render_tab_performance(ui, &mut settings, i18n, cache_counts)
+                        render_tab_performance(ui, &mut settings, i18n, cache_counts, &graphics_runtime)
                     }
                     SettingsTab::Ocr => render_tab_ocr(
                         ui,

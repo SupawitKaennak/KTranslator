@@ -150,7 +150,7 @@ impl BackgroundCoordinator {
             // occupied until it really finishes, rather than accumulating retries.
             if slots_runtime[i].busy && slots_runtime[i].busy_since_ms > 0 {
                 let busy_duration = now.saturating_sub(slots_runtime[i].busy_since_ms);
-                if busy_duration > BUSY_TIMEOUT_MS && !slots_runtime[i].status.starts_with("Still processing…") {
+                if busy_duration > BUSY_TIMEOUT_MS && !slots_runtime[i].busy_timeout_reported {
                     let stage = slots_runtime[i].status.clone();
                     tracing::warn!(
                         slot = i,
@@ -163,6 +163,7 @@ impl BackgroundCoordinator {
                     } else {
                         format!("Still processing… ({stage})")
                     };
+                    slots_runtime[i].busy_timeout_reported = true;
                 }
             }
 
@@ -174,6 +175,7 @@ impl BackgroundCoordinator {
 
             slots_runtime[i].busy = true;
             slots_runtime[i].busy_since_ms = now;  // record when busy started
+            slots_runtime[i].busy_timeout_reported = false;
             slots_runtime[i].active_version = Some(slot.language_version);
             let task_id = self.next_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             slots_runtime[i].active_task = Some(task_id);
@@ -273,7 +275,7 @@ impl SlotTask {
                     let _ = tx_inner.send(BgResult::Error {
                         slot_idx,
                         language_version,
-                        err: format!("{e:#}"),
+                        err: format!("{e:#}").into(),
                     });
                     crate::core::pipeline_execution_result::wake_root(&ctx_worker);
                 }
@@ -287,7 +289,7 @@ impl SlotTask {
             let _ = tx_for_panic.send(BgResult::Error {
                 slot_idx,
                 language_version,
-                err: format!("Background task failed: {message}"),
+                err: format!("Background task failed: {message}").into(),
             });
             crate::core::pipeline_execution_result::wake_root(&ctx_for_panic);
         }

@@ -21,6 +21,9 @@ A Windows screen translator that captures a selected region, recognizes text wit
 - **ลบข้อความต้นฉบับ:** เลือกสีพื้นเอง ใช้สีจากภาพ หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
 - **เลือกบริการแปล:** รองรับ Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, OpenAI-compatible API, Ollama และ LM Studio
 - **ปรับประสิทธิภาพ:** เลือกวิธีจับภาพ GDI, DXGI หรือ Windows Graphics Capture และเลือก CPU, DirectML, CUDA หรือ TensorRT ตามอุปกรณ์ที่รองรับ
+- **กราฟิกหน้าต่างและ overlay:** เลือก Auto, Vulkan, DirectX 12 หรือ OpenGL ใน Performance Tuning และเปิดโปรแกรมใหม่เพื่อใช้ค่า หากไม่พบอุปกรณ์ที่รองรับตัวเลือก โปรแกรมจะเลือก backend ที่รองรับแทน
+
+เมื่อใช้ DirectX 12 สามารถลากภายใน Show Frame เพื่อย้ายพื้นที่ หรือลากที่มุมเพื่อปรับขนาด โดยกรอบจะแสดงพื้นโปร่งแสงเมื่อชี้เมาส์เข้าไป
 
 ### เริ่มต้นใช้งาน
 
@@ -72,6 +75,9 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 - **Text removal:** Choose a manual background color, sample the surrounding image, or use Adaptive Inpaint with Hayai and Classic.
 - **Translation providers:** Use Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, an OpenAI-compatible API, Ollama, or LM Studio.
 - **Capture and acceleration:** Select GDI, DXGI, or Windows Graphics Capture, and use CPU, DirectML, CUDA, or TensorRT when supported by your system.
+- **Window and overlay graphics:** Choose Auto, Vulkan, DirectX 12, or OpenGL in Performance Tuning and restart the app. If the selected backend has no compatible adapter, a compatible backend is selected instead.
+
+With DirectX 12, drag inside Show Frame to move it or drag a corner to resize it. The frame displays a translucent background when hovered.
 
 ### Getting started
 

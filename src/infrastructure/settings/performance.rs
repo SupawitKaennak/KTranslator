@@ -38,6 +38,17 @@ pub enum GpuBackend {
     TensorRt,
 }
 
+/// Graphics API used to render application windows and overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum GraphicsBackend {
+    Vulkan,
+    DirectX12,
+    OpenGl,
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
 fn deserialize_gpu_backend<'de, D>(deserializer: D) -> Result<GpuBackend, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -60,6 +71,7 @@ pub struct PerformanceSettings {
     pub worker_threads: usize,
     #[serde(deserialize_with = "deserialize_gpu_backend")]
     pub gpu_backend: GpuBackend,
+    pub graphics_backend: GraphicsBackend,
     pub parallel_ocr: bool,
     pub enable_batching: bool,
     pub max_cache_entries: usize,
@@ -72,6 +84,7 @@ impl Default for PerformanceSettings {
             preset: PerformancePreset::Balanced,
             worker_threads: 4,
             gpu_backend: GpuBackend::DirectMl,
+            graphics_backend: GraphicsBackend::Auto,
             parallel_ocr: true,
             enable_batching: true,
             max_cache_entries: 5000,
@@ -138,6 +151,19 @@ mod tests {
         let json = r#"{"gpu_backend":"Auto","worker_threads":4}"#;
         let parsed: PerformanceSettings = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.gpu_backend, GpuBackend::DirectMl);
+        assert_eq!(parsed.graphics_backend, GraphicsBackend::Auto);
+    }
+
+    #[test]
+    fn graphics_backend_survives_serialization_and_presets() {
+        let mut perf = PerformanceSettings::default();
+        perf.graphics_backend = GraphicsBackend::DirectX12;
+        perf.apply_preset(PerformancePreset::Eco, &mut RealtimeStabilitySettings::default(), 8);
+        let restored: PerformanceSettings = serde_json::from_str(&serde_json::to_string(&perf).unwrap()).unwrap();
+        assert_eq!(restored.graphics_backend, GraphicsBackend::DirectX12);
+        let future: PerformanceSettings = serde_json::from_str(r#"{"graphics_backend":"FutureApi","worker_threads":3}"#).unwrap();
+        assert_eq!(future.graphics_backend, GraphicsBackend::Auto);
+        assert_eq!(future.worker_threads, 3);
     }
 
     #[test]

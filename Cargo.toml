@@ -51,3 +51,4 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 windows-capture = "=2.0.1"
+wgpu = { version = "24", default-features = false, features = ["dx12"] }

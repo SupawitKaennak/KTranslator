@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -45,44 +45,121 @@ impl HistoryEntry {
 pub struct History {
     path: PathBuf,
     entries: IndexMap<Key, HistoryEntry>,
+    pending: usize,
+    revision: u64,
+    pending_search_cache: Mutex<Option<(u64, String, usize)>>,
+    recent_cache: Mutex<Option<RecentCache>>,
     write_error: Option<String>,
     suppressed: HashSet<Key>,
 }
 
+struct RecentCache {
+    revision: u64,
+    query: String,
+    limit: usize,
+    pending_only: bool,
+    entries: Vec<HistoryEntry>,
+}
+
 impl History {
-    fn open(path: PathBuf) -> Result<Self> {
+    pub(super) fn open(path: PathBuf) -> Result<Self> {
         let mut entries = IndexMap::new();
         if path.exists() {
-            let mut file = fs::File::open(&path).context("Cannot open translation history")?;
-            if file.metadata()?.len() > 0 {
-                file.seek(SeekFrom::End(-1))?;
-                let mut last = [0];
-                file.read_exact(&mut last)?;
-                if last[0] != b'\n' {
-                    bail!("Translation history has an incomplete final record");
+            let mut reader =
+                BufReader::new(fs::File::open(&path).context("Cannot open translation history")?);
+            let mut line = Vec::new();
+            let mut complete_bytes = 0_u64;
+            let mut number = 0;
+            loop {
+                line.clear();
+                let read = reader
+                    .read_until(b'\n', &mut line)
+                    .context("Cannot read translation history")?;
+                if read == 0 {
+                    break;
                 }
-                file.rewind()?;
-            }
-            for (number, line) in BufReader::new(file).lines().enumerate() {
-                let line = line.context("Cannot read translation history")?;
-                if line.trim().is_empty() {
+                number += 1;
+                if !line.ends_with(b"\n") {
+                    // Only a torn final record is recoverable; never discard a file
+                    // that does not contain at least one validated prior entry.
+                    if entries.is_empty() {
+                        bail!("Translation history has an incomplete final record");
+                    }
+                    let final_entry = serde_json::from_slice::<HistoryEntry>(&line)
+                        .ok()
+                        .filter(HistoryEntry::valid);
+                    let include_final = final_entry.is_some();
+                    if let Some(entry) = final_entry {
+                        entries.insert(entry.key(), entry);
+                    }
+                    drop(reader);
+                    Self::recover_tail(
+                        &path,
+                        complete_bytes + if include_final { read as u64 } else { 0 },
+                        include_final,
+                    )?;
+                    break;
+                }
+                complete_bytes += read as u64;
+                if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                let entry: HistoryEntry = serde_json::from_str(&line).with_context(|| {
-                    format!("Invalid translation history at line {}", number + 1)
-                })?;
+                let entry: HistoryEntry = serde_json::from_slice(&line)
+                    .with_context(|| format!("Invalid translation history at line {number}"))?;
                 if !entry.valid() {
-                    bail!("Incomplete translation history at line {}", number + 1);
+                    bail!("Incomplete translation history at line {number}");
                 }
                 entries.insert(entry.key(), entry);
             }
         }
+        let pending = entries.values().filter(|entry| !entry.approved).count();
         Ok(Self {
             path,
             entries,
+            pending,
+            revision: 0,
+            pending_search_cache: Mutex::new(None),
+            recent_cache: Mutex::new(None),
             write_error: None,
             suppressed: HashSet::new(),
         })
+    }
+
+    /// Preserve the entire original before atomically replacing a torn journal.
+    fn recover_tail(path: &Path, keep_bytes: u64, add_newline: bool) -> Result<()> {
+        let parent = path.parent().context("History path has no parent")?;
+        let mut source = fs::File::open(path).context("Cannot open history for recovery")?;
+        let mut backup = tempfile::Builder::new()
+            .prefix("translation-history-recovery-")
+            .suffix(".jsonl")
+            .tempfile_in(parent)
+            .context("Cannot create history recovery backup")?;
+        std::io::copy(&mut source, &mut backup)
+            .context("Cannot back up history before recovery")?;
+        backup.flush()?;
+        backup.as_file().sync_all()?;
+        let (_, backup_path) = backup
+            .keep()
+            .context("Cannot preserve history recovery backup")?;
+
+        source.rewind()?;
+        let mut repaired = tempfile::NamedTempFile::new_in(parent)?;
+        let copied = std::io::copy(&mut (&mut source).take(keep_bytes), &mut repaired)?;
+        if copied != keep_bytes {
+            bail!("History changed during recovery");
+        }
+        if add_newline {
+            repaired.write_all(b"\n")?;
+        }
+        repaired.flush()?;
+        repaired.as_file().sync_all()?;
+        drop(source);
+        repaired
+            .persist(path)
+            .map_err(|error| error.error)
+            .context("Cannot replace recovered history")?;
+        tracing::warn!(backup = %backup_path.display(), "Recovered incomplete translation history; original preserved");
+        Ok(())
     }
 
     fn append(&mut self, entries: &[HistoryEntry]) -> Result<()> {
@@ -116,8 +193,12 @@ impl History {
             bail!(detail);
         }
         for entry in entries {
-            self.entries.insert(entry.key(), entry.clone());
+            if let Some(previous) = self.entries.insert(entry.key(), entry.clone()) {
+                self.pending -= usize::from(!previous.approved);
+            }
+            self.pending += usize::from(!entry.approved);
         }
+        self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
 
@@ -213,10 +294,21 @@ impl History {
 
     pub fn pending_count(&self, search: &str) -> usize {
         let query = search.trim().to_lowercase();
-        self.entries
+        if query.is_empty() {
+            return self.pending;
+        }
+        if let Some((revision, cached_query, count)) = &*self.pending_search_cache.lock() {
+            if *revision == self.revision && *cached_query == query {
+                return *count;
+            }
+        }
+        let count = self
+            .entries
             .values()
             .filter(|entry| !entry.approved && Self::matches_search(entry, &query))
-            .count()
+            .count();
+        *self.pending_search_cache.lock() = Some((self.revision, query, count));
+        count
     }
 
     pub fn recent_filtered(
@@ -226,7 +318,21 @@ impl History {
         pending_only: bool,
     ) -> Vec<HistoryEntry> {
         let query = search.trim().to_lowercase();
-        self.entries
+        // The UI usually requests the same visible 50 rows on every frame.
+        // Do not retain an unlimited bulk-approval snapshot in the cache.
+        if limit <= 50 {
+            if let Some(cache) = &*self.recent_cache.lock() {
+                if cache.revision == self.revision
+                    && cache.query == query
+                    && cache.limit == limit
+                    && cache.pending_only == pending_only
+                {
+                    return cache.entries.clone();
+                }
+            }
+        }
+        let entries: Vec<_> = self
+            .entries
             .values()
             .rev()
             .filter(|entry| {
@@ -234,7 +340,17 @@ impl History {
             })
             .take(limit)
             .cloned()
-            .collect()
+            .collect();
+        if limit <= 50 {
+            *self.recent_cache.lock() = Some(RecentCache {
+                revision: self.revision,
+                query,
+                limit,
+                pending_only,
+                entries: entries.clone(),
+            });
+        }
+        entries
     }
 
     #[cfg(test)]
@@ -280,7 +396,15 @@ impl History {
         file.persist(&self.path)
             .map_err(|error| error.error)
             .context("Cannot replace history")?;
-        self.entries.retain(|key, _| !keys.contains(key));
+        self.entries.retain(|key, entry| {
+            if keys.contains(key) {
+                self.pending -= usize::from(!entry.approved);
+                false
+            } else {
+                true
+            }
+        });
+        self.revision = self.revision.wrapping_add(1);
         let count = keys.len();
         // A still-visible OCR region may be processed again immediately. Do not
         // re-add discarded text until the next app session or an explicit import.
@@ -468,6 +592,51 @@ mod tests {
     }
 
     #[test]
+    fn recovers_torn_tail_and_preserves_original_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        let mut history = History::open(path.clone()).unwrap();
+        history.record("en", "th", &[("Hello", "สวัสดี")]).unwrap();
+        let complete = fs::read(&path).unwrap();
+        let mut broken = complete.clone();
+        broken.extend_from_slice(b"{\"source\":\"unfinished");
+        fs::write(&path, &broken).unwrap();
+        let mut recovered = History::open(path.clone()).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), complete);
+        let backup = fs::read_dir(dir.path())
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("translation-history-recovery-")
+            })
+            .unwrap();
+        assert_eq!(fs::read(backup.path()).unwrap(), broken);
+        recovered
+            .record("en", "th", &[("Goodbye", "ลาก่อน")])
+            .unwrap();
+        assert_eq!(History::open(path).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn preserves_valid_last_record_even_if_final_newline_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        let mut history = History::open(path.clone()).unwrap();
+        history
+            .record("en", "th", &[("one", "หนึ่ง"), ("two", "สอง")])
+            .unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes.pop(), Some(b'\n'));
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(History::open(path.clone()).unwrap().len(), 2);
+        assert_eq!(fs::read(path).unwrap().last(), Some(&b'\n'));
+    }
+
+    #[test]
     fn batch_approval_respects_filter_edits_and_rejects_empty_without_changes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.jsonl");
@@ -506,6 +675,44 @@ mod tests {
         assert_eq!(reopened.pending_count("cat"), 0);
         assert_eq!(reopened.pending_count(""), 1);
         assert_eq!(reopened.approved("en", "th", "dog"), None);
+    }
+
+    #[test]
+    fn pending_count_tracks_review_deletion_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        let mut history = History::open(path.clone()).unwrap();
+        history
+            .record("en", "th", &[("one", "หนึ่ง"), ("two", "สอง")])
+            .unwrap();
+        assert_eq!(history.pending_count(""), 2);
+        let one = history.recent("one", 1).pop().unwrap();
+        history.review(&one, "หนึ่ง", true).unwrap();
+        assert_eq!(history.pending_count(""), 1);
+        history.review(&one, "หนึ่ง", false).unwrap();
+        assert_eq!(history.pending_count(""), 2);
+        history.remove_many(&[one]).unwrap();
+        assert_eq!(history.pending_count(""), 1);
+        assert_eq!(History::open(path).unwrap().pending_count(""), 1);
+    }
+
+    #[test]
+    fn cached_searches_are_invalidated_by_edits_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut history = History::open(dir.path().join("history.jsonl")).unwrap();
+        history.record("en", "th", &[("cat", "แมว")]).unwrap();
+        assert_eq!(history.pending_count("cat"), 1);
+        assert_eq!(history.recent_filtered("cat", 50, true).len(), 1);
+        let entry = history.recent_filtered("cat", 50, true).pop().unwrap();
+        history.review(&entry, "แมวน้อย", true).unwrap();
+        assert_eq!(history.pending_count("cat"), 0);
+        assert!(history.recent_filtered("cat", 50, true).is_empty());
+        assert_eq!(
+            history.recent_filtered("cat", 50, false)[0].translation,
+            "แมวน้อย"
+        );
+        history.remove_many(&[entry]).unwrap();
+        assert!(history.recent_filtered("cat", 50, false).is_empty());
     }
 
     #[test]

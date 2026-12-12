@@ -12,7 +12,7 @@ use crate::{
     },
     infrastructure::{
         platform::{self, PlatformServices},
-        settings::load_settings,
+        settings::Settings,
     },
     user_interface::{
         application::App,
@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
+pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
     #[cfg(target_os = "windows")]
     if let Some(render_state) = &cc.wgpu_render_state {
         crate::user_interface::alpha_overlay_presenter::install_gpu_poller(&cc.egui_ctx, render_state.device.clone());
@@ -35,7 +35,10 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
     //   • Devanagari    → Nirmala UI / Mangal (Windows system)
     font_loader_setup::setup_fonts(&cc.egui_ctx);
 
-    let settings = load_settings().unwrap_or_default();
+    let graphics_runtime = crate::user_interface::graphics_backend::GraphicsRuntimeInfo::from_context(cc, settings.perf.graphics_backend);
+    if let (Some(backend), Some(adapter)) = (graphics_runtime.actual, &graphics_runtime.adapter_name) {
+        tracing::info!(?backend, %adapter, "Graphics renderer initialized");
+    }
     let platform: Arc<dyn PlatformServices> = Arc::from(platform::create_platform());
     platform.boost_process_priority();
 
@@ -97,6 +100,7 @@ pub fn build_app(cc: &eframe::CreationContext<'_>) -> App {
         overlay_context: cc.egui_ctx.clone(),
         model: Arc::new(Mutex::new(AppModel::new_default())),
         settings,
+        graphics_runtime,
         show_settings: false,
         settings_fetch_models_pending: false,
         err_handler,
