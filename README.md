@@ -157,6 +157,8 @@ Additional ignored tests have individual requirements such as local models, an i
 <p align="center">
   <img src="https://github.com/user-attachments/assets/b1bda0e3-b0b1-4f01-9186-cfdd70bc3d77" alt="KTranslator light theme" width="49%">
   <img src="https://github.com/user-attachments/assets/486257e8-3505-4904-86f1-b9c2f1734c5c" alt="KTranslator dark theme" width="49%">
+  <img src="https://github.com/user-attachments/assets/44f4f680-e7d7-47df-8ee4-d2e746130e4b" alt="KTranslator image processing" width="49%"/>
+
 </p>
 
 ## Acknowledgements / โครงการที่เกี่ยวข้อง
