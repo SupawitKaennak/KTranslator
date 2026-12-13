@@ -83,9 +83,6 @@ pub const PPOCR_MOBILE_MODELS: [ModelAsset<'static>; 3] = [
     },
 ];
 
-
-
-
 pub const BUBBLE_YOLO_MODEL: ModelAsset<'static> = ModelAsset {
     name: "YOLO Bubble Detector (Manga-Bubble-YOLO)",
     url: "https://huggingface.co/Kiuyha/Manga-Bubble-YOLO/resolve/main/onnx/yolo26n.onnx",
@@ -108,52 +105,88 @@ pub fn check_inpaint_model_exists() -> bool {
 /// without deleting or overwriting the original file.
 pub fn inpaint_model_path() -> Option<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() { roots.push(cwd); }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            if !roots.iter().any(|root| root == parent) { roots.push(parent.to_path_buf()); }
+            if !roots.iter().any(|root| root == parent) {
+                roots.push(parent.to_path_buf());
+            }
         }
     }
     resolve_inpaint_model(&roots, HAYAI_MIN_BYTES)
 }
 
 fn resolve_inpaint_model(roots: &[PathBuf], min_bytes: u64) -> Option<PathBuf> {
-    let valid = |path: &std::path::Path| fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > min_bytes);
+    let valid = |path: &std::path::Path| {
+        fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > min_bytes)
+    };
     for root in roots {
         let current = root.join(HAYAI_NANO_MODEL.path);
-        if valid(&current) { return Some(current); }
+        if valid(&current) {
+            return Some(current);
+        }
     }
     for root in roots {
         let previous = root.join("models/lama/hayai-inpaint-nano.onnx");
-        if !valid(&previous) { continue; }
+        if !valid(&previous) {
+            continue;
+        }
         let current = root.join(HAYAI_NANO_MODEL.path);
         // A pre-existing invalid destination is left alone; using the prior
         // model is safer than overwriting a file that may belong to the user.
         if !current.exists() {
             let copied = (|| -> std::io::Result<()> {
-                let parent = current.parent().ok_or_else(|| std::io::Error::other("Invalid model path"))?;
+                let parent = current
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("Invalid model path"))?;
                 fs::create_dir_all(parent)?;
                 let mut source = fs::File::open(&previous)?;
                 let expected = source.metadata()?.len();
                 let mut staged = tempfile::NamedTempFile::new_in(parent)?;
                 let copied = std::io::copy(&mut source, &mut staged)?;
-                if copied != expected { return Err(std::io::Error::other("Incomplete model copy")); }
+                if copied != expected {
+                    return Err(std::io::Error::other("Incomplete model copy"));
+                }
                 staged.flush()?;
-                staged.persist_noclobber(&current).map_err(|error| error.error)?;
+                staged
+                    .persist_noclobber(&current)
+                    .map_err(|error| error.error)?;
                 Ok(())
             })();
-            if let Err(error) = copied { tracing::warn!("Could not migrate Hayai model: {error}"); }
+            if let Err(error) = copied {
+                tracing::warn!("Could not migrate Hayai model: {error}");
+            }
         }
-        if valid(&current) { return Some(current); }
+        if valid(&current) {
+            return Some(current);
+        }
         return Some(previous);
     }
     None
 }
 
-pub async fn download_inpaint_model(progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>) -> Result<()> {
-    download_asset_list(std::slice::from_ref(&HAYAI_NANO_MODEL), &progress_tx, true, None).await?;
-    anyhow::ensure!(check_inpaint_model_exists(), "Downloaded inpainting model is incomplete");
-    let _ = progress_tx.send(DownloadProgress { current_file: "Hayai Inpaint Nano downloaded successfully!".into(), progress: 1.0, is_downloading: false, error: None });
+pub async fn download_inpaint_model(
+    progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
+) -> Result<()> {
+    download_asset_list(
+        std::slice::from_ref(&HAYAI_NANO_MODEL),
+        &progress_tx,
+        true,
+        None,
+    )
+    .await?;
+    anyhow::ensure!(
+        check_inpaint_model_exists(),
+        "Downloaded inpainting model is incomplete"
+    );
+    let _ = progress_tx.send(DownloadProgress {
+        current_file: "Hayai Inpaint Nano downloaded successfully!".into(),
+        progress: 1.0,
+        is_downloading: false,
+        error: None,
+    });
     Ok(())
 }
 
@@ -192,7 +225,9 @@ async fn download_asset_list(
             if let Some(exe_dir) = exe_path.parent() {
                 let override_path = exe_dir.join("override_models.json");
                 if let Ok(content) = fs::read_to_string(override_path) {
-                    if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
+                    if let Ok(map) =
+                        serde_json::from_str::<std::collections::HashMap<String, String>>(&content)
+                    {
                         overrides = map;
                     }
                 }
@@ -207,7 +242,9 @@ async fn download_asset_list(
     // Keep one model suite together. The OCR engines prefer a working-dir
     // installation, so complete/update that installation if any file exists.
     let use_working_dir = destination_root.is_none()
-        && assets.iter().any(|asset| std::path::Path::new(asset.path).exists());
+        && assets
+            .iter()
+            .any(|asset| std::path::Path::new(asset.path).exists());
     let mut staged = Vec::new();
     for asset in assets {
         let mut dest_path = PathBuf::from(asset.path);
@@ -264,7 +301,11 @@ async fn download_asset_list(
 
         // Stage beside the final file and keep the installed model intact if
         // downloading any file in this set fails or is interrupted.
-        let mut file = tempfile::NamedTempFile::new_in(dest_path.parent().unwrap_or_else(|| std::path::Path::new(".")))?;
+        let mut file = tempfile::NamedTempFile::new_in(
+            dest_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(".")),
+        )?;
         let mut downloaded: u64 = 0;
 
         while let Some(chunk) = response.chunk().await? {
@@ -280,9 +321,18 @@ async fn download_asset_list(
             }
         }
         let is_onnx = dest_path.extension().and_then(|s| s.to_str()) == Some("onnx");
-        let min_bytes = if asset.path == HAYAI_NANO_MODEL.path { HAYAI_MIN_BYTES } else if is_onnx { 1024 * 1024 } else { 0 };
+        let min_bytes = if asset.path == HAYAI_NANO_MODEL.path {
+            HAYAI_MIN_BYTES
+        } else if is_onnx {
+            1024 * 1024
+        } else {
+            0
+        };
         if downloaded <= min_bytes || (total_size > 0 && downloaded != total_size) {
-            anyhow::bail!("Downloaded model file is incomplete or too small: {}", asset.name);
+            anyhow::bail!(
+                "Downloaded model file is incomplete or too small: {}",
+                asset.name
+            );
         }
         file.flush()?;
         staged.push((file, dest_path));
@@ -293,9 +343,13 @@ async fn download_asset_list(
 
 fn install_staged(staged: Vec<(tempfile::NamedTempFile, PathBuf)>) -> Result<()> {
     for (file, dest_path) in staged {
-        file.persist(&dest_path).map_err(|error| anyhow::anyhow!(
-            "Could not install model at {}: {}", dest_path.display(), error.error
-        ))?;
+        file.persist(&dest_path).map_err(|error| {
+            anyhow::anyhow!(
+                "Could not install model at {}: {}",
+                dest_path.display(),
+                error.error
+            )
+        })?;
     }
 
     Ok(())
@@ -308,13 +362,12 @@ pub async fn download_models(
 ) -> Result<()> {
     download_asset_list(&MANGA_MODELS, &progress_tx, force, None).await?;
 
-    let _ = progress_tx
-        .send(DownloadProgress {
-            current_file: "All files downloaded!".to_string(),
-            progress: 1.0,
-            is_downloading: false,
-            error: None,
-        });
+    let _ = progress_tx.send(DownloadProgress {
+        current_file: "All files downloaded!".to_string(),
+        progress: 1.0,
+        is_downloading: false,
+        error: None,
+    });
 
     Ok(())
 }
@@ -366,13 +419,12 @@ async fn download_ppocr_models_at(
 
     download_asset_list(&assets, &progress_tx, force, destination_root).await?;
 
-    let _ = progress_tx
-        .send(DownloadProgress {
-            current_file: format!("PP-OCR suite '{}' downloaded successfully!", folder_name),
-            progress: 1.0,
-            is_downloading: false,
-            error: None,
-        });
+    let _ = progress_tx.send(DownloadProgress {
+        current_file: format!("PP-OCR suite '{}' downloaded successfully!", folder_name),
+        progress: 1.0,
+        is_downloading: false,
+        error: None,
+    });
 
     Ok(())
 }
@@ -383,13 +435,12 @@ pub async fn download_bubble_yolo_model(
 ) -> Result<()> {
     download_asset_list(&[BUBBLE_YOLO_MODEL], &progress_tx, force, None).await?;
 
-    let _ = progress_tx
-        .send(DownloadProgress {
-            current_file: "Bubble YOLO model downloaded successfully!".to_string(),
-            progress: 1.0,
-            is_downloading: false,
-            error: None,
-        });
+    let _ = progress_tx.send(DownloadProgress {
+        current_file: "Bubble YOLO model downloaded successfully!".to_string(),
+        progress: 1.0,
+        is_downloading: false,
+        error: None,
+    });
 
     Ok(())
 }
@@ -406,7 +457,10 @@ mod tests {
         let current = root.join(HAYAI_NANO_MODEL.path);
         fs::create_dir_all(previous.parent().unwrap()).unwrap();
         fs::write(&previous, b"original-model").unwrap();
-        assert_eq!(resolve_inpaint_model(std::slice::from_ref(&root), 4), Some(current.clone()));
+        assert_eq!(
+            resolve_inpaint_model(std::slice::from_ref(&root), 4),
+            Some(current.clone())
+        );
         assert_eq!(fs::read(&current).unwrap(), b"original-model");
         assert_eq!(fs::read(&previous).unwrap(), b"original-model");
         fs::write(&previous, b"changed-old-model").unwrap();
@@ -439,7 +493,13 @@ mod tests {
         fs::create_dir_all(current.parent().unwrap()).unwrap();
         fs::write(&previous, b"old-model").unwrap();
         fs::write(&current, b"new-model").unwrap();
-        assert_eq!(resolve_inpaint_model(&[first.path().to_path_buf(), second.path().to_path_buf()], 4), Some(current));
+        assert_eq!(
+            resolve_inpaint_model(
+                &[first.path().to_path_buf(), second.path().to_path_buf()],
+                4
+            ),
+            Some(current)
+        );
         assert!(!first.path().join(HAYAI_NANO_MODEL.path).exists());
     }
 
@@ -467,11 +527,19 @@ mod tests {
     fn download_thai_suite_from_published_release() {
         fs::create_dir_all("target").unwrap();
         let temp = tempfile::tempdir_in("target").unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        runtime.block_on(download_ppocr_models_at(
-            tx, false, crate::infrastructure::settings::PpocrModelSuite::ThaiMobile, Some(temp.path()),
-        )).unwrap();
+        runtime
+            .block_on(download_ppocr_models_at(
+                tx,
+                false,
+                crate::infrastructure::settings::PpocrModelSuite::ThaiMobile,
+                Some(temp.path()),
+            ))
+            .unwrap();
         let dir = temp.path().join("models/ppocr/mobile_thai");
         assert!(fs::metadata(dir.join("det.onnx")).unwrap().len() > 1_000_000);
         assert!(fs::metadata(dir.join("rec.onnx")).unwrap().len() > 1_000_000);

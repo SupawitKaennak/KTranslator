@@ -10,7 +10,9 @@ use parking_lot::Mutex;
 
 use crate::core::region_slot_state::AppModel;
 use crate::core::region_slot_state::SlotRuntimeState;
-use crate::core::types::{physical_px_to_logical_points, Rect, MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX};
+use crate::core::types::{
+    MIN_REGION_HEIGHT_PX, MIN_REGION_WIDTH_PX, Rect, physical_px_to_logical_points,
+};
 use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
@@ -39,15 +41,28 @@ fn resized_rect(drag: ResizeDrag, cursor: egui::Pos2) -> Rect {
     let dy = cursor.y - drag.start_cursor.y;
     let original = drag.origin;
     if drag.zone == Zone::Move {
-        return Rect { x: original.x + dx, y: original.y + dy, ..original }.snap_to_pixels();
+        return Rect {
+            x: original.x + dx,
+            y: original.y + dy,
+            ..original
+        }
+        .snap_to_pixels();
     }
     let left = matches!(drag.zone, Zone::Nw | Zone::Sw);
     let top = matches!(drag.zone, Zone::Nw | Zone::Ne);
     let width = (original.w + if left { -dx } else { dx }).max(MIN_REGION_WIDTH_PX);
     let height = (original.h + if top { -dy } else { dy }).max(MIN_REGION_HEIGHT_PX);
     Rect {
-        x: if left { original.x + original.w - width } else { original.x },
-        y: if top { original.y + original.h - height } else { original.y },
+        x: if left {
+            original.x + original.w - width
+        } else {
+            original.x
+        },
+        y: if top {
+            original.y + original.h - height
+        } else {
+            original.y
+        },
         w: width,
         h: height,
     }
@@ -65,7 +80,10 @@ fn cursor_screen_pixels(ctx: &egui::Context, ppp: f32) -> Option<egui::Pos2> {
     ctx.input(|input| {
         let pos = input.pointer.interact_pos()?;
         let origin = input.viewport().outer_rect?.min;
-        Some(egui::pos2((origin.x + pos.x) * ppp, (origin.y + pos.y) * ppp))
+        Some(egui::pos2(
+            (origin.x + pos.x) * ppp,
+            (origin.y + pos.y) * ppp,
+        ))
     })
 }
 
@@ -167,15 +185,12 @@ pub fn render_live_frame_viewport(
             .with_always_on_top()
             .with_taskbar(false)
             .with_active(true)
-            .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
-            .with_inner_size(egui::vec2(
-                snap_logical(r.w, ppp),
-                snap_logical(r.h, ppp),
-            ))
-            .with_position(egui::pos2(
-                snap_logical(r.x, ppp),
-                snap_logical(r.y, ppp),
-            ))
+            .with_min_inner_size([
+                snap_logical(MIN_REGION_WIDTH_PX, ppp),
+                snap_logical(MIN_REGION_HEIGHT_PX, ppp),
+            ])
+            .with_inner_size(egui::vec2(snap_logical(r.w, ppp), snap_logical(r.h, ppp)))
+            .with_position(egui::pos2(snap_logical(r.x, ppp), snap_logical(r.y, ppp)))
             .with_mouse_passthrough(false),
         move |ctx, class| {
             #[cfg(target_os = "windows")]
@@ -194,7 +209,11 @@ pub fn render_live_frame_viewport(
                 let region_id = egui::Id::new(("live_border_region", slot_idx));
                 let previous = ctx.data(|d| d.get_temp::<(isize, i32, i32, i32)>(region_id));
                 let border_pixels = (BORDER * ctx.pixels_per_point()).ceil() as i32;
-                match crate::infrastructure::win32::apply_live_frame_border_region(raw, border_pixels, previous) {
+                match crate::infrastructure::win32::apply_live_frame_border_region(
+                    raw,
+                    border_pixels,
+                    previous,
+                ) {
                     Ok(key) => ctx.data_mut(|d| d.insert_temp(region_id, key)),
                     Err(error) => {
                         tracing::warn!(?error, "Could not apply native live-frame border region");
@@ -210,7 +229,9 @@ pub fn render_live_frame_viewport(
                 .data(|d| d.get_temp::<bool>(egui::Id::new(("live_first_frame", slot_idx))))
                 .is_none();
             if first_frame {
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new(("live_first_frame", slot_idx)), false));
+                ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::new(("live_first_frame", slot_idx)), false)
+                });
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             }
 
@@ -226,19 +247,30 @@ pub fn render_live_frame_viewport(
             if let Some(raw) = platform_svc.find_window_by_title(&title) {
                 #[cfg(windows)]
                 unsafe {
-                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetCursorPos};
-                    use windows::Win32::Foundation::{RECT, POINT, HWND};
+                    use windows::Win32::Foundation::{HWND, POINT, RECT};
+                    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
                     let hwnd = HWND(raw as *mut _);
                     let mut rect = RECT::default();
                     let mut pt = POINT::default();
                     if GetWindowRect(hwnd, &mut rect).is_ok() && GetCursorPos(&mut pt).is_ok() {
-                        is_hovered = pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+                        is_hovered = pt.x >= rect.left
+                            && pt.x <= rect.right
+                            && pt.y >= rect.top
+                            && pt.y <= rect.bottom;
                     }
                 }
                 #[cfg(target_os = "windows")]
                 if native_glass {
                     let border = (BORDER * ctx.pixels_per_point()).ceil() as i32;
-                    match crate::user_interface::native_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered, native_border) {
+                    match crate::user_interface::native_frame_glass::sync(
+                        ctx,
+                        viewport_id,
+                        raw,
+                        border,
+                        hide_capture,
+                        is_hovered,
+                        native_border,
+                    ) {
                         Ok(()) => native_border_ready = native_border,
                         Err(error) => {
                             tracing::warn!(?error, "Could not update native frame glass");
@@ -276,35 +308,60 @@ pub fn render_live_frame_viewport(
                 0.0,
                 // OpenGL's opaque native border supplies the visible color.
                 // Keep the host edge non-black for color-keyed hit testing.
-                egui::Stroke::new(border_width, if native_border_ready { egui::Color32::from_rgb(8, 8, 8) } else { BORDER_COLOR }),
+                egui::Stroke::new(
+                    border_width,
+                    if native_border_ready {
+                        egui::Color32::from_rgb(8, 8, 8)
+                    } else {
+                        BORDER_COLOR
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
-
-
 
             // Calculate corner resizing ourselves: native window dragging can enforce
             // a larger tracking minimum than the capture region's 32x24 pixels.
             let pointer = ctx.input(|i| i.pointer.latest_pos());
-            let pressed_at = ctx.input(|i| i.events.iter().find_map(|event| match event {
-                egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed: true, ..
-                } => Some(*pos),
-                _ => None,
-            }));
+            let pressed_at = ctx.input(|i| {
+                i.events.iter().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        ..
+                    } => Some(*pos),
+                    _ => None,
+                })
+            });
             if let Some(p) = pressed_at {
                 if let Some(z) = hit_zone(full, p) {
                     match z {
-                        Zone::Move if !native_glass => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
+                        Zone::Move if !native_glass => {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag)
+                        }
                         _ => {
                             if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
-                                let cursor = egui::pos2((outer.min.x + p.x) * ppp, (outer.min.y + p.y) * ppp);
+                                let cursor = egui::pos2(
+                                    (outer.min.x + p.x) * ppp,
+                                    (outer.min.y + p.y) * ppp,
+                                );
                                 let origin = Rect {
                                     x: outer.min.x * ppp,
                                     y: outer.min.y * ppp,
                                     w: outer.width() * ppp,
                                     h: outer.height() * ppp,
-                                }.snap_to_pixels();
-                                ctx.data_mut(|d| d.insert_temp(resize_id, ResizeDrag { zone: z, origin, start_cursor: cursor }));
+                                }
+                                .snap_to_pixels();
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(
+                                        resize_id,
+                                        ResizeDrag {
+                                            zone: z,
+                                            origin,
+                                            start_cursor: cursor,
+                                        },
+                                    )
+                                });
                             }
                         }
                     }
@@ -329,15 +386,19 @@ pub fn render_live_frame_viewport(
                     resizing = true;
                     let target = resized_rect(drag, cursor);
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-                        snap_logical(target.x, ppp), snap_logical(target.y, ppp),
+                        snap_logical(target.x, ppp),
+                        snap_logical(target.y, ppp),
                     )));
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        snap_logical(target.w, ppp), snap_logical(target.h, ppp),
+                        snap_logical(target.w, ppp),
+                        snap_logical(target.h, ppp),
                     )));
                     *visual_rect.lock() = Some(target);
                     if let Some(slot) = model_inner.lock().slots.get(slot_idx) {
                         if slot.overlay_mode {
-                            ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!("frame_overlay_{slot_idx}")));
+                            ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!(
+                                "frame_overlay_{slot_idx}"
+                            )));
                         }
                     }
                     if ctx.input(|i| i.pointer.primary_down()) {
@@ -406,50 +467,55 @@ pub fn render_live_frame_viewport(
             let debounce_id = egui::Id::new(("debounce_rect", slot_idx));
 
             if !resizing {
-              if let Some(outer_rect) = ctx.input(|i| i.viewport().outer_rect) {
-                let physical_rect = Rect {
-                    x: (outer_rect.min.x * ppp).round(),
-                    y: (outer_rect.min.y * ppp).round(),
-                    w: (outer_rect.width() * ppp).round(),
-                    h: (outer_rect.height() * ppp).round(),
-                }
-                .snap_to_pixels();
-
-                let last_physical = ctx.data(|d| d.get_temp::<Rect>(last_physical_rect_id)).unwrap_or(physical_rect);
-                ctx.data_mut(|d| d.insert_temp(last_physical_rect_id, physical_rect));
-
-                // Continuously update the visual rect so the transparent overlay moves instantly with the window
-                *visual_rect.lock() = Some(physical_rect);
-
-                let is_moving = (last_physical.x - physical_rect.x).abs() > 0.1
-                    || (last_physical.y - physical_rect.y).abs() > 0.1
-                    || (last_physical.w - physical_rect.w).abs() > 0.1
-                    || (last_physical.h - physical_rect.h).abs() > 0.1;
-
-                if is_moving {
-                    // User is dragging or resizing the window, extend debounce timer
-                    ctx.data_mut(|d| d.insert_temp(debounce_id, now + 0.3));
-                    // Wake up the overlay viewport so it tracks the movement instantly
-                    if overlay_mode {
-                        ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!("frame_overlay_{slot_idx}")));
+                if let Some(outer_rect) = ctx.input(|i| i.viewport().outer_rect) {
+                    let physical_rect = Rect {
+                        x: (outer_rect.min.x * ppp).round(),
+                        y: (outer_rect.min.y * ppp).round(),
+                        w: (outer_rect.width() * ppp).round(),
+                        h: (outer_rect.height() * ppp).round(),
                     }
-                } else if now > ignore_until {
-                    // Window is stable and we are past the initial spawn ignore timer.
-                    let debounce_until = ctx.data(|d| d.get_temp::<f64>(debounce_id)).unwrap_or(0.0);
-                    if now > debounce_until {
-                        // Stable for > 300ms. Sync to model if it differs.
-                        if (current_r.x - physical_rect.x).abs() > 0.1
-                            || (current_r.y - physical_rect.y).abs() > 0.1
-                            || (current_r.w - physical_rect.w).abs() > 0.1
-                            || (current_r.h - physical_rect.h).abs() > 0.1
-                        {
-                            let mut m = model_inner.lock();
-                            m.slots[slot_idx].rect = Some(physical_rect);
-                            current_r = physical_rect;
+                    .snap_to_pixels();
+
+                    let last_physical = ctx
+                        .data(|d| d.get_temp::<Rect>(last_physical_rect_id))
+                        .unwrap_or(physical_rect);
+                    ctx.data_mut(|d| d.insert_temp(last_physical_rect_id, physical_rect));
+
+                    // Continuously update the visual rect so the transparent overlay moves instantly with the window
+                    *visual_rect.lock() = Some(physical_rect);
+
+                    let is_moving = (last_physical.x - physical_rect.x).abs() > 0.1
+                        || (last_physical.y - physical_rect.y).abs() > 0.1
+                        || (last_physical.w - physical_rect.w).abs() > 0.1
+                        || (last_physical.h - physical_rect.h).abs() > 0.1;
+
+                    if is_moving {
+                        // User is dragging or resizing the window, extend debounce timer
+                        ctx.data_mut(|d| d.insert_temp(debounce_id, now + 0.3));
+                        // Wake up the overlay viewport so it tracks the movement instantly
+                        if overlay_mode {
+                            ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!(
+                                "frame_overlay_{slot_idx}"
+                            )));
+                        }
+                    } else if now > ignore_until {
+                        // Window is stable and we are past the initial spawn ignore timer.
+                        let debounce_until =
+                            ctx.data(|d| d.get_temp::<f64>(debounce_id)).unwrap_or(0.0);
+                        if now > debounce_until {
+                            // Stable for > 300ms. Sync to model if it differs.
+                            if (current_r.x - physical_rect.x).abs() > 0.1
+                                || (current_r.y - physical_rect.y).abs() > 0.1
+                                || (current_r.w - physical_rect.w).abs() > 0.1
+                                || (current_r.h - physical_rect.h).abs() > 0.1
+                            {
+                                let mut m = model_inner.lock();
+                                m.slots[slot_idx].rect = Some(physical_rect);
+                                current_r = physical_rect;
+                            }
                         }
                     }
                 }
-              }
             }
 
             ctx.data_mut(|d| d.insert_temp(last_rect_id, current_r));
@@ -484,28 +550,64 @@ mod tests {
         let frame = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(32.0, 24.0));
         assert!(matches!(hit_zone(frame, frame.center()), Some(Zone::Move)));
         assert!(matches!(hit_zone(frame, frame.left_top()), Some(Zone::Nw)));
-        assert!(matches!(hit_zone(frame, frame.right_bottom()), Some(Zone::Se)));
+        assert!(matches!(
+            hit_zone(frame, frame.right_bottom()),
+            Some(Zone::Se)
+        ));
     }
 
     #[test]
     fn dragging_each_corner_reaches_the_same_minimum_as_manual_size() {
-        let origin = Rect { x: 100.0, y: 200.0, w: 200.0, h: 150.0 };
+        let origin = Rect {
+            x: 100.0,
+            y: 200.0,
+            w: 200.0,
+            h: 150.0,
+        };
         for (zone, delta, expected_x, expected_y) in [
             (Zone::Nw, egui::vec2(500.0, 500.0), 268.0, 326.0),
             (Zone::Ne, egui::vec2(-500.0, 500.0), 100.0, 326.0),
             (Zone::Sw, egui::vec2(500.0, -500.0), 268.0, 200.0),
             (Zone::Se, egui::vec2(-500.0, -500.0), 100.0, 200.0),
         ] {
-            let drag = ResizeDrag { zone, origin, start_cursor: egui::pos2(500.0, 500.0) };
+            let drag = ResizeDrag {
+                zone,
+                origin,
+                start_cursor: egui::pos2(500.0, 500.0),
+            };
             let result = resized_rect(drag, drag.start_cursor + delta);
-            assert_eq!(result, Rect { x: expected_x, y: expected_y, w: MIN_REGION_WIDTH_PX, h: MIN_REGION_HEIGHT_PX });
+            assert_eq!(
+                result,
+                Rect {
+                    x: expected_x,
+                    y: expected_y,
+                    w: MIN_REGION_WIDTH_PX,
+                    h: MIN_REGION_HEIGHT_PX
+                }
+            );
         }
     }
 
     #[test]
     fn moving_directx_frame_preserves_size_and_tracks_cursor_delta() {
-        let origin = Rect { x: 100.0, y: 200.0, w: 300.0, h: 150.0 };
-        let drag = ResizeDrag { zone: Zone::Move, origin, start_cursor: egui::pos2(150.0, 210.0) };
-        assert_eq!(resized_rect(drag, egui::pos2(190.0, 245.0)), Rect { x: 140.0, y: 235.0, ..origin });
+        let origin = Rect {
+            x: 100.0,
+            y: 200.0,
+            w: 300.0,
+            h: 150.0,
+        };
+        let drag = ResizeDrag {
+            zone: Zone::Move,
+            origin,
+            start_cursor: egui::pos2(150.0, 210.0),
+        };
+        assert_eq!(
+            resized_rect(drag, egui::pos2(190.0, 245.0)),
+            Rect {
+                x: 140.0,
+                y: 235.0,
+                ..origin
+            }
+        );
     }
 }

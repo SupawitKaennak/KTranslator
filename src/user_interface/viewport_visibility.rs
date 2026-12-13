@@ -28,8 +28,14 @@ mod tests {
     fn displays_once_per_open_and_can_be_reopened() {
         let ctx = egui::Context::default();
         let key = egui::Id::new("visibility_test");
-        let frame = || ctx.run(egui::RawInput::default(), |ctx| show_after_first_frame(ctx, key))
-            .viewport_output[&egui::ViewportId::ROOT].commands.clone();
+        let frame = || {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                show_after_first_frame(ctx, key)
+            })
+            .viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone()
+        };
         for _ in 0..2 {
             reset(&ctx, key);
             assert!(frame().contains(&egui::ViewportCommand::Visible(true)));

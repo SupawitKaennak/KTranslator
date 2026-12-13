@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::core::ports::OcrTextLine;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RegionId(pub usize); // 0..5

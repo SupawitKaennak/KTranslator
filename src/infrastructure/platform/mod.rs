@@ -18,23 +18,7 @@ pub use windows::WindowsPlatform as NativePlatform;
 // #[cfg(target_os = "linux")]
 // pub use linux_impl::LinuxPlatform as NativePlatform;
 
-/// Platform-specific operations abstracted behind a common trait.
-pub trait PlatformServices: Send + Sync {
-    /// Find a window by its exact title. Returns an OS-specific handle.
-    fn find_window_by_title(&self, title: &str) -> Option<isize>;
-
-    /// Boost the current process priority for better responsiveness during gaming.
-    fn boost_process_priority(&self);
-
-    /// Add Thai line-break opportunities according to the selected mode.
-    fn segment_thai(
-        &self,
-        text: &str,
-        mode: crate::infrastructure::settings::ThaiSegmentationMode,
-    ) -> String;
-    /// Excludes the window from screen capture.
-    fn set_window_capture_exclusion(&self, hwnd: isize, hide: bool);
-}
+pub use crate::core::ports::PlatformServices;
 
 /// Create the platform services implementation for the current OS.
 pub fn create_platform() -> Box<dyn PlatformServices> {

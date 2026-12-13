@@ -2,8 +2,8 @@ use crate::infrastructure::settings::Settings;
 use crate::user_interface::i18n::get_i18n;
 use eframe::egui;
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod ai_provider_tab;
 mod debugging_tab;
@@ -15,8 +15,8 @@ mod image_processing_tab;
 mod ocr_system_tab;
 mod performance_tuning_tab;
 mod text_cleaning_tab;
-mod translation_style_tab;
 mod translation_history_tab;
+mod translation_style_tab;
 
 use ai_provider_tab::render_tab_ai_provider;
 use debugging_tab::render_tab_debugging;
@@ -122,7 +122,9 @@ pub fn show_settings_window(
     settings_arc: Arc<Mutex<Settings>>,
     ctrl: &crate::core::usecases::settings_controller::SettingsController,
     model_arc: Arc<Mutex<crate::core::region_slot_state::AppModel>>,
-    download_trigger_tx: std::sync::mpsc::Sender<crate::user_interface::application_services::ModelDownloadRequest>,
+    download_trigger_tx: std::sync::mpsc::Sender<
+        crate::user_interface::application_services::ModelDownloadRequest,
+    >,
     viewport_data: SettingsViewportData<'_>,
     settings_sync_pending: Arc<std::sync::atomic::AtomicBool>,
 ) -> SettingsWindowResponse {
@@ -135,18 +137,28 @@ pub fn show_settings_window(
     let sync_flag = settings_sync_pending.clone();
 
     // Extract the pristine captured frame from the first active slot that has one
-    let sample_frame = viewport_data.slots_runtime
+    let sample_frame = viewport_data
+        .slots_runtime
         .iter()
         .find_map(|slot| slot.last_frame.lock().clone());
 
-    let previews: Vec<String> = model_inner.lock().slots.iter().map(|slot| slot.pending_text.clone()).collect();
-    let debug_infos: Vec<SlotDebugInfo> = viewport_data.slots_runtime
+    let previews: Vec<String> = model_inner
+        .lock()
+        .slots
+        .iter()
+        .map(|slot| slot.pending_text.clone())
+        .collect();
+    let debug_infos: Vec<SlotDebugInfo> = viewport_data
+        .slots_runtime
         .iter()
         .enumerate()
         .map(|(index, slot)| SlotDebugInfo {
             status: slot.status.clone(),
-            ocr_text: previews.get(index).filter(|text| !text.trim().is_empty())
-                .cloned().unwrap_or_else(|| slot.last_stable_ocr_text.clone()),
+            ocr_text: previews
+                .get(index)
+                .filter(|text| !text.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| slot.last_stable_ocr_text.clone()),
             identical_frames: slot.identical_frames_count,
             ocr_lines_count: slot.persistent_ocr_lines.lock().len(),
             trans_lines_count: slot.persistent_trans_lines.lock().len(),
@@ -156,10 +168,14 @@ pub fn show_settings_window(
         .collect();
     let cache_counts = viewport_data.cache_counts;
     let graphics_runtime = viewport_data.graphics_runtime;
-    let inpaint_slots: Vec<InpaintSlotHandles> = viewport_data.slots_runtime.iter().map(|runtime| InpaintSlotHandles {
-        state: runtime.adaptive_inpaint.clone(),
-        frame: runtime.last_frame.clone(),
-    }).collect();
+    let inpaint_slots: Vec<InpaintSlotHandles> = viewport_data
+        .slots_runtime
+        .iter()
+        .map(|runtime| InpaintSlotHandles {
+            state: runtime.adaptive_inpaint.clone(),
+            frame: runtime.last_frame.clone(),
+        })
+        .collect();
 
     let viewport_id = egui::ViewportId::from_hash_of("settings_viewport");
 
@@ -180,7 +196,7 @@ pub fn show_settings_window(
             #[cfg(target_os = "windows")]
             crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
             let download_progress = model_inner.lock().download_progress.clone();
-            
+
             if download_progress.is_downloading {
                 ctx.request_repaint_after(std::time::Duration::from_millis(80));
             }
@@ -252,9 +268,13 @@ pub fn show_settings_window(
                     SettingsTab::TranslationBehavior => {
                         render_tab_translation_behavior(ui, &mut settings, i18n)
                     }
-                    SettingsTab::Performance => {
-                        render_tab_performance(ui, &mut settings, i18n, cache_counts, &graphics_runtime)
-                    }
+                    SettingsTab::Performance => render_tab_performance(
+                        ui,
+                        &mut settings,
+                        i18n,
+                        cache_counts,
+                        &graphics_runtime,
+                    ),
                     SettingsTab::Ocr => render_tab_ocr(
                         ui,
                         &mut settings,
@@ -272,11 +292,19 @@ pub fn show_settings_window(
                         i18n,
                         sample_frame.as_ref(),
                     ),
-                    SettingsTab::CustomRules => {
-                        render_tab_custom_rules(ui, &mut settings, i18n)
+                    SettingsTab::CustomRules => render_tab_custom_rules(ui, &mut settings, i18n),
+                    SettingsTab::Overlay => render_tab_overlay(
+                        ui,
+                        &mut settings,
+                        i18n,
+                        &download_progress,
+                        &download_trigger_tx,
+                        &model_inner,
+                        &inpaint_slots,
+                    ),
+                    SettingsTab::Debugging => {
+                        render_tab_debugging(ui, &mut settings, &debug_infos, i18n)
                     }
-                    SettingsTab::Overlay => render_tab_overlay(ui, &mut settings, i18n, &download_progress, &download_trigger_tx, &model_inner, &inpaint_slots),
-                    SettingsTab::Debugging => render_tab_debugging(ui, &mut settings, &debug_infos, i18n),
                 });
 
                 // If any setting was actually modified, notify the main window to sync
@@ -286,8 +314,7 @@ pub fn show_settings_window(
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
                     let snapshot = model_inner.lock().clone();
                     crate::user_interface::application::request_child_viewport_repaints(
-                        ctx,
-                        &snapshot,
+                        ctx, &snapshot,
                     );
                 }
 

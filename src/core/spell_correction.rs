@@ -29,9 +29,7 @@ static SYMSPELL_ENGINE: LazyLock<SymSpell<AsciiStringStrategy>> = LazyLock::new(
         engine.load_dictionary_line(trimmed, 0, 1, " ");
     }
 
-    tracing::info!(
-        "SymSpell spell correction engine initialized with embedded English dictionary"
-    );
+    tracing::info!("SymSpell spell correction engine initialized with embedded English dictionary");
     engine
 });
 
@@ -126,7 +124,11 @@ mod tests {
         // More realistic OCR scenario: words split by extra spaces
         let result = correct_line("can you hel p me");
         // SymSpell should merge "hel p" back into a valid form
-        assert!(!result.contains("hel p"), "Expected 'hel p' to be corrected, got: {}", result);
+        assert!(
+            !result.contains("hel p"),
+            "Expected 'hel p' to be corrected, got: {}",
+            result
+        );
     }
 
     #[test]
@@ -146,10 +148,12 @@ mod tests {
     fn test_all_caps_preserved() {
         let result = correct_line("WHRE IS THE LVOE");
         // Should be corrected and returned in uppercase
-        assert!(result
-            .chars()
-            .filter(|c| c.is_alphabetic())
-            .all(|c| c.is_uppercase()));
+        assert!(
+            result
+                .chars()
+                .filter(|c| c.is_alphabetic())
+                .all(|c| c.is_uppercase())
+        );
     }
 
     #[test]

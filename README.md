@@ -143,6 +143,16 @@ models/
 
 The Hayai model file is `models/hayai/hayai-inpaint-nano.onnx`.
 
+## Project structure / โครงสร้างโปรเจกต์
+
+- `src/core/`: translation workflow, interfaces, settings types, and text processing.
+- `src/adapters/`: capture, OCR, translation provider, and inpainting implementations.
+- `src/infrastructure/`: settings and history persistence, model downloads, and OS services.
+- `src/user_interface/`: application windows, overlay rendering, and user controls.
+- `tests/`, `scripts/`, and `docs/`: test fixtures, build tooling, and release review notes.
+
+The application connects these pieces at startup; the core workflow receives services through interfaces. การเชื่อมต่อส่วนต่าง ๆ ทำที่จุดเริ่มต้นโปรแกรม โดย workflow ใน core รับบริการผ่าน interface
+
 <a id="build"></a>
 ## Build from source / สร้างจากซอร์ส
 

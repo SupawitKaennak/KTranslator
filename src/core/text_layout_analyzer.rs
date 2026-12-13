@@ -13,7 +13,7 @@ fn is_close(
     a: &OcrTextLine,
     b: &OcrTextLine,
     jp_merge_vertical: bool,
-    layout: &crate::infrastructure::settings::TextLayoutSettings,
+    layout: &crate::core::settings::TextLayoutSettings,
     manga: bool,
 ) -> bool {
     let char_size_a = get_char_size(a);
@@ -105,7 +105,8 @@ fn is_close(
         // Strict inline checking:
         // 1. Must NOT have any horizontal overlap (if they overlap in X, they are separate overlapping columns/bubbles).
         // 2. The horizontal gap must be less than the inline gap tolerance.
-        let close_horizontally = !has_x_overlap && x_gap > 0.0 && x_gap < char_size * layout.inline_x_gap;
+        let close_horizontally =
+            !has_x_overlap && x_gap > 0.0 && x_gap < char_size * layout.inline_x_gap;
 
         if has_y_overlap && close_horizontally {
             return true;
@@ -174,21 +175,36 @@ fn merge_text(lines: &[OcrTextLine]) -> String {
 /// nearby comment or a new paragraph merely because one pair of boxes is close.
 fn is_standalone_comment_metadata(text: &str) -> bool {
     let text = text.trim();
-    if text.starts_with('@') { return true; }
-    let remainder = text.trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '▼' | '▲' | ',' | '.'));
-    if remainder.len() == text.len() { return false; }
+    if text.starts_with('@') {
+        return true;
+    }
+    let remainder = text.trim_start_matches(|c: char| {
+        c.is_ascii_digit() || c.is_whitespace() || matches!(c, '▼' | '▲' | ',' | '.')
+    });
+    if remainder.len() == text.len() {
+        return false;
+    }
     let lower = remainder.to_ascii_lowercase();
     lower.starts_with("reply") || lower.starts_with("replies")
 }
 
-fn compatible_manga_paragraph(block: &OcrTextBlock, line: &OcrTextLine, jp_merge_vertical: bool) -> bool {
+fn compatible_manga_paragraph(
+    block: &OcrTextBlock,
+    line: &OcrTextLine,
+    jp_merge_vertical: bool,
+) -> bool {
     if is_standalone_comment_metadata(&line.text)
-        || block.lines.iter().any(|old| is_standalone_comment_metadata(&old.text))
+        || block
+            .lines
+            .iter()
+            .any(|old| is_standalone_comment_metadata(&old.text))
     {
         return false;
     }
     // Preserve the separate column/line rules for vertical Japanese text.
-    if jp_merge_vertical && (line.h > line.w * 1.2 || block.lines.iter().any(|old| old.h > old.w * 1.2)) {
+    if jp_merge_vertical
+        && (line.h > line.w * 1.2 || block.lines.iter().any(|old| old.h > old.w * 1.2))
+    {
         return true;
     }
     let mut sizes: Vec<f32> = block.lines.iter().map(get_char_size).collect();
@@ -202,20 +218,33 @@ fn compatible_manga_paragraph(block: &OcrTextBlock, line: &OcrTextLine, jp_merge
         let overlap_x = (old.x + old.w).min(line.x + line.w) - old.x.max(line.x);
         overlap_x > 0.0 && overlap_y > old.h.min(line.h) * 0.35
     });
-    if typical_size.max(candidate_size) > typical_size.min(candidate_size) * 1.4 && !overlaps_existing_row {
+    if typical_size.max(candidate_size) > typical_size.min(candidate_size) * 1.4
+        && !overlaps_existing_row
+    {
         return false;
     }
 
     // Compare baseline spacing with the already-established rhythm. Same-row
     // word fragments do not count as separate baselines.
-    let mut rows: Vec<f32> = block.lines.iter().map(|old| old.y).filter(|y| y.is_finite()).collect();
+    let mut rows: Vec<f32> = block
+        .lines
+        .iter()
+        .map(|old| old.y)
+        .filter(|y| y.is_finite())
+        .collect();
     rows.sort_by(f32::total_cmp);
-    let mut intervals: Vec<f32> = rows.windows(2).map(|pair| pair[1] - pair[0])
-        .filter(|gap| *gap >= typical_size * 0.3).collect();
+    let mut intervals: Vec<f32> = rows
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .filter(|gap| *gap >= typical_size * 0.3)
+        .collect();
     if !intervals.is_empty() {
         intervals.sort_by(f32::total_cmp);
         let typical_interval = intervals[intervals.len() / 2];
-        let nearest = rows.iter().map(|y| (line.y - y).abs()).fold(f32::INFINITY, f32::min);
+        let nearest = rows
+            .iter()
+            .map(|y| (line.y - y).abs())
+            .fold(f32::INFINITY, f32::min);
         if nearest > (typical_interval * 1.5).max(typical_size * 0.8) {
             return false;
         }
@@ -227,7 +256,7 @@ pub fn build_blocks(
     lines: Vec<OcrTextLine>,
     smart_merge: bool,
     jp_merge_vertical: bool,
-    layout: &crate::infrastructure::settings::TextLayoutSettings,
+    layout: &crate::core::settings::TextLayoutSettings,
 ) -> Vec<OcrTextBlock> {
     build_blocks_inner(lines, smart_merge, jp_merge_vertical, layout, false)
 }
@@ -236,17 +265,27 @@ pub fn build_manga_blocks(
     lines: Vec<OcrTextLine>,
     smart_merge: bool,
     jp_merge_vertical: bool,
-    layout: &crate::infrastructure::settings::TextLayoutSettings,
+    layout: &crate::core::settings::TextLayoutSettings,
 ) -> Vec<OcrTextBlock> {
-    let has_japanese = lines.iter().any(|line| line.text.chars().any(|c| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff)));
-    build_blocks_inner(lines, smart_merge, jp_merge_vertical || has_japanese, layout, true)
+    let has_japanese = lines.iter().any(|line| {
+        line.text
+            .chars()
+            .any(|c| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff))
+    });
+    build_blocks_inner(
+        lines,
+        smart_merge,
+        jp_merge_vertical || has_japanese,
+        layout,
+        true,
+    )
 }
 
 fn build_blocks_inner(
     lines: Vec<OcrTextLine>,
     smart_merge: bool,
     jp_merge_vertical: bool,
-    layout: &crate::infrastructure::settings::TextLayoutSettings,
+    layout: &crate::core::settings::TextLayoutSettings,
     manga: bool,
 ) -> Vec<OcrTextBlock> {
     if lines.is_empty() {
@@ -283,14 +322,23 @@ fn build_blocks_inner(
             });
             let min_x = block.lines.iter().map(|l| l.x).fold(line.x, f32::min);
             let min_y = block.lines.iter().map(|l| l.y).fold(line.y, f32::min);
-            let max_x = block.lines.iter().map(|l| l.x + l.w).fold(line.x + line.w, f32::max);
-            let max_y = block.lines.iter().map(|l| l.y + l.h).fold(line.y + line.h, f32::max);
-            let compact = max_x - min_x <= char_size * 12.0 && max_y - min_y <= char_size * 24.0;
-            let compatible_paragraph = !manga || compatible_manga_paragraph(block, &line, jp_merge_vertical);
-            if (!manga || (compatible_scale && compact && compatible_paragraph)) && block
+            let max_x = block
                 .lines
                 .iter()
-                .any(|existing_line| is_close(&line, existing_line, jp_merge_vertical, layout, manga))
+                .map(|l| l.x + l.w)
+                .fold(line.x + line.w, f32::max);
+            let max_y = block
+                .lines
+                .iter()
+                .map(|l| l.y + l.h)
+                .fold(line.y + line.h, f32::max);
+            let compact = max_x - min_x <= char_size * 12.0 && max_y - min_y <= char_size * 24.0;
+            let compatible_paragraph =
+                !manga || compatible_manga_paragraph(block, &line, jp_merge_vertical);
+            if (!manga || (compatible_scale && compact && compatible_paragraph))
+                && block.lines.iter().any(|existing_line| {
+                    is_close(&line, existing_line, jp_merge_vertical, layout, manga)
+                })
             {
                 matched_idx = Some(i);
                 break;
@@ -316,7 +364,13 @@ fn build_blocks_inner(
             sum / block.lines.len() as f32
         };
         let band_size = (avg_char_size * 0.5).max(1.0);
-        let is_vertical = block.lines.iter().filter(|line| line.h > line.w * 1.2).count() * 2 > block.lines.len();
+        let is_vertical = block
+            .lines
+            .iter()
+            .filter(|line| line.h > line.w * 1.2)
+            .count()
+            * 2
+            > block.lines.len();
 
         block.lines.sort_by(|a, b| {
             if is_vertical {
@@ -346,25 +400,61 @@ fn build_blocks_inner(
     }
 
     // Sort blocks by reading order to preserve dialogue flow
-    let mut block_heights: Vec<f32> = blocks.iter().filter_map(|block| {
-        let top = block.lines.iter().map(|l| l.y).fold(f32::INFINITY, f32::min);
-        let bottom = block.lines.iter().map(|l| l.y + l.h).fold(f32::NEG_INFINITY, f32::max);
-        let height = bottom - top;
-        (height.is_finite() && height > 0.0).then_some(height)
-    }).collect();
+    let mut block_heights: Vec<f32> = blocks
+        .iter()
+        .filter_map(|block| {
+            let top = block
+                .lines
+                .iter()
+                .map(|l| l.y)
+                .fold(f32::INFINITY, f32::min);
+            let bottom = block
+                .lines
+                .iter()
+                .map(|l| l.y + l.h)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let height = bottom - top;
+            (height.is_finite() && height > 0.0).then_some(height)
+        })
+        .collect();
     block_heights.sort_by(f32::total_cmp);
-    let band_size = (block_heights.get(block_heights.len() / 2).copied().unwrap_or(12.5) * 0.4).max(5.0);
+    let band_size = (block_heights
+        .get(block_heights.len() / 2)
+        .copied()
+        .unwrap_or(12.5)
+        * 0.4)
+        .max(5.0);
     blocks.sort_by(|a, b| {
         let (a_x1, a_y1, _a_x2, _a_y2) = a.lines.iter().fold(
-            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
             |(min_x, min_y, max_x, max_y), l| {
-                (min_x.min(l.x), min_y.min(l.y), max_x.max(l.x + l.w), max_y.max(l.y + l.h))
+                (
+                    min_x.min(l.x),
+                    min_y.min(l.y),
+                    max_x.max(l.x + l.w),
+                    max_y.max(l.y + l.h),
+                )
             },
         );
         let (b_x1, b_y1, _b_x2, _b_y2) = b.lines.iter().fold(
-            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
             |(min_x, min_y, max_x, max_y), l| {
-                (min_x.min(l.x), min_y.min(l.y), max_x.max(l.x + l.w), max_y.max(l.y + l.h))
+                (
+                    min_x.min(l.x),
+                    min_y.min(l.y),
+                    max_x.max(l.x + l.w),
+                    max_y.max(l.y + l.h),
+                )
             },
         );
 
@@ -411,7 +501,7 @@ mod tests {
     fn test_is_close_horizontal_stack() {
         let a = create_line("Hello", 10.0, 10.0, 80.0, 15.0);
         let b = create_line("World", 12.0, 28.0, 80.0, 15.0); // Stacked vertically below 'a'
-        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let layout = crate::core::settings::TextLayoutSettings::default();
 
         // Should be close because they overlap horizontally and have small vertical gap
         assert!(is_close(&a, &b, false, &layout, false));
@@ -420,8 +510,8 @@ mod tests {
     #[test]
     fn test_is_close_vertical_cjk() {
         let a = create_line("こ", 100.0, 10.0, 20.0, 80.0); // Vertical column 1
-        let b = create_line("れ", 82.0, 12.0, 20.0, 80.0);  // Vertical column 2 (adjacent column to the left)
-        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let b = create_line("れ", 82.0, 12.0, 20.0, 80.0); // Vertical column 2 (adjacent column to the left)
+        let layout = crate::core::settings::TextLayoutSettings::default();
 
         // Should be close in vertical context
         assert!(is_close(&a, &b, true, &layout, false));
@@ -460,7 +550,7 @@ mod tests {
             create_line("Line 1", 10.0, 10.0, 100.0, 15.0),
             create_line("Line 2", 10.0, 50.0, 100.0, 15.0),
         ];
-        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let layout = crate::core::settings::TextLayoutSettings::default();
         let blocks = build_blocks(lines, false, false, &layout);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].source_text, "Line 1");
@@ -473,7 +563,7 @@ mod tests {
             create_line("Line 1", 10.0, 10.0, 100.0, 15.0),
             create_line("Line 2", 12.0, 22.0, 100.0, 15.0), // Close to Line 1
         ];
-        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let layout = crate::core::settings::TextLayoutSettings::default();
         let blocks = build_blocks(lines, true, false, &layout);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].source_text, "Line 1 Line 2");
@@ -487,7 +577,7 @@ mod tests {
         a.bubble_idx = Some(0);
         b.bubble_idx = Some(0);
         c.bubble_idx = Some(1);
-        let layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let layout = crate::core::settings::TextLayoutSettings::default();
         let blocks = build_manga_blocks(vec![c, b, a], true, false, &layout);
         assert_eq!(blocks.len(), 2);
         let joined = blocks.iter().find(|block| block.lines.len() == 2).unwrap();
@@ -502,7 +592,12 @@ mod tests {
             create_line("です", 76.0, 12.0, 20.0, 78.0),
             create_line("別です", 300.0, 10.0, 20.0, 90.0),
         ];
-        let blocks = build_manga_blocks(lines, true, false, &crate::infrastructure::settings::TextLayoutSettings::default());
+        let blocks = build_manga_blocks(
+            lines,
+            true,
+            false,
+            &crate::core::settings::TextLayoutSettings::default(),
+        );
         assert_eq!(blocks.len(), 2);
         assert!(blocks.iter().any(|b| b.source_text == "これです"));
         assert!(blocks.iter().any(|b| b.source_text == "別です"));
@@ -562,17 +657,33 @@ mod tests {
             create_line("first", 10.0, 10.0, 100.0, 15.0),
             create_line("second", 10.0, 26.0, 100.0, 15.0),
         ];
-        let mut layout = crate::infrastructure::settings::TextLayoutSettings::default();
+        let mut layout = crate::core::settings::TextLayoutSettings::default();
         for gap in [0.0, 5.0] {
             layout.merge_y_gap = gap;
             let blocks = build_manga_blocks(lines.clone(), false, false, &layout);
-            assert_eq!(blocks.len(), 2, "disabled merge must ignore distance settings");
+            assert_eq!(
+                blocks.len(),
+                2,
+                "disabled merge must ignore distance settings"
+            );
         }
         layout.merge_y_gap = 0.6;
-        assert_eq!(build_manga_blocks(lines.clone(), true, false, &layout).len(), 1);
-        let in_bubble: Vec<_> = lines.into_iter().map(|mut line| { line.bubble_idx = Some(0); line }).collect();
+        assert_eq!(
+            build_manga_blocks(lines.clone(), true, false, &layout).len(),
+            1
+        );
+        let in_bubble: Vec<_> = lines
+            .into_iter()
+            .map(|mut line| {
+                line.bubble_idx = Some(0);
+                line
+            })
+            .collect();
         layout.merge_y_gap = 0.0;
-        assert_eq!(build_manga_blocks(in_bubble.clone(), false, false, &layout).len(), 2);
+        assert_eq!(
+            build_manga_blocks(in_bubble.clone(), false, false, &layout).len(),
+            2
+        );
         assert_eq!(build_manga_blocks(in_bubble, true, false, &layout).len(), 1);
     }
 }

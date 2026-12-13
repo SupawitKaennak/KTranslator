@@ -21,7 +21,11 @@ impl OnnxEngine {
             model_path.as_ref(),
             gpu_backend,
             intra_threads.max(1),
-            if vram_limit_mb == 0 { "unlimited".to_string() } else { vram_limit_mb.to_string() },
+            if vram_limit_mb == 0 {
+                "unlimited".to_string()
+            } else {
+                vram_limit_mb.to_string()
+            },
         );
 
         // Use the same process-wide environment as PaddleOCR, whichever engine starts first.
@@ -58,7 +62,9 @@ impl OnnxEngine {
 #[cfg(test)]
 mod tests {
     use super::OnnxEngine;
-    use crate::adapters::ocr::{builtin_paddle_ocr_adapter::BuiltinPaddleOcr, manga_ocr_onnx_adapter::OnnxMangaRecognizer};
+    use crate::adapters::ocr::{
+        builtin_paddle_ocr_adapter::BuiltinPaddleOcr, manga_ocr_onnx_adapter::OnnxMangaRecognizer,
+    };
     use crate::core::ports::{FrameRgba, OcrEngine};
     use crate::infrastructure::settings::{GpuBackend, PpocrModelSuite};
     use std::sync::Arc;
@@ -66,15 +72,32 @@ mod tests {
     #[test]
     fn direct_onnx_and_paddle_share_the_environment() {
         // A missing model still initializes the environment, without requiring model files.
-        assert!(OnnxEngine::create_session("target/nonexistent-test-model.onnx", GpuBackend::Cpu, 0, 1).is_err());
+        assert!(
+            OnnxEngine::create_session("target/nonexistent-test-model.onnx", GpuBackend::Cpu, 0, 1)
+                .is_err()
+        );
         assert!(oar_ocr::core::inference::initialize_ort_environment().is_ok());
     }
 
     fn run_engines(paddle_first: bool) {
-        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
-        let paddle = BuiltinPaddleOcr::new("target/release/models/ppocr".into(), PpocrModelSuite::CnEnMobile, GpuBackend::Cpu, 0, 2);
-        let manga = OnnxMangaRecognizer::new("target/release/models/manga-ocr", GpuBackend::Cpu, 0, 2);
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png")
+            .unwrap()
+            .crop_imm(100, 900, 180, 200)
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let paddle = BuiltinPaddleOcr::new(
+            "target/release/models/ppocr".into(),
+            PpocrModelSuite::CnEnMobile,
+            GpuBackend::Cpu,
+            0,
+            2,
+        );
+        let manga =
+            OnnxMangaRecognizer::new("target/release/models/manga-ocr", GpuBackend::Cpu, 0, 2);
         let engines: [&dyn OcrEngine; 3] = if paddle_first {
             [&paddle, &manga, &paddle]
         } else {

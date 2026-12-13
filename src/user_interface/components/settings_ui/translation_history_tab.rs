@@ -1,8 +1,8 @@
+use super::dictionary_rules_tab::TransferNotice;
 use crate::infrastructure::settings::Settings;
 use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
-use super::dictionary_rules_tab::TransferNotice;
 
 #[derive(Default)]
 struct HistoryTransferState {
@@ -61,7 +61,9 @@ fn render_history_transfer(
                     Some(TransferNotice::HistoryExported(count))
                 }
                 Ok(HistoryTransferResult::Imported(entries)) => {
-                    match crate::infrastructure::history_recorder::flush_pending().and_then(|()| history.lock().import(entries)) {
+                    match crate::infrastructure::history_recorder::flush_pending()
+                        .and_then(|()| history.lock().import(entries))
+                    {
                         Ok((added, skipped)) => {
                             if added > 0 {
                                 settings.translation_history_revision =
@@ -330,4 +332,3 @@ pub(super) fn render_translation_history(ui: &mut egui::Ui, settings: &mut Setti
             }
         });
 }
-

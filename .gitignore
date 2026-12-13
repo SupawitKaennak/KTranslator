@@ -6,14 +6,8 @@
 # Local settings (sensitive API keys)
 settings.json
 
-# AI Models (Large files - handled by in-app downloader)
-/models/manga-ocr/*
-!/models/manga-ocr/.gitkeep
-/models/ppocr/*
-!/models/ppocr/.gitkeep
-/models/lama/*
-/models/hayai/*
-/models/inpaint-text-mask/*
+# Downloaded AI models and their metadata
+/models/
 
 # Agent instructions and rules
 .agents/

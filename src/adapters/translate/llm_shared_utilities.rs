@@ -98,7 +98,14 @@ mod tests {
 
     #[test]
     fn glossary_goes_to_system_prompt_without_changing_source_segments() {
-        let prompt = build_prompt("first\nsecond", None, &LanguageTag("th".into()), None, None, "Hana -> ฮานะ");
+        let prompt = build_prompt(
+            "first\nsecond",
+            None,
+            &LanguageTag("th".into()),
+            None,
+            None,
+            "Hana -> ฮานะ",
+        );
         assert!(prompt.system.contains("Hana -> ฮานะ"));
         assert!(!prompt.user.contains("Hana -> ฮานะ"));
         assert!(prompt.user.contains("1. first") && prompt.user.contains("2. second"));

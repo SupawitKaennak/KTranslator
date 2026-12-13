@@ -26,8 +26,18 @@ pub fn sample_bg_colors(
         .collect()
 }
 
-fn sample_single(frame: &FrameRgba, line: &OcrTextLine, lines: &[OcrTextLine], fallback: [u8; 4]) -> [u8; 4] {
-    if ![line.x, line.y, line.w, line.h].iter().all(|v| v.is_finite()) || line.w <= 0.0 || line.h <= 0.0 {
+fn sample_single(
+    frame: &FrameRgba,
+    line: &OcrTextLine,
+    lines: &[OcrTextLine],
+    fallback: [u8; 4],
+) -> [u8; 4] {
+    if ![line.x, line.y, line.w, line.h]
+        .iter()
+        .all(|v| v.is_finite())
+        || line.w <= 0.0
+        || line.h <= 0.0
+    {
         return fallback;
     }
     let fw = frame.width.min(i32::MAX as u32) as i32;
@@ -36,24 +46,40 @@ fn sample_single(frame: &FrameRgba, line: &OcrTextLine, lines: &[OcrTextLine], f
     let by = line.y.round() as i32;
     let bw = line.w.round() as i32;
     let bh = line.h.round() as i32;
-    if bw <= 0 || bh <= 0 { return fallback; }
+    if bw <= 0 || bh <= 0 {
+        return fallback;
+    }
     let mut samples = Vec::new();
     let mut unoccluded = Vec::new();
-    let nearby: Vec<_> = lines.iter().filter(|other| {
-        other.x.is_finite() && other.y.is_finite() && other.w.is_finite() && other.h.is_finite() &&
-        other.w > 0.0 && other.h > 0.0 &&
-        other.x <= line.x + line.w + 6.0 && other.x + other.w >= line.x - 6.0 &&
-        other.y <= line.y + line.h + 6.0 && other.y + other.h >= line.y - 6.0
-    }).collect();
+    let nearby: Vec<_> = lines
+        .iter()
+        .filter(|other| {
+            other.x.is_finite()
+                && other.y.is_finite()
+                && other.w.is_finite()
+                && other.h.is_finite()
+                && other.w > 0.0
+                && other.h > 0.0
+                && other.x <= line.x + line.w + 6.0
+                && other.x + other.w >= line.x - 6.0
+                && other.y <= line.y + line.h + 6.0
+                && other.y + other.h >= line.y - 6.0
+        })
+        .collect();
     let mut add = |x: i32, y: i32| {
         if let Some(px) = get_pixel(frame, x, y, fw, fh) {
             samples.push(px);
             let over_text = nearby.iter().any(|other| {
-                other.w > 0.0 && other.h > 0.0 &&
-                (x as f32) >= other.x - 1.0 && (x as f32) < other.x + other.w + 1.0 &&
-                (y as f32) >= other.y - 1.0 && (y as f32) < other.y + other.h + 1.0
+                other.w > 0.0
+                    && other.h > 0.0
+                    && (x as f32) >= other.x - 1.0
+                    && (x as f32) < other.x + other.w + 1.0
+                    && (y as f32) >= other.y - 1.0
+                    && (y as f32) < other.y + other.h + 1.0
             });
-            if !over_text { unoccluded.push(px); }
+            if !over_text {
+                unoccluded.push(px);
+            }
         }
     };
     for i in 0..SAMPLES_PER_EDGE {
@@ -66,8 +92,14 @@ fn sample_single(frame: &FrameRgba, line: &OcrTextLine, lines: &[OcrTextLine], f
     }
     // Neighboring OCR lines often overlap the sampling ring. Avoid their
     // letters; if too few samples remain, use the robust median of the ring.
-    let candidates = if unoccluded.len() >= 8 { &unoccluded } else { &samples };
-    if candidates.is_empty() { return fallback; }
+    let candidates = if unoccluded.len() >= 8 {
+        &unoccluded
+    } else {
+        &samples
+    };
+    if candidates.is_empty() {
+        return fallback;
+    }
     let mut median = [0u8; 3];
     for channel in 0..3 {
         let mut values: Vec<_> = candidates.iter().map(|p| p[channel]).collect();
@@ -75,9 +107,14 @@ fn sample_single(frame: &FrameRgba, line: &OcrTextLine, lines: &[OcrTextLine], f
         median[channel] = values[values.len() / 2];
     }
     // Pick an observed pixel to avoid inventing an averaged grey or color.
-    let closest = candidates.iter().min_by_key(|p| {
-        (0..3).map(|c| (i32::from(p[c]) - i32::from(median[c])).abs()).sum::<i32>()
-    }).unwrap();
+    let closest = candidates
+        .iter()
+        .min_by_key(|p| {
+            (0..3)
+                .map(|c| (i32::from(p[c]) - i32::from(median[c])).abs())
+                .sum::<i32>()
+        })
+        .unwrap();
     [closest[0], closest[1], closest[2], 255]
 }
 
@@ -101,7 +138,12 @@ fn get_pixel(frame: &FrameRgba, x: i32, y: i32, fw: i32, fh: i32) -> Option<[u8;
     if idx + 3 >= frame.data.len() {
         return None;
     }
-    Some([frame.data[idx], frame.data[idx + 1], frame.data[idx + 2], frame.data[idx + 3]])
+    Some([
+        frame.data[idx],
+        frame.data[idx + 1],
+        frame.data[idx + 2],
+        frame.data[idx + 3],
+    ])
 }
 
 #[cfg(test)]
@@ -118,12 +160,31 @@ mod tests {
                 pixels[i..i + 3].fill(0);
             }
         }
-        let frame = FrameRgba { width: 100, height: 70, data: Arc::new(pixels) };
+        let frame = FrameRgba {
+            width: 100,
+            height: 70,
+            data: Arc::new(pixels),
+        };
         let lines = [
-            OcrTextLine { x: 30.0, y: 30.0, w: 40.0, h: 12.0, ..Default::default() },
-            OcrTextLine { x: 30.0, y: 23.0, w: 40.0, h: 5.0, ..Default::default() },
+            OcrTextLine {
+                x: 30.0,
+                y: 30.0,
+                w: 40.0,
+                h: 12.0,
+                ..Default::default()
+            },
+            OcrTextLine {
+                x: 30.0,
+                y: 23.0,
+                w: 40.0,
+                h: 5.0,
+                ..Default::default()
+            },
         ];
-        assert_eq!(sample_bg_colors(&frame, &lines, [20, 20, 20, 255])[0], [255, 255, 255, 255]);
+        assert_eq!(
+            sample_bg_colors(&frame, &lines, [20, 20, 20, 255])[0],
+            [255, 255, 255, 255]
+        );
     }
 
     #[test]
@@ -135,8 +196,18 @@ mod tests {
                 pixels[i..i + 3].fill(0);
             }
         }
-        let frame = FrameRgba { width: 50, height: 40, data: Arc::new(pixels) };
-        let line = OcrTextLine { x: 15.0, y: 12.0, w: 20.0, h: 12.0, ..Default::default() };
+        let frame = FrameRgba {
+            width: 50,
+            height: 40,
+            data: Arc::new(pixels),
+        };
+        let line = OcrTextLine {
+            x: 15.0,
+            y: 12.0,
+            w: 20.0,
+            h: 12.0,
+            ..Default::default()
+        };
         let color = sample_bg_colors(&frame, &[line], [127, 127, 127, 255])[0];
         assert!(color == [0, 0, 0, 255] || color == [255, 255, 255, 255]);
     }

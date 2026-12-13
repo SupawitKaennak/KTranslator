@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +77,9 @@ impl Translator for OpenAiTranslator {
         self.translate_with_guidance(text, source, target, context_hint, "")
     }
 
-    fn supports_glossary_guidance(&self) -> bool { true }
+    fn supports_glossary_guidance(&self) -> bool {
+        true
+    }
 
     fn translate_with_guidance(
         &self,
@@ -140,14 +142,16 @@ impl Translator for OpenAiTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "OpenAI API error {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: OpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse OpenAI API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 
@@ -161,11 +165,7 @@ impl Translator for OpenAiTranslator {
         Ok(translated)
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         if self.base_url.is_empty() {
             return Err(anyhow::anyhow!(
                 "Custom OpenAI Base URL is empty".to_string(),
@@ -211,14 +211,16 @@ impl Translator for OpenAiTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "OpenAI API error during OCR correction {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: OpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse OpenAI API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 

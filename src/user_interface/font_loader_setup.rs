@@ -1,8 +1,13 @@
-﻿use eframe::egui;
+use eframe::egui;
 use std::sync::Arc;
 
-fn read_local_font(path: &std::path::Path, executable_dir: Option<&std::path::Path>) -> Option<Vec<u8>> {
-    std::fs::read(path).ok().or_else(|| executable_dir.and_then(|dir| std::fs::read(dir.join(path)).ok()))
+fn read_local_font(
+    path: &std::path::Path,
+    executable_dir: Option<&std::path::Path>,
+) -> Option<Vec<u8>> {
+    std::fs::read(path)
+        .ok()
+        .or_else(|| executable_dir.and_then(|dir| std::fs::read(dir.join(path)).ok()))
 }
 
 /// Configures and loads all necessary fonts for multi-language support.
@@ -108,7 +113,10 @@ mod tests {
         let target = root.path().join(relative);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::write(&target, b"font bytes").unwrap();
-        assert_eq!(read_local_font(relative, Some(root.path())).unwrap(), b"font bytes");
+        assert_eq!(
+            read_local_font(relative, Some(root.path())).unwrap(),
+            b"font bytes"
+        );
         assert!(read_local_font(relative, None).is_none());
     }
 }

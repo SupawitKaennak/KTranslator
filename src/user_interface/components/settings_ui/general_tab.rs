@@ -64,8 +64,14 @@ pub fn render_tab_general(
     if ui.checkbox(&mut allow, i18n.allow_capture).changed() {
         settings.hide_from_capture = !allow;
     }
-    if !settings.hide_from_capture && settings.capture_method != crate::infrastructure::settings::CaptureMethod::Gdi {
-        ui.label(egui::RichText::new(i18n.capture_overlay_warning).small().color(ui.visuals().warn_fg_color));
+    if !settings.hide_from_capture
+        && settings.capture_method != crate::infrastructure::settings::CaptureMethod::Gdi
+    {
+        ui.label(
+            egui::RichText::new(i18n.capture_overlay_warning)
+                .small()
+                .color(ui.visuals().warn_fg_color),
+        );
     }
     if settings.capture_method == crate::infrastructure::settings::CaptureMethod::Wgc {
         ui.label(egui::RichText::new(i18n.capture_wgc_border).small().weak());
@@ -75,8 +81,19 @@ pub fn render_tab_general(
     ui.separator();
     ui.add_space(8.0);
     super::section_header(ui, i18n.tr("Privacy", "ความเป็นส่วนตัว"));
-    if ui.checkbox(&mut settings.history_recording_enabled, i18n.tr("Save new translations to local history", "บันทึกคำแปลใหม่ในประวัติบนเครื่อง")).changed() {
-        crate::infrastructure::history_recorder::set_recording_enabled(settings.history_recording_enabled);
+    if ui
+        .checkbox(
+            &mut settings.history_recording_enabled,
+            i18n.tr(
+                "Save new translations to local history",
+                "บันทึกคำแปลใหม่ในประวัติบนเครื่อง",
+            ),
+        )
+        .changed()
+    {
+        crate::infrastructure::history_recorder::set_recording_enabled(
+            settings.history_recording_enabled,
+        );
     }
     ui.small(i18n.tr(
         "OCR text and translations are stored locally for review. Turning this off stops new records; existing entries remain and approved entries can still be reused.",
@@ -130,8 +147,7 @@ pub fn render_tab_general(
 
     if ui
         .button(
-            egui::RichText::new(i18n.reset_defaults)
-                .color(egui::Color32::from_rgb(220, 80, 80)),
+            egui::RichText::new(i18n.reset_defaults).color(egui::Color32::from_rgb(220, 80, 80)),
         )
         .clicked()
     {

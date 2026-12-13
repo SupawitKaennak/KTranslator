@@ -17,7 +17,11 @@ impl DeeplTranslator {
     pub fn new(api_key: String, base_url: String) -> Result<Self> {
         let client =
             llm_shared_utilities::build_client(llm_shared_utilities::DEFAULT_TIMEOUT_SECS)?;
-        Ok(Self { client, api_key, base_url })
+        Ok(Self {
+            client,
+            api_key,
+            base_url,
+        })
     }
 
     fn get_endpoint(&self) -> String {
@@ -40,9 +44,7 @@ impl Translator for DeeplTranslator {
         _context_hint: Option<&str>,
     ) -> anyhow::Result<String> {
         if self.api_key.is_empty() {
-            return Err(anyhow::anyhow!(
-                "DeepL API key is empty".to_string(),
-            ));
+            return Err(anyhow::anyhow!("DeepL API key is empty".to_string(),));
         }
 
         let mut target_lang = target.0.to_uppercase();
@@ -56,17 +58,14 @@ impl Translator for DeeplTranslator {
             target_lang,
         };
 
-        let res = http_safety::sensitive_header(self
-            .client
-            .post(self.get_endpoint()), "authorization", &format!("DeepL-Auth-Key {}", self.api_key.trim()))?
-            .json(&req_body)
-            .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "DeepL request failed: {:?}",
-                    e.without_url()
-                ))
-            })?;
+        let res = http_safety::sensitive_header(
+            self.client.post(self.get_endpoint()),
+            "authorization",
+            &format!("DeepL-Auth-Key {}", self.api_key.trim()),
+        )?
+        .json(&req_body)
+        .send()
+        .map_err(|e| anyhow::anyhow!(format!("DeepL request failed: {:?}", e.without_url())))?;
 
         let status = res.status();
         let body_text = res.text().unwrap_or_default();
@@ -74,14 +73,16 @@ impl Translator for DeeplTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "DeepL API error {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: DeeplResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse DeepL API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 
@@ -94,11 +95,7 @@ impl Translator for DeeplTranslator {
         Ok(translated)
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         // DeepL cannot do OCR correction (it's not an LLM). We just return the original text.
         Ok(text.to_string())
     }

@@ -7,6 +7,48 @@ pub struct FrameRgba {
     pub data: std::sync::Arc<Vec<u8>>, // RGBA8
 }
 
+/// A detected speech-bubble region in source-frame coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BubbleRegion {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
+
+/// Detect speech-bubble regions without exposing a particular model to the pipeline.
+pub trait BubbleDetector: Send + Sync {
+    fn detect(&self, frame: &FrameRgba) -> anyhow::Result<Vec<BubbleRegion>>;
+}
+
+/// Operating-system services required by the translation workflow.
+pub trait PlatformServices: Send + Sync {
+    fn find_window_by_title(&self, title: &str) -> Option<isize>;
+    fn boost_process_priority(&self);
+    fn segment_thai(&self, text: &str, mode: crate::core::settings::ThaiSegmentationMode)
+    -> String;
+    fn set_window_capture_exclusion(&self, hwnd: isize, hide: bool);
+}
+
+/// Approved translation lookup and asynchronous history recording.
+pub trait TranslationHistory: Send + Sync {
+    fn recording_token(&self) -> Option<u64>;
+    fn approved(
+        &self,
+        source_lang: &str,
+        target_lang: &str,
+        sources: &[&str],
+    ) -> Option<Vec<Option<String>>>;
+    fn record(
+        &self,
+        token: Option<u64>,
+        source_lang: &str,
+        target_lang: &str,
+        pairs: &[(&str, &str)],
+        notify: Box<dyn FnOnce() + Send>,
+    ) -> anyhow::Result<()>;
+}
+
 /// One line of OCR-recognised text together with its bounding box in
 /// image-pixel coordinates (origin = top-left of the captured frame).
 /// Used by the positional overlay to render translated text at the same
@@ -26,24 +68,39 @@ pub struct OcrTextLine {
 impl OcrTextLine {
     /// Undo the deskew image's destination-to-source pixel mapping.
     pub fn undo_deskew(&mut self, radians: f32, width: u32, height: u32) {
-        if radians == 0.0 { return; }
+        if radians == 0.0 {
+            return;
+        }
         let center = [width as f32 / 2.0, height as f32 / 2.0];
         let (sin, cos) = radians.sin_cos();
         let mut points = self.quad.unwrap_or([
-            [self.x, self.y], [self.x + self.w, self.y],
-            [self.x + self.w, self.y + self.h], [self.x, self.y + self.h],
+            [self.x, self.y],
+            [self.x + self.w, self.y],
+            [self.x + self.w, self.y + self.h],
+            [self.x, self.y + self.h],
         ]);
         for point in &mut points {
             let dx = point[0] - center[0];
             let dy = point[1] - center[1];
-            *point = [cos * dx + sin * dy + center[0], -sin * dx + cos * dy + center[1]];
+            *point = [
+                cos * dx + sin * dy + center[0],
+                -sin * dx + cos * dy + center[1],
+            ];
         }
         let min_x = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
         let min_y = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-        let max_x = points.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
-        let max_y = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+        let max_x = points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let max_y = points
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max);
         (self.x, self.y, self.w, self.h) = (min_x, min_y, max_x - min_x, max_y - min_y);
-        if self.quad.is_some() { self.quad = Some(points); }
+        if self.quad.is_some() {
+            self.quad = Some(points);
+        }
     }
 
     /// Map OCR coordinates from a resized/cropped image to the source frame.
@@ -68,13 +125,19 @@ mod geometry_tests {
     #[test]
     fn deskew_boxes_return_to_source_before_crop_and_scale_remapping() {
         let mut line = OcrTextLine {
-            x: 60.0, y: 40.0, w: 10.0, h: 20.0,
+            x: 60.0,
+            y: 40.0,
+            w: 10.0,
+            h: 20.0,
             quad: Some([[60.0, 40.0], [70.0, 40.0], [70.0, 60.0], [60.0, 60.0]]),
             ..Default::default()
         };
         line.undo_deskew(std::f32::consts::FRAC_PI_2, 100, 100);
         line.remap(2.0, 2.0, 10.0, -5.0);
-        for (actual, expected) in [line.x, line.y, line.w, line.h].into_iter().zip([30.0, 10.0, 10.0, 5.0]) {
+        for (actual, expected) in [line.x, line.y, line.w, line.h]
+            .into_iter()
+            .zip([30.0, 10.0, 10.0, 5.0])
+        {
             assert!((actual - expected).abs() < 0.001);
         }
         let corners = line.quad.unwrap();
@@ -84,12 +147,20 @@ mod geometry_tests {
 
     #[test]
     fn remap_keeps_quad_aligned_with_crop_and_upscale() {
-        let mut line = OcrTextLine { x: 20.0, y: 40.0, w: 80.0, h: 40.0,
+        let mut line = OcrTextLine {
+            x: 20.0,
+            y: 40.0,
+            w: 80.0,
+            h: 40.0,
             quad: Some([[20.0, 40.0], [100.0, 40.0], [100.0, 80.0], [20.0, 80.0]]),
-            ..Default::default() };
+            ..Default::default()
+        };
         line.remap(2.0, 4.0, 3.0, 5.0);
         assert_eq!((line.x, line.y, line.w, line.h), (13.0, 15.0, 40.0, 10.0));
-        assert_eq!(line.quad.unwrap(), [[13.0, 15.0], [53.0, 15.0], [53.0, 25.0], [13.0, 25.0]]);
+        assert_eq!(
+            line.quad.unwrap(),
+            [[13.0, 15.0], [53.0, 15.0], [53.0, 25.0], [13.0, 25.0]]
+        );
     }
 }
 
@@ -145,34 +216,53 @@ pub trait Translator: Send + Sync {
 
     /// Optional separator suitable for passing distinct blocks through a
     /// provider that translates raw text without its own structured prompt.
-    fn batch_segment_separator(&self) -> Option<&'static str> { None }
+    fn batch_segment_separator(&self) -> Option<&'static str> {
+        None
+    }
 
     /// Maximum simultaneous individual requests, including after a failed batch.
     /// Providers opt in explicitly; the default preserves sequential behavior.
-    fn batch_retry_parallelism(&self) -> usize { 1 }
+    fn batch_retry_parallelism(&self) -> usize {
+        1
+    }
 
     /// Whether this provider can translate separate inputs in one request and
     /// return an ordered result for each, without embedding separators in text.
-    fn supports_separate_batch(&self) -> bool { false }
+    fn supports_separate_batch(&self) -> bool {
+        false
+    }
 
     /// None means the response could not be mapped safely and should be retried
     /// individually. Network errors must be returned instead of fanning out.
     fn translate_separate_batch(
-        &self, _segments: &[&str], _source: Option<&LanguageTag>, _target: &LanguageTag,
-        _context_hint: Option<&str>, _guidance: &str,
-    ) -> anyhow::Result<Option<Vec<String>>> { Ok(None) }
+        &self,
+        _segments: &[&str],
+        _source: Option<&LanguageTag>,
+        _target: &LanguageTag,
+        _context_hint: Option<&str>,
+        _guidance: &str,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        Ok(None)
+    }
 
     /// Providers may return `None` when a batch produces a confirmed empty
     /// response and should be retried as individual blocks.
     fn translate_batch_with_guidance(
-        &self, text: &str, source: Option<&LanguageTag>, target: &LanguageTag,
-        context_hint: Option<&str>, guidance: &str,
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+        guidance: &str,
     ) -> anyhow::Result<Option<String>> {
-        self.translate_with_guidance(text, source, target, context_hint, guidance).map(Some)
+        self.translate_with_guidance(text, source, target, context_hint, guidance)
+            .map(Some)
     }
 
     /// LLM providers can receive glossary instructions separately from source text.
-    fn supports_glossary_guidance(&self) -> bool { false }
+    fn supports_glossary_guidance(&self) -> bool {
+        false
+    }
 
     fn translate_with_guidance(
         &self,
@@ -190,5 +280,4 @@ pub trait Translator: Send + Sync {
     fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         Ok(text.to_string())
     }
-
 }

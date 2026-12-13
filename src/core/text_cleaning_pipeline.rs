@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::core::chinese_convert::convert_chinese;
-use crate::infrastructure::settings::TextProcessingSettings;
+use crate::core::settings::TextProcessingSettings;
 
 static FURIGANA_PAREN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[（(][\p{Hiragana}\p{Katakana}・ー\s]+[）)]").unwrap());
@@ -68,7 +68,7 @@ impl TextCleaner {
         if config.jp_remove_furigana {
             normalized = Self::strip_furigana(&normalized);
         }
-        if config.cn_conversion != crate::infrastructure::settings::ChineseConversionMode::None {
+        if config.cn_conversion != crate::core::settings::ChineseConversionMode::None {
             normalized = convert_chinese(&normalized, config.cn_conversion);
         }
         if config.th_zero_width_cleanup {
@@ -315,28 +315,39 @@ impl TextCleaner {
                 if token.len() >= 5 && alpha_count >= 4 {
                     let first_alpha = token.find(|c: char| c.is_ascii_alphabetic());
                     let last_alpha = token.rfind(|c: char| c.is_ascii_alphabetic());
-                    
+
                     if let (Some(start), Some(end)) = (first_alpha, last_alpha) {
                         let prefix = &token[..start];
                         let suffix = &token[end + 1..];
                         let core = &token[start..=end];
-                        
-                        let has_internal_punct = core.chars().any(|c| !c.is_ascii_alphabetic() && c != '\'');
-                        
+
+                        let has_internal_punct =
+                            core.chars().any(|c| !c.is_ascii_alphabetic() && c != '\'');
+
                         if !has_internal_punct {
-                            let is_all_upper = core.chars().filter(|c| c.is_ascii_alphabetic()).all(|c| c.is_ascii_uppercase());
+                            let is_all_upper = core
+                                .chars()
+                                .filter(|c| c.is_ascii_alphabetic())
+                                .all(|c| c.is_ascii_uppercase());
                             let lower = core.to_lowercase();
                             let parts = wordninja::DEFAULT_MODEL.split(&lower);
-                            
+
                             // Allow valid 1-letter English words like "a", "i", "o" and common contractions
-                            let all_parts_valid = parts.len() > 1 && parts.iter().all(|p| {
-                                p.len() >= 2 || matches!(p.as_ref(), "a" | "i" | "o" | "s" | "t" | "m" | "d")
-                            });
-                            
+                            let all_parts_valid = parts.len() > 1
+                                && parts.iter().all(|p| {
+                                    p.len() >= 2
+                                        || matches!(
+                                            p.as_ref(),
+                                            "a" | "i" | "o" | "s" | "t" | "m" | "d"
+                                        )
+                                });
+
                             if all_parts_valid {
                                 let mut joined = String::new();
                                 for p in parts {
-                                    if !joined.is_empty() { joined.push(' '); }
+                                    if !joined.is_empty() {
+                                        joined.push(' ');
+                                    }
                                     if is_all_upper {
                                         joined.push_str(&p.to_uppercase());
                                     } else {
@@ -353,7 +364,7 @@ impl TextCleaner {
                         }
                     }
                 }
-                
+
                 // Fallback for missing spaces after punctuation (e.g., "C.I.D.FOR?")
                 let mut fixed_token = String::new();
                 let chars: Vec<char> = token.chars().collect();
@@ -362,16 +373,19 @@ impl TextCleaner {
                     if i + 1 < chars.len() {
                         let c1 = chars[i];
                         let c2 = chars[i + 1];
-                        if (c1 == '.' || c1 == ',' || c1 == '?' || c1 == '!') && c2.is_ascii_alphabetic() {
+                        if (c1 == '.' || c1 == ',' || c1 == '?' || c1 == '!')
+                            && c2.is_ascii_alphabetic()
+                        {
                             // Check if it's an acronym like C.I.D. (where the next letter is followed by another dot)
-                            let is_acronym = c1 == '.' && i + 2 < chars.len() && chars[i + 2] == '.';
+                            let is_acronym =
+                                c1 == '.' && i + 2 < chars.len() && chars[i + 2] == '.';
                             if !is_acronym {
                                 fixed_token.push(' ');
                             }
                         }
                     }
                 }
-                
+
                 segmented_words.push(fixed_token);
             }
             s = segmented_words.join(" ");
@@ -412,11 +426,7 @@ impl TextCleaner {
             {
                 3
             } else if c.is_alphanumeric() {
-                if count >= 3 {
-                    1
-                } else {
-                    count
-                }
+                if count >= 3 { 1 } else { count }
             } else {
                 1
             };
@@ -499,7 +509,7 @@ mod tests {
         settings.jp_kana_normalization = true;
         assert_eq!(TextCleaner::clean("Ａ ｶﾞｯﾂ", &settings), "A ガッツ");
     }
-    use crate::infrastructure::settings::TextProcessingSettings;
+    use crate::core::settings::TextProcessingSettings;
 
     fn default_config() -> TextProcessingSettings {
         TextProcessingSettings::default()

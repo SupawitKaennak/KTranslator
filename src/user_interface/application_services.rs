@@ -5,8 +5,8 @@ use crate::core::types::{
 use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::PpocrModelSuite;
 use parking_lot::Mutex;
-use std::sync::{mpsc, Arc};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 
 /// Serializes asynchronous saves and rejects snapshots superseded by edits.
 #[derive(Default)]
@@ -17,12 +17,24 @@ pub struct SettingsSaveState {
 }
 
 impl SettingsSaveState {
-    pub fn mark_changed(&self) { self.revision.fetch_add(1, Ordering::AcqRel); }
-    pub fn revision(&self) -> u64 { self.revision.load(Ordering::Acquire) }
-    pub fn needs_save(&self) -> bool { self.saved.load(Ordering::Acquire) != self.revision() }
-    pub fn save_if_current(&self, revision: u64, save: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<bool> {
+    pub fn mark_changed(&self) {
+        self.revision.fetch_add(1, Ordering::AcqRel);
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    pub fn needs_save(&self) -> bool {
+        self.saved.load(Ordering::Acquire) != self.revision()
+    }
+    pub fn save_if_current(
+        &self,
+        revision: u64,
+        save: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<bool> {
         let _guard = self.gate.lock();
-        if self.revision() != revision { return Ok(false); }
+        if self.revision() != revision {
+            return Ok(false);
+        }
         save()?;
         self.saved.store(revision, Ordering::Release);
         Ok(true)
@@ -38,12 +50,20 @@ mod save_tests {
         state.mark_changed();
         let old = state.revision();
         state.mark_changed();
-        assert!(!state.save_if_current(old, || panic!("stale save ran")).unwrap());
+        assert!(
+            !state
+                .save_if_current(old, || panic!("stale save ran"))
+                .unwrap()
+        );
         assert!(state.needs_save());
         assert!(state.save_if_current(state.revision(), || Ok(())).unwrap());
         assert!(!state.needs_save());
         state.mark_changed();
-        assert!(state.save_if_current(state.revision(), || Err(anyhow::anyhow!("save failed"))).is_err());
+        assert!(
+            state
+                .save_if_current(state.revision(), || Err(anyhow::anyhow!("save failed")))
+                .is_err()
+        );
         assert!(state.needs_save());
     }
 }

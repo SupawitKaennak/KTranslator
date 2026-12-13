@@ -1,4 +1,4 @@
-﻿use crate::infrastructure::settings::{RegexRule, RegexRuleType};
+﻿use crate::core::settings::{RegexRule, RegexRuleType};
 use parking_lot::Mutex;
 use regex::Regex;
 use std::collections::HashMap;
@@ -112,7 +112,7 @@ impl RegexEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::settings::{RegexRule, RegexRuleType};
+    use crate::core::settings::{RegexRule, RegexRuleType};
 
     fn rule(rule_type: RegexRuleType, pattern: &str, replacement: &str) -> RegexRule {
         RegexRule {

@@ -24,10 +24,13 @@ impl AzureOpenAiTranslator {
     ) -> Result<Self> {
         let client =
             llm_shared_utilities::build_client(llm_shared_utilities::DEFAULT_TIMEOUT_SECS)?;
-        
+
         let base_url = base_url.trim_end_matches('/');
         // URL format: {base_url}/openai/deployments/{deployment_name}/chat/completions?api-version={api_version}
-        let endpoint = format!("{}/openai/deployments/{}/chat/completions?api-version={}", base_url, deployment_name, api_version);
+        let endpoint = format!(
+            "{}/openai/deployments/{}/chat/completions?api-version={}",
+            base_url, deployment_name, api_version
+        );
 
         Ok(Self {
             client,
@@ -49,7 +52,9 @@ impl Translator for AzureOpenAiTranslator {
         self.translate_with_guidance(text, source, target, context_hint, "")
     }
 
-    fn supports_glossary_guidance(&self) -> bool { true }
+    fn supports_glossary_guidance(&self) -> bool {
+        true
+    }
 
     fn translate_with_guidance(
         &self,
@@ -91,8 +96,14 @@ impl Translator for AzureOpenAiTranslator {
             max_tokens,
         };
 
-        let res = http_safety::sensitive_header(self.client.post(&self.endpoint), "api-key", self.api_key.trim())?
-            .json(&req_body).send().map_err(|e| {
+        let res = http_safety::sensitive_header(
+            self.client.post(&self.endpoint),
+            "api-key",
+            self.api_key.trim(),
+        )?
+        .json(&req_body)
+        .send()
+        .map_err(|e| {
             anyhow::anyhow!(format!(
                 "Azure OpenAI request failed: {:?}",
                 e.without_url()
@@ -105,14 +116,16 @@ impl Translator for AzureOpenAiTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "Azure OpenAI API error {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: AzureOpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse Azure OpenAI API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 
@@ -126,11 +139,7 @@ impl Translator for AzureOpenAiTranslator {
         Ok(translated)
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         if self.endpoint.is_empty() || self.api_key.is_empty() {
             return Err(anyhow::anyhow!(
                 "Azure OpenAI configuration is incomplete".to_string(),
@@ -155,8 +164,14 @@ impl Translator for AzureOpenAiTranslator {
             max_tokens,
         };
 
-        let res = http_safety::sensitive_header(self.client.post(&self.endpoint), "api-key", self.api_key.trim())?
-            .json(&req_body).send().map_err(|e| {
+        let res = http_safety::sensitive_header(
+            self.client.post(&self.endpoint),
+            "api-key",
+            self.api_key.trim(),
+        )?
+        .json(&req_body)
+        .send()
+        .map_err(|e| {
             anyhow::anyhow!(format!(
                 "Azure OpenAI request failed during OCR correction: {:?}",
                 e.without_url()
@@ -169,14 +184,16 @@ impl Translator for AzureOpenAiTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "Azure OpenAI API error during OCR correction {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: AzureOpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse Azure OpenAI API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 

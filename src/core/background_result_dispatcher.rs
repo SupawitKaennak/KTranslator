@@ -5,7 +5,7 @@ use crate::core::{
     region_slot_state::{AppModel, PendingStableResult, RegionSlot, SlotRuntimeState},
 };
 use parking_lot::Mutex;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 /// Tick interval for animation frames (e.g. scrolling text).
 const TICK_ANIMATION_MS: u64 = 50;
@@ -32,27 +32,64 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
-        settings: &crate::infrastructure::settings::Settings,
+        settings: &crate::core::settings::Settings,
     ) -> bool {
         let mut processed_any = false;
         while let Ok(message) = bg_rx.try_recv() {
             processed_any = true;
-            let Some(index) = slots_runtime.iter().position(|runtime| runtime.active_task == Some(message.task_id)) else {
+            let Some(index) = slots_runtime
+                .iter()
+                .position(|runtime| runtime.active_task == Some(message.task_id))
+            else {
                 continue;
             };
             let mut result = message.result;
             result.set_slot_idx(index);
             let (result_slot, version, is_status) = match &result {
-                BgResult::Done { slot_idx, language_version, .. }
-                | BgResult::Unchanged { slot_idx, language_version }
-                | BgResult::HashChanged { slot_idx, language_version, .. }
-                | BgResult::WaitingDebounce { slot_idx, language_version }
-                | BgResult::CacheHit { slot_idx, language_version, .. }
-                | BgResult::Error { slot_idx, language_version, .. } => (*slot_idx, *language_version, false),
-                BgResult::StatusUpdate { slot_idx, language_version, .. }
-                | BgResult::OcrPreview { slot_idx, language_version, .. } => (*slot_idx, *language_version, true),
+                BgResult::Done {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
+                | BgResult::Unchanged {
+                    slot_idx,
+                    language_version,
+                }
+                | BgResult::HashChanged {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
+                | BgResult::WaitingDebounce {
+                    slot_idx,
+                    language_version,
+                }
+                | BgResult::CacheHit {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
+                | BgResult::Error {
+                    slot_idx,
+                    language_version,
+                    ..
+                } => (*slot_idx, *language_version, false),
+                BgResult::StatusUpdate {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
+                | BgResult::OcrPreview {
+                    slot_idx,
+                    language_version,
+                    ..
+                } => (*slot_idx, *language_version, true),
             };
-            let current = model_arc.lock().slots.get(result_slot).map(|slot| slot.language_version);
+            let current = model_arc
+                .lock()
+                .slots
+                .get(result_slot)
+                .map(|slot| slot.language_version);
             if current != Some(version) {
                 if !is_status {
                     if let Some(runtime) = slots_runtime.get_mut(result_slot) {
@@ -100,7 +137,9 @@ impl ResultDispatcher {
                 BgResult::Unchanged { slot_idx, .. } => {
                     Self::handle_unchanged(model_arc, slots_runtime, settings, slot_idx);
                 }
-                BgResult::HashChanged { slot_idx, new_hash, .. } => {
+                BgResult::HashChanged {
+                    slot_idx, new_hash, ..
+                } => {
                     Self::handle_hash_changed(model_arc, slots_runtime, slot_idx, new_hash);
                 }
                 BgResult::WaitingDebounce { slot_idx, .. } => {
@@ -131,10 +170,14 @@ impl ResultDispatcher {
                     yolo_bubbles,
                     detected_source_lang,
                 ),
-                BgResult::StatusUpdate { slot_idx, phase, .. } => {
+                BgResult::StatusUpdate {
+                    slot_idx, phase, ..
+                } => {
                     Self::handle_status_update(slots_runtime, slot_idx, phase);
                 }
-                BgResult::OcrPreview { slot_idx, ocr_text, .. } => {
+                BgResult::OcrPreview {
+                    slot_idx, ocr_text, ..
+                } => {
                     if let Some(slot) = model_arc.lock().slots.get_mut(slot_idx) {
                         slot.pending_translation = !ocr_text.trim().is_empty();
                         slot.pending_text = ocr_text;
@@ -172,7 +215,8 @@ impl ResultDispatcher {
                 || (a.h - b.h).abs() > SCROLL_SHIFT_PX
                 || match (a.quad, b.quad) {
                     (Some(a), Some(b)) => a.iter().zip(b.iter()).any(|(a, b)| {
-                        (a[0] - b[0]).abs() > SCROLL_SHIFT_PX || (a[1] - b[1]).abs() > SCROLL_SHIFT_PX
+                        (a[0] - b[0]).abs() > SCROLL_SHIFT_PX
+                            || (a[1] - b[1]).abs() > SCROLL_SHIFT_PX
                     }),
                     (None, None) => false,
                     _ => true,
@@ -208,7 +252,7 @@ impl ResultDispatcher {
     fn apply_completed_translation(
         slot: &mut RegionSlot,
         runtime: &mut SlotRuntimeState,
-        settings: &crate::infrastructure::settings::Settings,
+        settings: &crate::core::settings::Settings,
         now: u64,
         ocr_text: String,
         translated: String,
@@ -276,7 +320,7 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
-        settings: &crate::infrastructure::settings::Settings,
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
         language_version: u32,
         ocr_text: String,
@@ -417,7 +461,7 @@ impl ResultDispatcher {
     fn handle_unchanged(
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
-        settings: &crate::infrastructure::settings::Settings,
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
     ) {
         let now = crate::core::utils::now_ms();
@@ -448,7 +492,8 @@ impl ResultDispatcher {
                             let pers_trans = runtime.persistent_translation.lock().clone();
                             if let Some(pt) = pers_trans {
                                 let pers_ocr = runtime.persistent_ocr_lines.lock().clone();
-                                let pers_trans_lines = runtime.persistent_trans_lines.lock().clone();
+                                let pers_trans_lines =
+                                    runtime.persistent_trans_lines.lock().clone();
                                 slot.last_translation = pt;
                                 slot.last_ocr_lines = pers_ocr;
                                 slot.last_trans_lines = pers_trans_lines;
@@ -514,7 +559,7 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
-        settings: &crate::infrastructure::settings::Settings,
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
         language_version: u32,
         ocr_text: String,
@@ -663,11 +708,14 @@ impl ResultDispatcher {
                 // Exponential backoff for unknown errors: 3s → 6s → 12s → … → 120s (cap)
                 let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
                 let delay_ms = (DEFAULT_ERROR_BASE_MS * multiplier).min(MAX_RETRY_DELAY_MS);
-                let first_line = err.detail.lines().next().unwrap_or(&err.detail).trim().to_string();
-                (
-                    delay_ms,
-                    format!("Region {}: {first_line}", slot_idx + 1),
-                )
+                let first_line = err
+                    .detail
+                    .lines()
+                    .next()
+                    .unwrap_or(&err.detail)
+                    .trim()
+                    .to_string();
+                (delay_ms, format!("Region {}: {first_line}", slot_idx + 1))
             };
 
             if let Some(old_err_id) = runtime.active_error_id.take() {
@@ -677,7 +725,9 @@ impl ResultDispatcher {
             runtime.active_error_id = Some(error_id);
 
             if language_version == slot.language_version {
-                slot.next_tick_at_ms = if err.kind == ProviderErrorKind::Billing { u64::MAX } else {
+                slot.next_tick_at_ms = if err.kind == ProviderErrorKind::Billing {
+                    u64::MAX
+                } else {
                     crate::core::utils::now_ms().saturating_add(retry_delay_ms)
                 };
             }
@@ -687,15 +737,15 @@ impl ResultDispatcher {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::provider_error::{is_billing_quota_error, provider_error_code};
     use super::*;
+    use crate::core::pipeline_execution_result::WorkerSender;
+    use crate::core::provider_error::{is_billing_quota_error, provider_error_code};
+    use crate::core::settings::Settings;
     use crate::core::{
         ports::OcrTextLine,
         region_slot_state::{AppModel, SlotRuntimeState},
         usecases::error_handler::ErrorHandler,
     };
-    use crate::infrastructure::settings::Settings;
-    use crate::core::pipeline_execution_result::WorkerSender;
 
     #[test]
     fn openai_quota_errors_are_not_misreported_as_temporary_rate_limits() {
@@ -730,8 +780,18 @@ mod tests {
 
     #[test]
     fn error_code_parser_handles_null_codes_without_exposing_provider_text() {
-        assert_eq!(provider_error_code(r#"OpenAI API error 429: {"error":{"code":null,"type":"insufficient_quota"}}"#).as_deref(), Some("insufficient_quota"));
-        assert_eq!(provider_error_code(r#"429 {"error":{"code":"bad private data","type":"other"}}"#).as_deref(), Some("other"));
+        assert_eq!(
+            provider_error_code(
+                r#"OpenAI API error 429: {"error":{"code":null,"type":"insufficient_quota"}}"#
+            )
+            .as_deref(),
+            Some("insufficient_quota")
+        );
+        assert_eq!(
+            provider_error_code(r#"429 {"error":{"code":"bad private data","type":"other"}}"#)
+                .as_deref(),
+            Some("other")
+        );
         assert_eq!(provider_error_code("HTTP 429 with no JSON"), None);
         assert!(is_billing_quota_error("project_spend_limit_exceeded"));
         assert!(!is_billing_quota_error("rate_limit_exceeded"));
@@ -755,12 +815,22 @@ mod tests {
         let errors = ErrorHandler::new();
         let settings = Settings::default();
 
-        tx.send(BgResult::OcrPreview { slot_idx: 0, language_version: 1, ocr_text: "stale".into() }).unwrap();
+        tx.send(BgResult::OcrPreview {
+            slot_idx: 0,
+            language_version: 1,
+            ocr_text: "stale".into(),
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
         assert!(model.lock().slots[0].pending_text.is_empty());
         assert_eq!(runtime[0].active_task, Some(7));
 
-        tx.send(BgResult::OcrPreview { slot_idx: 0, language_version: 2, ocr_text: "new".into() }).unwrap();
+        tx.send(BgResult::OcrPreview {
+            slot_idx: 0,
+            language_version: 2,
+            ocr_text: "new".into(),
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
         {
             let m = model.lock();
@@ -772,9 +842,18 @@ mod tests {
         assert!(runtime[0].busy);
         assert_eq!(runtime[0].active_task, Some(7));
 
-        tx.send(BgResult::Done { slot_idx: 0, language_version: 2, ocr_text: "new".into(),
-            translated: "new translation".into(), frame_hash: 42,
-            ocr_lines: vec![], trans_lines: vec!["new translation".into()], yolo_bubbles: vec![], detected_source_lang: None }).unwrap();
+        tx.send(BgResult::Done {
+            slot_idx: 0,
+            language_version: 2,
+            ocr_text: "new".into(),
+            translated: "new translation".into(),
+            frame_hash: 42,
+            ocr_lines: vec![],
+            trans_lines: vec!["new translation".into()],
+            yolo_bubbles: vec![],
+            detected_source_lang: None,
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &settings);
         let m = model.lock();
         assert!(m.slots[0].pending_text.is_empty());
@@ -795,7 +874,12 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let tx = WorkerSender::new(tx, 1);
         let errors = ErrorHandler::new();
-        tx.send(BgResult::Error { slot_idx: 0, language_version: 1, err: "old engine error".into() }).unwrap();
+        tx.send(BgResult::Error {
+            slot_idx: 0,
+            language_version: 1,
+            err: "old engine error".into(),
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(!runtime[0].busy);
         assert_eq!(runtime[0].error_streak, 0);
@@ -803,7 +887,11 @@ mod tests {
         runtime[0].busy = true;
         runtime[0].active_version = Some(2);
         runtime[0].active_task = Some(2);
-        tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 1 }).unwrap();
+        tx.send(BgResult::Unchanged {
+            slot_idx: 0,
+            language_version: 1,
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(runtime[0].busy);
         assert_eq!(runtime[0].active_version, Some(2));
@@ -820,12 +908,22 @@ mod tests {
         let errors = ErrorHandler::new();
         let old = WorkerSender::new(tx.clone(), 11);
         let current = WorkerSender::new(tx, 22);
-        old.send(BgResult::Error { slot_idx: 0, language_version: 0, err: "removed".into() }).unwrap();
+        old.send(BgResult::Error {
+            slot_idx: 0,
+            language_version: 0,
+            err: "removed".into(),
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(runtime[0].busy);
         assert_eq!(runtime[0].error_streak, 0);
         // The surviving worker was launched for index 1 before index 0 was removed.
-        current.send(BgResult::Unchanged { slot_idx: 1, language_version: 0 }).unwrap();
+        current
+            .send(BgResult::Unchanged {
+                slot_idx: 1,
+                language_version: 0,
+            })
+            .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(!runtime[0].busy);
         assert_eq!(runtime[0].active_task, None);
@@ -872,7 +970,11 @@ mod tests {
 
         // Frame 2 hits Unchanged -> promotes pending result immediately.
         runtime[0].active_task = Some(1);
-        tx.send(BgResult::Unchanged { slot_idx: 0, language_version: 0 }).unwrap();
+        tx.send(BgResult::Unchanged {
+            slot_idx: 0,
+            language_version: 0,
+        })
+        .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &err_handler, &settings);
 
         let m = model.lock();
@@ -923,12 +1025,48 @@ mod tests {
 
     #[test]
     fn has_layout_shifted_detects_second_line_or_bubble_movement() {
-        let l1 = OcrTextLine { text: "A".into(), x: 10.0, y: 10.0, w: 40.0, h: 20.0, ..Default::default() };
-        let l2 = OcrTextLine { text: "B".into(), x: 10.0, y: 40.0, w: 50.0, h: 20.0, ..Default::default() };
-        let l2_moved = OcrTextLine { text: "B".into(), x: 10.0, y: 55.0, w: 50.0, h: 20.0, ..Default::default() };
+        let l1 = OcrTextLine {
+            text: "A".into(),
+            x: 10.0,
+            y: 10.0,
+            w: 40.0,
+            h: 20.0,
+            ..Default::default()
+        };
+        let l2 = OcrTextLine {
+            text: "B".into(),
+            x: 10.0,
+            y: 40.0,
+            w: 50.0,
+            h: 20.0,
+            ..Default::default()
+        };
+        let l2_moved = OcrTextLine {
+            text: "B".into(),
+            x: 10.0,
+            y: 55.0,
+            w: 50.0,
+            h: 20.0,
+            ..Default::default()
+        };
 
-        assert!(!ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2.clone()], &[], &[]));
-        assert!(ResultDispatcher::has_layout_shifted(&[l1.clone(), l2.clone()], &[l1.clone(), l2_moved], &[], &[]));
-        assert!(ResultDispatcher::has_layout_shifted(std::slice::from_ref(&l1), std::slice::from_ref(&l1), &[], &[l2]));
+        assert!(!ResultDispatcher::has_layout_shifted(
+            &[l1.clone(), l2.clone()],
+            &[l1.clone(), l2.clone()],
+            &[],
+            &[]
+        ));
+        assert!(ResultDispatcher::has_layout_shifted(
+            &[l1.clone(), l2.clone()],
+            &[l1.clone(), l2_moved],
+            &[],
+            &[]
+        ));
+        assert!(ResultDispatcher::has_layout_shifted(
+            std::slice::from_ref(&l1),
+            std::slice::from_ref(&l1),
+            &[],
+            &[l2]
+        ));
     }
 }

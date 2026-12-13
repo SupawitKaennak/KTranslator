@@ -67,8 +67,8 @@ impl TranslatorFactory {
                 settings.deepl_api_key.clone(),
                 settings.deepl_base_url.clone(),
             )
-                .ok()
-                .map(|t| Arc::new(t) as Arc<dyn Translator + Send + Sync>),
+            .ok()
+            .map(|t| Arc::new(t) as Arc<dyn Translator + Send + Sync>),
             TranslationProvider::LmStudio => OpenAiTranslator::new(
                 settings.lm_studio_url.clone(),
                 "lm-studio".to_string(), // API key is often ignored but required by schema

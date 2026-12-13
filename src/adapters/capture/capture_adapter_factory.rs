@@ -79,19 +79,19 @@ mod tests {
     fn exercise_native_capture_on_screen(method: CaptureMethod, screen: screenshots::Screen) {
         use std::time::{Duration, Instant};
         use windows::{
-            core::w,
             Win32::{
                 Foundation::{COLORREF, HWND, RECT},
                 Graphics::Gdi::{
-                    CreateSolidBrush, DeleteObject, FillRect, GetDC, ReleaseDC, UpdateWindow,
-                    HGDIOBJ,
+                    CreateSolidBrush, DeleteObject, FillRect, GetDC, HGDIOBJ, ReleaseDC,
+                    UpdateWindow,
                 },
                 UI::WindowsAndMessaging::{
-                    CreateWindowExW, DestroyWindow, SetLayeredWindowAttributes, LWA_ALPHA,
+                    CreateWindowExW, DestroyWindow, LWA_ALPHA, SetLayeredWindowAttributes,
                     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
                     WS_VISIBLE,
                 },
             },
+            core::w,
         };
         struct TestWindow(HWND);
         impl Drop for TestWindow {
@@ -205,7 +205,7 @@ mod tests {
             paint(overlay.0, [230, 30, 70]);
             for (hide, expected) in [(false, [230, 30, 70]), (true, [25, 110, 220])] {
                 assert!(crate::infrastructure::win32::set_window_capture_exclusion(
-                    overlay.0 .0 as isize,
+                    overlay.0.0 as isize,
                     hide
                 ));
                 let deadline = Instant::now() + Duration::from_secs(4);

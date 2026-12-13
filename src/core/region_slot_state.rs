@@ -113,8 +113,8 @@ impl AppModel {
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::atomic::AtomicIsize;
 use std::sync::Arc;
+use std::sync::atomic::AtomicIsize;
 
 /// Translation result waiting for `stability_threshold_frames` identical checks before rendering.
 #[derive(Debug, Clone)]
@@ -150,7 +150,7 @@ pub struct SlotRuntimeState {
     pub frame_live_hwnd: Arc<AtomicIsize>,
     /// Track language changes to invalidate caches
     pub last_langs: (Option<String>, String),
-    pub last_ppocr_model: Option<crate::infrastructure::settings::PpocrModelSuite>,
+    pub last_ppocr_model: Option<crate::core::settings::PpocrModelSuite>,
     /// Time when the screen first became unstable.
     /// Used to force a translation if it never settles (e.g. in games).
     pub first_unstable_at: u64,
@@ -194,7 +194,9 @@ impl SlotRuntimeState {
             last_ppocr_model: None,
             first_unstable_at: 0,
             last_frame: Arc::new(Mutex::new(None)),
-            adaptive_inpaint: Arc::new(Mutex::new(crate::core::usecases::adaptive_inpaint::AdaptiveState::default())),
+            adaptive_inpaint: Arc::new(Mutex::new(
+                crate::core::usecases::adaptive_inpaint::AdaptiveState::default(),
+            )),
             last_stable_ocr_text: String::new(),
             identical_frames_count: 0,
             pending_result: None,

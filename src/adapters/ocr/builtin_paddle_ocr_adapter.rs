@@ -158,16 +158,20 @@ impl BuiltinPaddleOcr {
             max_side_len: Some(4000),
             ..Default::default()
         };
-        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(det_str.as_str(), rec_str.as_str(), dict_str.as_str())
-            .ort_session(ort_config)
-            .text_detection_config(detector_config)
-            .build()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "Failed to initialize Built-in PaddleOCR pipeline: {}",
-                    e
-                ))
-            })?;
+        let pipeline = oar_ocr::oarocr::OAROCRBuilder::new(
+            det_str.as_str(),
+            rec_str.as_str(),
+            dict_str.as_str(),
+        )
+        .ort_session(ort_config)
+        .text_detection_config(detector_config)
+        .build()
+        .map_err(|e| {
+            anyhow::anyhow!(format!(
+                "Failed to initialize Built-in PaddleOCR pipeline: {}",
+                e
+            ))
+        })?;
 
         *guard = Some(pipeline);
         tracing::info!(
@@ -205,9 +209,7 @@ impl OcrEngine for BuiltinPaddleOcr {
             frame.height,
             rgb_data,
         )
-        .ok_or_else(|| {
-            anyhow::anyhow!("Failed to construct high-speed RGB buffer".to_string())
-        })?;
+        .ok_or_else(|| anyhow::anyhow!("Failed to construct high-speed RGB buffer".to_string()))?;
 
         let prep_duration = start_time.elapsed();
         let queue_start = std::time::Instant::now();
@@ -219,9 +221,9 @@ impl OcrEngine for BuiltinPaddleOcr {
             anyhow::anyhow!("BuiltinPaddleOcr pipeline not initialized".to_string())
         })?;
         let infer_start = std::time::Instant::now();
-        let results = pipeline.predict(vec![rgb_img]).map_err(|e| {
-            anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e))
-        })?;
+        let results = pipeline
+            .predict(vec![rgb_img])
+            .map_err(|e| anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e)))?;
 
         let infer_duration = infer_start.elapsed();
 
@@ -241,7 +243,8 @@ impl OcrEngine for BuiltinPaddleOcr {
                 let min_y = bbox.y_min();
                 let max_x = bbox.x_max();
                 let max_y = bbox.y_max();
-                let quad = ordered_text_quad(&bbox.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
+                let quad =
+                    ordered_text_quad(&bbox.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
 
                 out.push(OcrTextLine {
                     text,
@@ -270,11 +273,17 @@ impl OcrEngine for BuiltinPaddleOcr {
 }
 
 fn ordered_text_quad(points: &[[f32; 2]]) -> Option<[[f32; 2]; 4]> {
-    if points.len() != 4 || points.iter().flatten().any(|v| !v.is_finite()) { return None; }
+    if points.len() != 4 || points.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
     let mut sorted = [points[0], points[1], points[2], points[3]];
     sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    if sorted[0][1] > sorted[1][1] { sorted.swap(0, 1); }
-    if sorted[2][1] > sorted[3][1] { sorted.swap(2, 3); }
+    if sorted[0][1] > sorted[1][1] {
+        sorted.swap(0, 1);
+    }
+    if sorted[2][1] > sorted[3][1] {
+        sorted.swap(2, 3);
+    }
     Some([sorted[0], sorted[2], sorted[3], sorted[1]])
 }
 
@@ -285,44 +294,118 @@ mod model_validation_tests {
     #[test]
     #[ignore = "requires the reported screenshot in KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]
     fn reported_screenshot_grouping_keeps_comments_separate() {
-        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode, TextLayoutSettings};
         use crate::core::ports::OcrEngine;
-        let path = std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        use crate::infrastructure::settings::{
+            ImageProcessingSettings, TextDetectorMode, TextLayoutSettings,
+        };
+        let path =
+            std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
         let image = image::open(path).unwrap().to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
         let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
-            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
-            crate::infrastructure::settings::GpuBackend::DirectMl, 0, 4,
+            "target/ocr-model-check/models".into(),
+            PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::DirectMl,
+            0,
+            4,
         ));
-        let settings = ImageProcessingSettings { grayscale: true, resize_scale: 4.0, ..Default::default() };
+        let settings = ImageProcessingSettings {
+            grayscale: true,
+            resize_scale: 4.0,
+            ..Default::default()
+        };
         let (groups, _, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
-            &frame, &engine, None, None, TextDetectorMode::None, &settings, false,
-        ).unwrap();
+            &frame,
+            &engine,
+            None,
+            None,
+            TextDetectorMode::None,
+            &settings,
+            false,
+        )
+        .unwrap();
         let lines: Vec<_> = groups.into_iter().flatten().collect();
-        eprintln!("fixture={}x{} detected={}", frame.width, frame.height, lines.len());
+        eprintln!(
+            "fixture={}x{} detected={}",
+            frame.width,
+            frame.height,
+            lines.len()
+        );
         for (index, line) in lines.iter().enumerate() {
-            eprintln!("LINE {index} x={:.0} y={:.0} w={:.0} h={:.0}: {}", line.x, line.y, line.w, line.h, line.text);
+            eprintln!(
+                "LINE {index} x={:.0} y={:.0} w={:.0} h={:.0}: {}",
+                line.x, line.y, line.w, line.h, line.text
+            );
         }
-        let blocks = crate::core::text_layout_analyzer::build_manga_blocks(lines, true, false, &TextLayoutSettings::default());
+        let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
+            lines,
+            true,
+            false,
+            &TextLayoutSettings::default(),
+        );
         eprintln!("BLOCKS {}", blocks.len());
         for (index, block) in blocks.iter().enumerate() {
-            let x = block.lines.iter().map(|line| line.x).fold(f32::INFINITY, f32::min);
-            let y = block.lines.iter().map(|line| line.y).fold(f32::INFINITY, f32::min);
-            eprintln!("BLOCK {index} x={x:.0} y={y:.0} lines={}: {}", block.lines.len(), block.source_text);
+            let x = block
+                .lines
+                .iter()
+                .map(|line| line.x)
+                .fold(f32::INFINITY, f32::min);
+            let y = block
+                .lines
+                .iter()
+                .map(|line| line.y)
+                .fold(f32::INFINITY, f32::min);
+            eprintln!(
+                "BLOCK {index} x={x:.0} y={y:.0} lines={}: {}",
+                block.lines.len(),
+                block.source_text
+            );
         }
-        let caption = blocks.iter().find(|block| block.lines.iter().any(|line| {
-            (540.0..690.0).contains(&line.x) && (285.0..315.0).contains(&line.y)
-        })).expect("caption was not detected");
-        assert!(caption.lines.len() >= 8, "caption lines should remain together");
-        assert!(caption.lines.iter().all(|line| line.y < 470.0), "caption must not absorb the comments below");
-        let comment_blocks = blocks.iter().filter(|block| block.lines.iter().any(|line| {
-            line.x > 590.0 && (475.0..805.0).contains(&line.y)
-        })).count();
-        assert!(comment_blocks >= 5, "nearby comments and controls should not become one paragraph");
-        let angled_dialogue = blocks.iter().find(|block| block.lines.iter().any(|line| {
-            (100.0..180.0).contains(&line.x) && (635.0..655.0).contains(&line.y)
-        })).expect("angled dialogue was not detected");
-        assert!(angled_dialogue.lines.len() >= 2, "adjacent angled dialogue should stay together");
+        let caption = blocks
+            .iter()
+            .find(|block| {
+                block.lines.iter().any(|line| {
+                    (540.0..690.0).contains(&line.x) && (285.0..315.0).contains(&line.y)
+                })
+            })
+            .expect("caption was not detected");
+        assert!(
+            caption.lines.len() >= 8,
+            "caption lines should remain together"
+        );
+        assert!(
+            caption.lines.iter().all(|line| line.y < 470.0),
+            "caption must not absorb the comments below"
+        );
+        let comment_blocks = blocks
+            .iter()
+            .filter(|block| {
+                block
+                    .lines
+                    .iter()
+                    .any(|line| line.x > 590.0 && (475.0..805.0).contains(&line.y))
+            })
+            .count();
+        assert!(
+            comment_blocks >= 5,
+            "nearby comments and controls should not become one paragraph"
+        );
+        let angled_dialogue = blocks
+            .iter()
+            .find(|block| {
+                block.lines.iter().any(|line| {
+                    (100.0..180.0).contains(&line.x) && (635.0..655.0).contains(&line.y)
+                })
+            })
+            .expect("angled dialogue was not detected");
+        assert!(
+            angled_dialogue.lines.len() >= 2,
+            "adjacent angled dialogue should stay together"
+        );
     }
 
     #[test]
@@ -331,11 +414,26 @@ mod model_validation_tests {
         use crate::infrastructure::settings::GpuBackend;
         use ort::ep::ExecutionProvider;
 
-        assert!(ort::ep::DirectML::is_available().unwrap(), "DirectML provider is unavailable");
-        let image = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        assert!(
+            ort::ep::DirectML::is_available().unwrap(),
+            "DirectML provider is unavailable"
+        );
+        let image = image::open("tests/fixtures/ocr-layout-synthetic.png")
+            .unwrap()
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
         for backend in [GpuBackend::Cpu, GpuBackend::DirectMl] {
-            let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile, backend, 0, 4);
+            let engine = BuiltinPaddleOcr::new(
+                "target/ocr-model-check/models".into(),
+                PpocrModelSuite::CnEnMobile,
+                backend,
+                0,
+                4,
+            );
             let cold_start = std::time::Instant::now();
             let cold_lines = engine.recognize_lines(frame.clone(), None).unwrap();
             let cold_ms = cold_start.elapsed().as_secs_f64() * 1000.0;
@@ -347,8 +445,15 @@ mod model_validation_tests {
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
             samples.sort_by(f64::total_cmp);
-            eprintln!("{backend:?}: {}x{}, {} lines, cold={cold_ms:.1}ms, warm median={:.1}ms, range={:.1}–{:.1}ms (6 runs)",
-                frame.width, frame.height, cold_lines.len(), (samples[2] + samples[3]) / 2.0, samples[0], samples[5]);
+            eprintln!(
+                "{backend:?}: {}x{}, {} lines, cold={cold_ms:.1}ms, warm median={:.1}ms, range={:.1}–{:.1}ms (6 runs)",
+                frame.width,
+                frame.height,
+                cold_lines.len(),
+                (samples[2] + samples[3]) / 2.0,
+                samples[0],
+                samples[5]
+            );
         }
     }
 
@@ -362,17 +467,36 @@ mod model_validation_tests {
                 format!("tests/fixtures/ocr-{name}.png")
             };
             let image = image::open(path).unwrap().to_rgba8();
-            FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) }
+            FrameRgba {
+                width: image.width(),
+                height: image.height(),
+                data: Arc::new(image.into_raw()),
+            }
         };
         // An optional generated English sample takes priority over the existing
         // Latin-script fixture, which is in French.
-        let latin_name = if std::path::Path::new("target/ocr-model-check/english-bench.png").exists() { "english-bench" } else { "latin" };
+        let latin_name =
+            if std::path::Path::new("target/ocr-model-check/english-bench.png").exists() {
+                "english-bench"
+            } else {
+                "latin"
+            };
         let latin = load(latin_name);
         let japanese = load("japanese");
-        assert_eq!((latin.width, latin.height), (japanese.width, japanese.height));
-        let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
-            crate::infrastructure::settings::GpuBackend::Cpu, 0, 2);
-        for frame in [&latin, &japanese] { engine.recognize_lines(frame.clone(), None).unwrap(); }
+        assert_eq!(
+            (latin.width, latin.height),
+            (japanese.width, japanese.height)
+        );
+        let engine = BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(),
+            PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cpu,
+            0,
+            2,
+        );
+        for frame in [&latin, &japanese] {
+            engine.recognize_lines(frame.clone(), None).unwrap();
+        }
         let mut times = [Vec::new(), Vec::new()];
         let mut counts = [(0, 0), (0, 0)];
         for iteration in 0..12 {
@@ -381,21 +505,44 @@ mod model_validation_tests {
                 let start = std::time::Instant::now();
                 let lines = engine.recognize_lines(frame.clone(), None).unwrap();
                 times[index].push(start.elapsed().as_secs_f64() * 1000.0);
-                counts[index] = (lines.len(), lines.iter().map(|line| line.text.chars().count()).sum());
+                counts[index] = (
+                    lines.len(),
+                    lines.iter().map(|line| line.text.chars().count()).sum(),
+                );
             }
         }
-        for (index, label) in [if latin_name == "english-bench" { "English" } else { "Latin-script (French)" }, "Japanese"].into_iter().enumerate() {
+        for (index, label) in [
+            if latin_name == "english-bench" {
+                "English"
+            } else {
+                "Latin-script (French)"
+            },
+            "Japanese",
+        ]
+        .into_iter()
+        .enumerate()
+        {
             times[index].sort_by(f64::total_cmp);
-            eprintln!("{label}: {}x{}, {} lines, {} recognized chars, median={:.1}ms, range={:.1}–{:.1}ms (12 warm CPU runs)",
-                latin.width, latin.height, counts[index].0, counts[index].1,
-                (times[index][5] + times[index][6]) * 0.5, times[index][0], times[index][11]);
+            eprintln!(
+                "{label}: {}x{}, {} lines, {} recognized chars, median={:.1}ms, range={:.1}–{:.1}ms (12 warm CPU runs)",
+                latin.width,
+                latin.height,
+                counts[index].0,
+                counts[index].1,
+                (times[index][5] + times[index][6]) * 0.5,
+                times[index][0],
+                times[index][11]
+            );
         }
     }
 
     #[test]
     fn orders_shuffled_detector_corners_and_rejects_invalid_points() {
         let points = [[110.0, 40.0], [10.0, 10.0], [8.0, 30.0], [108.0, 60.0]];
-        assert_eq!(ordered_text_quad(&points), Some([[10.0, 10.0], [110.0, 40.0], [108.0, 60.0], [8.0, 30.0]]));
+        assert_eq!(
+            ordered_text_quad(&points),
+            Some([[10.0, 10.0], [110.0, 40.0], [108.0, 60.0], [8.0, 30.0]])
+        );
         assert!(ordered_text_quad(&points[..3]).is_none());
         assert!(ordered_text_quad(&[[f32::NAN, 0.0]; 4]).is_none());
     }
@@ -403,7 +550,9 @@ mod model_validation_tests {
     #[test]
     #[ignore = "requires target/ocr-model-check models"]
     fn real_paddle_reports_corners_for_a_rotated_page() {
-        let source = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
+        let source = image::open("tests/fixtures/ocr-layout-synthetic.png")
+            .unwrap()
+            .to_rgba8();
         let (width, height) = source.dimensions();
         let angle = 12.0_f32.to_radians();
         let (sin, cos) = angle.sin_cos();
@@ -414,47 +563,112 @@ mod model_validation_tests {
             let sy = (-sin * dx + cos * dy + cy).round() as i32;
             if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
                 *source.get_pixel(sx as u32, sy as u32)
-            } else { image::Rgba([255, 255, 255, 255]) }
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
         });
-        let engine = BuiltinPaddleOcr::new("target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
-            crate::infrastructure::settings::GpuBackend::Cpu, 0, 2);
-        let lines = engine.recognize_lines(FrameRgba { width, height, data: Arc::new(rotated.into_raw()) }, None).unwrap();
-        assert!(lines.iter().filter_map(|line| line.quad).any(|q| {
-            let angle = (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]);
-            angle.abs() > 0.08 && angle.abs() < 0.5
-        }), "PaddleOCR should preserve the detected text angle");
+        let engine = BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(),
+            PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cpu,
+            0,
+            2,
+        );
+        let lines = engine
+            .recognize_lines(
+                FrameRgba {
+                    width,
+                    height,
+                    data: Arc::new(rotated.into_raw()),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(
+            lines.iter().filter_map(|line| line.quad).any(|q| {
+                let angle = (q[1][1] - q[0][1]).atan2(q[1][0] - q[0][0]);
+                angle.abs() > 0.08 && angle.abs() < 0.5
+            }),
+            "PaddleOCR should preserve the detected text angle"
+        );
     }
 
     #[test]
     #[ignore = "requires target/ocr-model-check models"]
     fn manga_page_detects_text_across_regions_at_each_upscale() {
         use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
-        let img = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
-        let frame = FrameRgba { width: img.width(), height: img.height(), data: Arc::new(img.into_raw()) };
+        let img = image::open("tests/fixtures/ocr-layout-synthetic.png")
+            .unwrap()
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: img.width(),
+            height: img.height(),
+            data: Arc::new(img.into_raw()),
+        };
         let backend = if std::env::var("KTRANSLATOR_TEST_DIRECTML").as_deref() == Ok("1") {
             crate::infrastructure::settings::GpuBackend::DirectMl
         } else {
             crate::infrastructure::settings::GpuBackend::Cpu
         };
         let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
-            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile,
-            backend, 0, 2,
+            "target/ocr-model-check/models".into(),
+            PpocrModelSuite::CnEnMobile,
+            backend,
+            0,
+            2,
         ));
         for scale in [1.0, 4.0] {
-            let config = ImageProcessingSettings { grayscale: true, resize_scale: scale, ..Default::default() };
+            let config = ImageProcessingSettings {
+                grayscale: true,
+                resize_scale: scale,
+                ..Default::default()
+            };
             let (groups, _, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
-                &frame, &engine, None, None, TextDetectorMode::None, &config, false,
-            ).unwrap();
+                &frame,
+                &engine,
+                None,
+                None,
+                TextDetectorMode::None,
+                &config,
+                false,
+            )
+            .unwrap();
             let lines: Vec<_> = groups.iter().flatten().collect();
             eprintln!("scale={scale} detections={}", lines.len());
-            for line in &lines { eprintln!("  {:.0},{:.0} {:.0}x{:.0}: {}", line.x, line.y, line.w, line.h, line.text); }
-            assert!(lines.iter().any(|line| line.text.to_uppercase().contains("CONFIDENT")));
-            assert!(lines.iter().any(|line| line.text.to_uppercase().contains("CHANNEL")));
-            let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
-                lines.into_iter().cloned().collect(), true, false, &Default::default(),
+            for line in &lines {
+                eprintln!(
+                    "  {:.0},{:.0} {:.0}x{:.0}: {}",
+                    line.x, line.y, line.w, line.h, line.text
+                );
+            }
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.text.to_uppercase().contains("CONFIDENT"))
             );
-            eprintln!("blocks: {:?}", blocks.iter().map(|block| block.source_text.as_str()).collect::<Vec<_>>());
-            assert_eq!(blocks.len(), 4, "each speech bubble should form one translation block");
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.text.to_uppercase().contains("CHANNEL"))
+            );
+            let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
+                lines.into_iter().cloned().collect(),
+                true,
+                false,
+                &Default::default(),
+            );
+            eprintln!(
+                "blocks: {:?}",
+                blocks
+                    .iter()
+                    .map(|block| block.source_text.as_str())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                blocks.len(),
+                4,
+                "each speech bubble should form one translation block"
+            );
         }
     }
 
@@ -471,19 +685,31 @@ mod model_validation_tests {
             (PpocrModelSuite::CnEnMobile, "japanese", "こんにちは"),
             (PpocrModelSuite::JapaneseMobile, "japanese", "こんにちは"),
         ] {
-            let image = image::open(format!("tests/fixtures/ocr-{image_name}.png")).unwrap().to_rgba8();
+            let image = image::open(format!("tests/fixtures/ocr-{image_name}.png"))
+                .unwrap()
+                .to_rgba8();
             let frame = FrameRgba {
                 width: image.width(),
                 height: image.height(),
                 data: Arc::new(image.into_raw()),
             };
             let engine = BuiltinPaddleOcr::new(
-                models.clone(), suite, crate::infrastructure::settings::GpuBackend::Cpu, 0, 2,
+                models.clone(),
+                suite,
+                crate::infrastructure::settings::GpuBackend::Cpu,
+                0,
+                2,
             );
             let result = engine.recognize_lines(frame, None).unwrap();
-            let actual: String = result.iter().flat_map(|line| line.text.chars())
-                .filter(|c| !c.is_whitespace()).collect();
-            assert!(actual.contains(expected), "{suite:?}: expected {expected:?}, got {actual:?}");
+            let actual: String = result
+                .iter()
+                .flat_map(|line| line.text.chars())
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            assert!(
+                actual.contains(expected),
+                "{suite:?}: expected {expected:?}, got {actual:?}"
+            );
         }
     }
 }

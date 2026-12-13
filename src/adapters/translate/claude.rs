@@ -47,7 +47,9 @@ impl Translator for ClaudeTranslator {
         self.translate_with_guidance(text, source, target, context_hint, "")
     }
 
-    fn supports_glossary_guidance(&self) -> bool { true }
+    fn supports_glossary_guidance(&self) -> bool {
+        true
+    }
 
     fn translate_with_guidance(
         &self,
@@ -58,9 +60,7 @@ impl Translator for ClaudeTranslator {
         glossary_guidance: &str,
     ) -> anyhow::Result<String> {
         if self.api_key.is_empty() {
-            return Err(anyhow::anyhow!(
-                "Claude API key is empty".to_string(),
-            ));
+            return Err(anyhow::anyhow!("Claude API key is empty".to_string(),));
         }
 
         let prompt = llm_shared_utilities::build_prompt(
@@ -85,18 +85,15 @@ impl Translator for ClaudeTranslator {
             }],
         };
 
-        let res = http_safety::sensitive_header(self
-            .client
-            .post(format!("{}/messages", self.base_url)), "x-api-key", self.api_key.trim())?
-            .header("anthropic-version", "2023-06-01")
-            .json(&req_body)
-            .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "Claude request failed: {:?}",
-                    e.without_url()
-                ))
-            })?;
+        let res = http_safety::sensitive_header(
+            self.client.post(format!("{}/messages", self.base_url)),
+            "x-api-key",
+            self.api_key.trim(),
+        )?
+        .header("anthropic-version", "2023-06-01")
+        .json(&req_body)
+        .send()
+        .map_err(|e| anyhow::anyhow!(format!("Claude request failed: {:?}", e.without_url())))?;
 
         let status = res.status();
         let body_text = res.text().unwrap_or_default();
@@ -104,14 +101,16 @@ impl Translator for ClaudeTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "Claude API error {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: ClaudeResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse Claude API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 
@@ -124,15 +123,9 @@ impl Translator for ClaudeTranslator {
         Ok(translated)
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         if self.api_key.is_empty() {
-            return Err(anyhow::anyhow!(
-                "Claude API key is empty".to_string(),
-            ));
+            return Err(anyhow::anyhow!("Claude API key is empty".to_string(),));
         }
 
         let system = "You are an OCR error correction engine. Fix typos and garbled text in the following input. Return ONLY the corrected text. Do NOT translate it. Preserve the original formatting.";
@@ -149,18 +142,20 @@ impl Translator for ClaudeTranslator {
             }],
         };
 
-        let res = http_safety::sensitive_header(self
-            .client
-            .post(format!("{}/messages", self.base_url)), "x-api-key", self.api_key.trim())?
-            .header("anthropic-version", "2023-06-01")
-            .json(&req_body)
-            .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "Claude request failed during OCR correction: {:?}",
-                    e.without_url()
-                ))
-            })?;
+        let res = http_safety::sensitive_header(
+            self.client.post(format!("{}/messages", self.base_url)),
+            "x-api-key",
+            self.api_key.trim(),
+        )?
+        .header("anthropic-version", "2023-06-01")
+        .json(&req_body)
+        .send()
+        .map_err(|e| {
+            anyhow::anyhow!(format!(
+                "Claude request failed during OCR correction: {:?}",
+                e.without_url()
+            ))
+        })?;
 
         let status = res.status();
         let body_text = res.text().unwrap_or_default();
@@ -168,14 +163,16 @@ impl Translator for ClaudeTranslator {
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
                 "Claude API error during OCR correction {}:{}",
-                status, http_safety::error_fields(&body_text, &self.api_key)
+                status,
+                http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: ClaudeResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
                 "Failed to parse Claude API response at line {}, column {}",
-                e.line(), e.column()
+                e.line(),
+                e.column()
             ))
         })?;
 
