@@ -2125,6 +2125,7 @@ dependencies = [
  "oar-ocr",
  "ort",
  "parking_lot",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "rustybuzz",

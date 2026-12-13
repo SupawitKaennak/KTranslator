@@ -50,5 +50,6 @@ panic = "unwind"
 strip = true
 
 [target."cfg(windows)".dependencies]
+raw-window-handle = "0.6"
 windows-capture = "=2.0.1"
 wgpu = { version = "24", default-features = false, features = ["dx12"] }

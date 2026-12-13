@@ -60,6 +60,8 @@ fn invalidate_capture_work(model: &mut AppModel, runtimes: &mut [SlotRuntimeStat
 
 pub struct App {
     #[cfg(target_os = "windows")]
+    pub(crate) tray: Option<crate::user_interface::tray::Tray>,
+    #[cfg(target_os = "windows")]
     pub(crate) overlay_context: egui::Context,
     pub(crate) model: Arc<Mutex<AppModel>>,
     pub(crate) settings: Settings,
@@ -666,6 +668,15 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "windows")]
+        let settings_visibility = if let Some(tray) = &mut self.tray {
+            let was_hidden = tray.is_hidden();
+            let thai = get_i18n(self.settings.ui_language).tr("English", "Thai") == "Thai";
+            tray.update(ctx, thai);
+            (tray.is_hidden() != was_hidden).then_some(!tray.is_hidden())
+        } else {
+            None
+        };
+        #[cfg(target_os = "windows")]
         crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
         if self.settings_save_pending {
             let now = crate::core::utils::now_ms();
@@ -922,6 +933,15 @@ impl eframe::App for App {
 
 
         let settings_changed = self.ui_settings(ctx);
+        #[cfg(target_os = "windows")]
+        if self.show_settings {
+            if let Some(visible) = settings_visibility {
+                ctx.send_viewport_cmd_to(
+                    egui::ViewportId::from_hash_of("settings_viewport"),
+                    egui::ViewportCommand::Visible(visible),
+                );
+            }
+        }
         // Only address the settings viewport after it has been declared for
         // this frame. Waking a closed viewport from a worker can create a
         // default, visible native window in egui while a sibling is rendering.

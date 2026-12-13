@@ -97,6 +97,14 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
 
     App {
         #[cfg(target_os = "windows")]
+        tray: match crate::user_interface::tray::Tray::new(cc) {
+            Ok(tray) => Some(tray),
+            Err(error) => {
+                tracing::warn!(?error, "System tray unavailable; normal minimization remains enabled");
+                None
+            }
+        },
+        #[cfg(target_os = "windows")]
         overlay_context: cc.egui_ctx.clone(),
         model: Arc::new(Mutex::new(AppModel::new_default())),
         settings,

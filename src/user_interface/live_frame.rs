@@ -169,6 +169,7 @@ pub fn render_live_frame_viewport(
             .with_transparent(true)
             .with_visible(false)
             .with_always_on_top()
+            .with_taskbar(false)
             .with_active(true)
             .with_min_inner_size([snap_logical(MIN_REGION_WIDTH_PX, ppp), snap_logical(MIN_REGION_HEIGHT_PX, ppp)])
             .with_inner_size(egui::vec2(

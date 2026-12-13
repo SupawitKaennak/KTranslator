@@ -16,5 +16,7 @@ mod region_selection_overlay;
 mod transparent_overlay_renderer;
 mod thai_overlay_layout;
 mod viewport_visibility;
+#[cfg(target_os = "windows")]
+mod tray;
 
 pub use application::App;
