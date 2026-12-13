@@ -34,6 +34,10 @@ pub(crate) fn needs_native_frame_glass(backend: Option<wgpu::Backend>) -> bool {
     cfg!(target_os = "windows") && matches!(backend, Some(wgpu::Backend::Dx12 | wgpu::Backend::Gl))
 }
 
+pub(crate) fn needs_native_frame_border(backend: Option<wgpu::Backend>) -> bool {
+    cfg!(target_os = "windows") && matches!(backend, Some(wgpu::Backend::Gl))
+}
+
 fn requested_wgpu_backend(backend: GraphicsBackend) -> Option<wgpu::Backend> {
     match backend {
         GraphicsBackend::Auto => None,
@@ -119,10 +123,22 @@ mod tests {
 
     #[test]
     fn dx12_and_opengl_use_native_frame_glass() {
-        assert_eq!(needs_native_frame_glass(Some(wgpu::Backend::Dx12)), cfg!(target_os = "windows"));
-        assert_eq!(needs_native_frame_glass(Some(wgpu::Backend::Gl)), cfg!(target_os = "windows"));
+        assert_eq!(
+            needs_native_frame_glass(Some(wgpu::Backend::Dx12)),
+            cfg!(target_os = "windows")
+        );
+        assert_eq!(
+            needs_native_frame_glass(Some(wgpu::Backend::Gl)),
+            cfg!(target_os = "windows")
+        );
         assert!(!needs_native_frame_glass(Some(wgpu::Backend::Vulkan)));
         assert!(!needs_native_frame_glass(None));
+        assert_eq!(
+            needs_native_frame_border(Some(wgpu::Backend::Gl)),
+            cfg!(target_os = "windows")
+        );
+        assert!(!needs_native_frame_border(Some(wgpu::Backend::Dx12)));
+        assert!(!needs_native_frame_border(Some(wgpu::Backend::Vulkan)));
     }
 
     #[test]

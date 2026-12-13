@@ -20,7 +20,8 @@ use windows::{
                 SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
                 SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
                 WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW,
-                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -34,7 +35,10 @@ struct Drag {
     origin: RECT,
     glass: POINT,
 }
-thread_local! { static DRAGS: RefCell<HashMap<isize, Drag>> = RefCell::new(HashMap::new()); }
+thread_local! {
+    static DRAGS: RefCell<HashMap<isize, Drag>> = RefCell::new(HashMap::new());
+    static FRAME_BORDERS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
+}
 
 unsafe fn move_drag(hwnd: HWND) {
     let drag = DRAGS.with(|drags| drags.borrow().get(&(hwnd.0 as isize)).copied());
@@ -53,6 +57,21 @@ unsafe fn move_drag(hwnd: HWND) {
                     0,
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                // Keep the OpenGL border in step with native glass dragging,
+                // without waiting for the next egui repaint.
+                FRAME_BORDERS.with(|borders| {
+                    if let Some(&border) = borders.borrow().get(&drag.host) {
+                        let _ = SetWindowPos(
+                            HWND(border as *mut _),
+                            None,
+                            drag.origin.left + dx,
+                            drag.origin.top + dy,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                });
                 let _ = SetWindowPos(
                     hwnd,
                     None,
@@ -130,6 +149,137 @@ unsafe extern "system" fn glass_wndproc(
     }
 }
 
+/// OpenGL's transparent swapchain can blend the frame with the desktop. Draw
+/// its border in an independent opaque, click-through Windows window instead.
+unsafe extern "system" fn border_wndproc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+struct BorderWindow {
+    hwnd: isize,
+    host: isize,
+    bounds: Option<(i32, i32, i32, i32)>,
+    region: Option<(isize, i32, i32, i32)>,
+    hide: Option<bool>,
+    shown: bool,
+}
+
+impl BorderWindow {
+    fn new(host: isize) -> anyhow::Result<Self> {
+        static CLASS: OnceLock<bool> = OnceLock::new();
+        unsafe {
+            let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+            let registered = CLASS.get_or_init(|| {
+                let [red, green, blue, _] = super::live_frame::BORDER_COLOR.to_array();
+                let color = u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16);
+                let brush = CreateSolidBrush(COLORREF(color));
+                !brush.0.is_null()
+                    && RegisterClassW(&WNDCLASSW {
+                        hInstance: instance,
+                        lpszClassName: w!("KTranslatorNativeFrameBorder"),
+                        lpfnWndProc: Some(border_wndproc),
+                        hbrBackground: brush,
+                        ..Default::default()
+                    }) != 0
+            });
+            anyhow::ensure!(*registered, "Cannot register native frame border window");
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT,
+                w!("KTranslatorNativeFrameBorder"),
+                w!("KTranslator Frame Border"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance),
+                None,
+            )?;
+            if let Err(error) = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) {
+                let _ = DestroyWindow(hwnd);
+                return Err(error.into());
+            }
+            FRAME_BORDERS.with(|borders| {
+                borders.borrow_mut().insert(host, hwnd.0 as isize);
+            });
+            Ok(Self {
+                hwnd: hwnd.0 as isize,
+                host,
+                bounds: None,
+                region: None,
+                hide: None,
+                shown: false,
+            })
+        }
+    }
+
+    fn sync(&mut self, rect: RECT, border: i32, hide: bool) -> anyhow::Result<()> {
+        let hwnd = HWND(self.hwnd as *mut _);
+        let bounds = (
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        );
+        unsafe {
+            if self.bounds != Some(bounds) {
+                SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    bounds.0,
+                    bounds.1,
+                    bounds.2,
+                    bounds.3,
+                    SWP_NOACTIVATE,
+                )?;
+            }
+            self.region = Some(
+                crate::infrastructure::win32::apply_live_frame_border_region(
+                    self.hwnd,
+                    border,
+                    self.region,
+                )?,
+            );
+            self.bounds = Some(bounds);
+            if self.hide != Some(hide)
+                && crate::infrastructure::win32::set_window_capture_exclusion(self.hwnd, hide)
+            {
+                self.hide = Some(hide);
+            }
+            if !self.shown {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                self.shown = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BorderWindow {
+    fn drop(&mut self) {
+        let _ = FRAME_BORDERS.try_with(|borders| {
+            let mut borders = borders.borrow_mut();
+            if borders.get(&self.host) == Some(&self.hwnd) {
+                borders.remove(&self.host);
+            }
+        });
+        unsafe {
+            let _ = DestroyWindow(HWND(self.hwnd as *mut _));
+        }
+    }
+}
+
 struct GlassWindow {
     hwnd: isize,
     host: isize,
@@ -137,6 +287,7 @@ struct GlassWindow {
     alpha: Option<u8>,
     hide: Option<bool>,
     shown: bool,
+    border: Option<BorderWindow>,
 }
 impl Drop for GlassWindow {
     fn drop(&mut self) {
@@ -200,6 +351,7 @@ fn create(host: isize) -> anyhow::Result<GlassWindow> {
             alpha: Some(1),
             hide: None,
             shown: false,
+            border: None,
         })
     }
 }
@@ -212,6 +364,7 @@ pub fn sync(
     border: i32,
     hide: bool,
     hovered: bool,
+    native_border: bool,
 ) -> anyhow::Result<()> {
     let registry = registry(ctx);
     let mut entries = registry.lock();
@@ -255,6 +408,18 @@ pub fn sync(
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             entry.shown = true;
         }
+        if native_border {
+            if entry.border.is_none() {
+                entry.border = Some(BorderWindow::new(host)?);
+            }
+            entry
+                .border
+                .as_mut()
+                .expect("border exists")
+                .sync(rect, border, hide)?;
+        } else {
+            entry.border = None;
+        }
     }
     Ok(())
 }
@@ -273,8 +438,8 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop"]
     fn glass_tracks_frame_opacity_resize_and_removal() {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetLayeredWindowAttributes, IsWindow, LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_NOMOVE,
-            WS_EX_LAYERED,
+            GetLayeredWindowAttributes, GetWindowDisplayAffinity, IsWindow,
+            LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_NOMOVE, WDA_EXCLUDEFROMCAPTURE, WS_EX_LAYERED,
         };
         unsafe {
             let host = CreateWindowExW(
@@ -294,14 +459,14 @@ mod tests {
             .unwrap();
             let ctx = egui::Context::default();
             let viewport = egui::ViewportId::from_hash_of("test_native_frame_glass");
-            sync(&ctx, viewport, host.0 as isize, 8, false, false).unwrap();
+            sync(&ctx, viewport, host.0 as isize, 8, false, false, false).unwrap();
             let glass = HWND(registry(&ctx).lock()[&viewport].hwnd as *mut _);
             let mut alpha = 0;
             let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
             GetLayeredWindowAttributes(glass, None, Some(&mut alpha), Some(&mut flags)).unwrap();
             assert_eq!(alpha, 1);
             assert!(flags.contains(LWA_ALPHA));
-            sync(&ctx, viewport, host.0 as isize, 8, false, true).unwrap();
+            sync(&ctx, viewport, host.0 as isize, 8, false, true, false).unwrap();
             GetLayeredWindowAttributes(glass, None, Some(&mut alpha), Some(&mut flags)).unwrap();
             assert_eq!(alpha, 120);
             SetWindowPos(
@@ -314,7 +479,29 @@ mod tests {
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             )
             .unwrap();
-            sync(&ctx, viewport, host.0 as isize, 8, false, false).unwrap();
+            sync(&ctx, viewport, host.0 as isize, 8, false, false, true).unwrap();
+            let border = HWND(
+                registry(&ctx).lock()[&viewport]
+                    .border
+                    .as_ref()
+                    .unwrap()
+                    .hwnd as *mut _,
+            );
+            GetLayeredWindowAttributes(border, None, Some(&mut alpha), Some(&mut flags)).unwrap();
+            assert_eq!(alpha, 255);
+            let mut border_bounds = RECT::default();
+            GetWindowRect(border, &mut border_bounds).unwrap();
+            assert_eq!(
+                (
+                    border_bounds.right - border_bounds.left,
+                    border_bounds.bottom - border_bounds.top
+                ),
+                (120, 100)
+            );
+            sync(&ctx, viewport, host.0 as isize, 8, true, false, true).unwrap();
+            let mut affinity = 0;
+            GetWindowDisplayAffinity(border, &mut affinity).unwrap();
+            assert_eq!(affinity, WDA_EXCLUDEFROMCAPTURE.0);
             let mut bounds = RECT::default();
             GetWindowRect(glass, &mut bounds).unwrap();
             assert_eq!(
@@ -323,6 +510,7 @@ mod tests {
             );
             retain(&ctx, &HashSet::new());
             assert!(!IsWindow(Some(glass)).as_bool());
+            assert!(!IsWindow(Some(border)).as_bool());
             let _ = DestroyWindow(host);
         }
     }

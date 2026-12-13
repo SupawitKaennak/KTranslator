@@ -345,6 +345,7 @@ impl App {
                 &self.settings,
                 &self.services.platform,
                 crate::user_interface::graphics_backend::needs_native_frame_glass(self.graphics_runtime.actual),
+                crate::user_interface::graphics_backend::needs_native_frame_border(self.graphics_runtime.actual),
             );
         }
     }
