@@ -15,7 +15,7 @@ use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
 const BORDER: f32 = 4.0;
-const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 0);
+pub(super) const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 0);
 const HANDLE: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,6 +110,7 @@ pub fn render_live_frame_viewport(
     settings: &Settings,
     platform: &Arc<dyn PlatformServices>,
     native_glass: bool,
+    native_border: bool,
 ) {
     let ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
 
@@ -203,7 +204,7 @@ pub fn render_live_frame_viewport(
                 }
             }
             #[cfg(not(target_os = "windows"))]
-            let _ = native_glass;
+            let _ = (native_glass, native_border);
 
             let first_frame = ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(("live_first_frame", slot_idx))))
@@ -220,6 +221,8 @@ pub fn render_live_frame_viewport(
             ));
 
             let mut is_hovered = false;
+            #[allow(unused_mut)] // Only Windows creates a separate native border.
+            let mut native_border_ready = false;
             if let Some(raw) = platform_svc.find_window_by_title(&title) {
                 #[cfg(windows)]
                 unsafe {
@@ -235,9 +238,12 @@ pub fn render_live_frame_viewport(
                 #[cfg(target_os = "windows")]
                 if native_glass {
                     let border = (BORDER * ctx.pixels_per_point()).ceil() as i32;
-                    if let Err(error) = crate::user_interface::native_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered) {
-                        tracing::warn!(?error, "Could not update native frame glass");
-                        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    match crate::user_interface::native_frame_glass::sync(ctx, viewport_id, raw, border, hide_capture, is_hovered, native_border) {
+                        Ok(()) => native_border_ready = native_border,
+                        Err(error) => {
+                            tracing::warn!(?error, "Could not update native frame glass");
+                            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                        }
                     }
                 }
             }
@@ -268,7 +274,9 @@ pub fn render_live_frame_viewport(
             painter.rect_stroke(
                 full,
                 0.0,
-                egui::Stroke::new(border_width, BORDER_COLOR),
+                // OpenGL's opaque native border supplies the visible color.
+                // Keep the host edge non-black for color-keyed hit testing.
+                egui::Stroke::new(border_width, if native_border_ready { egui::Color32::from_rgb(8, 8, 8) } else { BORDER_COLOR }),
                 egui::StrokeKind::Inside,
             );
 
