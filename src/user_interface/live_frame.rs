@@ -15,13 +15,8 @@ use crate::infrastructure::platform::PlatformServices;
 use crate::infrastructure::settings::Settings;
 
 const BORDER: f32 = 4.0;
-// Pure black is reserved as the Windows transparency key.
-const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(8, 8, 8);
+const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 0);
 const HANDLE: f32 = 14.0;
-
-fn frame_alpha(is_hovered: bool, native_glass: bool) -> u8 {
-    if is_hovered && !native_glass { 120 } else { 255 }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Zone {
@@ -248,10 +243,14 @@ pub fn render_live_frame_viewport(
             }
 
             if is_hovered {
-                // We use RGB(25, 25, 25) so LWA_COLORKEY does not make it fully transparent.
-                // It is far enough from pure black to prevent rounding errors causing pixel holes.
-                // The global window alpha will be lowered to create the glass effect, and it will catch clicks.
-                painter.rect_filled(full, 0.0, egui::Color32::from_rgb(25, 25, 25));
+                // Keep the glass translucent without fading the orange border.
+                // DX12/OpenGL use a separate native glass over the frame body.
+                let glass_color = if native_glass {
+                    egui::Color32::from_rgb(25, 25, 25)
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(25, 25, 25, 120)
+                };
+                painter.rect_filled(full, 0.0, glass_color);
             } else {
                 // On opaque swapchains the transparent clear resolves to the
                 // black color key; native alpha remains available on Vulkan.
@@ -265,18 +264,11 @@ pub fn render_live_frame_viewport(
             let poll_ms = if is_hovered || resizing { 30 } else { 120 };
             ctx.request_repaint_after(std::time::Duration::from_millis(poll_ms));
 
-            // A narrow white outline keeps the black frame visible on dark pages.
             let border_width = BORDER.min(full.width().min(full.height()) * 0.2);
             painter.rect_stroke(
                 full,
                 0.0,
-                egui::Stroke::new(border_width, egui::Color32::WHITE),
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                full.shrink(border_width * 0.25),
-                0.0,
-                egui::Stroke::new(border_width * 0.5, BORDER_COLOR),
+                egui::Stroke::new(border_width, BORDER_COLOR),
                 egui::StrokeKind::Inside,
             );
 
@@ -465,22 +457,10 @@ pub fn render_live_frame_viewport(
                     if crate::infrastructure::win32::apply_overlay_attributes(raw, current_hide) {
                         ctx.data_mut(|d| {
                             d.insert_temp(last_hide_id, current_hide);
-                            // Applying the window style resets alpha to 255.
-                            d.remove::<u8>(egui::Id::new(("last_alpha", slot_idx)));
                         });
                     } else {
                         ctx.request_repaint_after(std::time::Duration::from_millis(500));
                     }
-                }
-
-                // The native glass handles hover opacity separately, leaving the
-                // border fully opaque on OpenGL and DX12.
-                let alpha = frame_alpha(is_hovered, native_glass);
-                let last_alpha_id = egui::Id::new(("last_alpha", slot_idx));
-                let last_alpha = ctx.data(|d| d.get_temp::<u8>(last_alpha_id));
-                if last_alpha != Some(alpha) {
-                    crate::infrastructure::win32::set_window_alpha(raw, alpha);
-                    ctx.data_mut(|d| d.insert_temp(last_alpha_id, alpha));
                 }
             }
         },
@@ -490,13 +470,6 @@ pub fn render_live_frame_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn native_glass_keeps_border_opaque_while_hovered() {
-        assert_eq!(frame_alpha(true, true), 255);
-        assert_eq!(frame_alpha(false, true), 255);
-        assert_eq!(frame_alpha(true, false), 120);
-    }
 
     #[test]
     fn small_frame_keeps_separate_move_and_resize_targets() {

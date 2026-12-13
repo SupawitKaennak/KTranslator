@@ -401,23 +401,20 @@ mod capture_visibility_tests {
 
     #[test]
     #[ignore = "requires an interactive Windows desktop"]
-    fn live_frame_keeps_color_key_when_capture_visibility_or_opacity_changes() {
+    fn live_frame_keeps_color_key_when_capture_visibility_changes() {
         use windows::Win32::UI::WindowsAndMessaging::{GetLayeredWindowAttributes, LAYERED_WINDOW_ATTRIBUTES_FLAGS};
         unsafe {
             let frame = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("KTranslator frame transparency test"),
                 WS_POPUP, 0, 0, 80, 50, None, None, None, None).unwrap();
             for hide in [false, true, false] {
                 assert!(apply_overlay_attributes(frame.0 as isize, hide));
-                for opacity in [120, 255] {
-                    set_window_alpha(frame.0 as isize, opacity);
-                    let mut color = COLORREF(u32::MAX);
-                    let mut actual_alpha = 0;
-                    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
-                    GetLayeredWindowAttributes(frame, Some(&mut color), Some(&mut actual_alpha), Some(&mut flags)).unwrap();
-                    assert_eq!(color, COLORREF(0));
-                    assert_eq!(actual_alpha, opacity);
-                    assert!(flags.contains(LWA_COLORKEY | LWA_ALPHA));
-                }
+                let mut color = COLORREF(u32::MAX);
+                let mut actual_alpha = 0;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS::default();
+                GetLayeredWindowAttributes(frame, Some(&mut color), Some(&mut actual_alpha), Some(&mut flags)).unwrap();
+                assert_eq!(color, COLORREF(0));
+                assert_eq!(actual_alpha, 255);
+                assert!(flags.contains(LWA_COLORKEY | LWA_ALPHA));
             }
             let _ = DestroyWindow(frame);
         }
@@ -472,21 +469,6 @@ mod capture_visibility_tests {
             let _ = DestroyWindow(renderer);
         }
     }
-}
-
-/// Sets live-frame opacity while preserving the black transparency key.
-pub fn set_window_alpha(hwnd_raw: isize, alpha: u8) {
-    #[cfg(target_os = "windows")]
-    unsafe {
-        let hwnd = HWND(hwnd_raw as *mut _);
-        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-        if (ex_style & WS_EX_LAYERED.0 as i32) == 0 {
-            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED.0 as i32);
-        }
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_COLORKEY | LWA_ALPHA);
-    }
-    let _ = hwnd_raw;
-    let _ = alpha;
 }
 
 /// Boosts the current process priority to Above Normal to ensure
