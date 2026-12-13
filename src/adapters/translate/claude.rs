@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{ports::Translator, types::LanguageTag};
 use crate::infrastructure::settings::TranslationBehaviorSettings;
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct ClaudeTranslator {
@@ -85,17 +85,16 @@ impl Translator for ClaudeTranslator {
             }],
         };
 
-        let res = self
+        let res = http_safety::sensitive_header(self
             .client
-            .post(format!("{}/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
+            .post(format!("{}/messages", self.base_url)), "x-api-key", self.api_key.trim())?
             .header("anthropic-version", "2023-06-01")
             .json(&req_body)
             .send()
             .map_err(|e| {
                 anyhow::anyhow!(format!(
                     "Claude request failed: {:?}",
-                    e
+                    e.without_url()
                 ))
             })?;
 
@@ -104,15 +103,15 @@ impl Translator for ClaudeTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "Claude API error {}: {}",
-                status, body_text
+                "Claude API error {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: ClaudeResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse Claude API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse Claude API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 
@@ -150,17 +149,16 @@ impl Translator for ClaudeTranslator {
             }],
         };
 
-        let res = self
+        let res = http_safety::sensitive_header(self
             .client
-            .post(format!("{}/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
+            .post(format!("{}/messages", self.base_url)), "x-api-key", self.api_key.trim())?
             .header("anthropic-version", "2023-06-01")
             .json(&req_body)
             .send()
             .map_err(|e| {
                 anyhow::anyhow!(format!(
                     "Claude request failed during OCR correction: {:?}",
-                    e
+                    e.without_url()
                 ))
             })?;
 
@@ -169,15 +167,15 @@ impl Translator for ClaudeTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "Claude API error during OCR correction {}: {}",
-                status, body_text
+                "Claude API error during OCR correction {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: ClaudeResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse Claude API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse Claude API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 

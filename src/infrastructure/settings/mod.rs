@@ -92,6 +92,8 @@ pub struct Settings {
     pub txt_proc: TextProcessingSettings,
     pub regex_rules: Vec<RegexRule>,
     pub glossary_entries: Vec<GlossaryEntry>,
+    /// Whether newly translated text is written to the local history journal.
+    pub history_recording_enabled: bool,
     /// Runtime-only notification that an approved history entry changed.
     #[serde(skip)]
     pub translation_history_revision: u64,
@@ -162,6 +164,7 @@ impl Default for Settings {
             txt_proc: TextProcessingSettings::default(),
             regex_rules: vec![],
             glossary_entries: vec![],
+            history_recording_enabled: true,
             translation_history_revision: 0,
             trans_behavior: TranslationBehaviorSettings::default(),
             realtime: RealtimeStabilitySettings::default(),
@@ -223,18 +226,95 @@ fn settings_path() -> Result<PathBuf> {
     Ok(proj.config_dir().join("settings.json"))
 }
 
-pub fn load_settings() -> Result<Settings> {
-    let path = settings_path()?;
-    let mut s = if !path.exists() {
-        Settings::default()
-    } else {
-        let bytes = fs::read(&path).with_context(|| format!("read settings at {}", path.display()))?;
-        serde_json::from_slice(&bytes).context("parse settings.json")?
+pub struct SettingsRecovery {
+    pub original_backup: PathBuf,
+    pub used_previous_backup: bool,
+}
+
+pub struct LoadedSettings {
+    pub settings: Settings,
+    pub recovery: Option<SettingsRecovery>,
+}
+
+fn previous_settings_path(path: &std::path::Path) -> PathBuf {
+    path.with_file_name("settings.backup.json")
+}
+
+fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("Settings path has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("create temporary settings file in {}", parent.display()))?;
+    std::io::Write::write_all(&mut temp, bytes).context("write temporary settings file")?;
+    temp.as_file().sync_all().context("flush temporary settings file")?;
+    temp.persist(path).map_err(|error| error.error)
+        .with_context(|| format!("replace settings at {}", path.display()))?;
+    Ok(())
+}
+
+fn load_settings_from_path(path: &std::path::Path) -> Result<LoadedSettings> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LoadedSettings { settings: Settings::default(), recovery: None });
+        }
+        Err(error) => return Err(error).with_context(|| format!("read settings at {}", path.display())),
     };
-    s.ppocr_model = s.ppocr_model.canonical();
-    
-    load_or_migrate_secrets(&mut s);
-    Ok(s)
+    if let Ok(settings) = serde_json::from_slice(&bytes) {
+        return Ok(LoadedSettings { settings, recovery: None });
+    }
+
+    // Preserve the exact damaged file before replacing it. If backup fails,
+    // stop startup rather than risk overwriting the only copy.
+    let parent = path.parent().context("Settings path has no parent directory")?;
+    let mut original = tempfile::Builder::new().prefix("settings-corrupt-").suffix(".json")
+        .tempfile_in(parent).context("Cannot preserve damaged settings")?;
+    std::io::Write::write_all(&mut original, &bytes).context("Cannot copy damaged settings")?;
+    original.as_file().sync_all().context("Cannot flush damaged settings backup")?;
+    let (_, original_backup) = original.keep().context("Cannot preserve damaged settings backup")?;
+
+    let backup_path = previous_settings_path(path);
+    let backup = match fs::read(&backup_path) {
+        Ok(bytes) => serde_json::from_slice::<Settings>(&bytes).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("read settings backup at {}", backup_path.display())),
+    };
+    let used_previous_backup = backup.is_some();
+    let settings = backup.unwrap_or_default();
+    let recovered = serde_json::to_vec_pretty(&settings).context("serialize recovered settings")?;
+    atomic_write(path, &recovered).context("Cannot restore settings after preserving the damaged file")?;
+    Ok(LoadedSettings { settings, recovery: Some(SettingsRecovery { original_backup, used_previous_backup }) })
+}
+
+pub fn load_settings() -> Result<LoadedSettings> {
+    let mut loaded = load_settings_from_path(&settings_path()?)?;
+    loaded.settings.ppocr_model = loaded.settings.ppocr_model.canonical();
+    load_or_migrate_secrets(&mut loaded.settings);
+    Ok(loaded)
+}
+
+fn save_settings_to_path(path: &std::path::Path, settings: &Settings) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(settings).context("serialize settings")?;
+    match fs::read(path) {
+        Ok(old) => {
+            // Validate before replacing the file. Keep unknown fields in the backup
+            // for users who switch versions, but remove legacy plaintext secrets.
+            let _: Settings = serde_json::from_slice(&old)
+                .context("Existing settings are invalid; refusing to overwrite them")?;
+            let mut previous: serde_json::Value = serde_json::from_slice(&old)?;
+            if let Some(object) = previous.as_object_mut() {
+                for key in ["gemini_api_key", "groq_api_key", "custom_openai_api_key",
+                    "claude_api_key", "deepseek_api_key", "deepl_api_key", "azure_openai_api_key"] {
+                    object.remove(key);
+                }
+            }
+            let backup = serde_json::to_vec_pretty(&previous).context("serialize settings backup")?;
+            atomic_write(&previous_settings_path(path), &backup).context("Cannot save previous settings backup")?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("read existing settings at {}", path.display())),
+    }
+    atomic_write(path, &bytes)
 }
 
 pub fn save_settings(settings: &Settings) -> Result<()> {
@@ -246,13 +326,7 @@ pub fn save_settings(settings: &Settings) -> Result<()> {
     
     let secrets_result = save_secrets(settings);
     
-    let bytes = serde_json::to_vec_pretty(settings).context("serialize settings")?;
-    let parent = path.parent().context("settings path has no parent directory")?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("create temporary settings file in {}", parent.display()))?;
-    std::io::Write::write_all(&mut temp, &bytes).context("write temporary settings file")?;
-    temp.persist(&path).map_err(|error| error.error)
-        .with_context(|| format!("replace settings at {}", path.display()))?;
+    save_settings_to_path(&path, settings)?;
     secrets_result?;
     Ok(())
 }
@@ -329,9 +403,65 @@ mod reset_tests {
     use super::*;
 
     #[test]
+    fn saving_keeps_a_previous_settings_backup_without_legacy_api_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, br#"{"overlay_font_size": 19.0, "gemini_api_key": "old-secret", "future_setting": 42}"#).unwrap();
+        let settings = Settings { overlay_font_size: 25.0, ..Default::default() };
+        save_settings_to_path(&path, &settings).unwrap();
+        let backup = fs::read(previous_settings_path(&path)).unwrap();
+        assert!(!String::from_utf8_lossy(&backup).contains("old-secret"));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&backup).unwrap()["future_setting"], 42);
+        assert_eq!(serde_json::from_slice::<Settings>(&backup).unwrap().overlay_font_size, 19.0);
+        assert_eq!(serde_json::from_slice::<Settings>(&fs::read(path).unwrap()).unwrap().overlay_font_size, 25.0);
+    }
+
+    #[test]
+    fn corrupted_settings_are_preserved_and_restored_from_previous_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let damaged = b"{broken settings";
+        fs::write(&path, damaged).unwrap();
+        let backup = Settings { overlay_font_size: 31.0, ..Default::default() };
+        fs::write(previous_settings_path(&path), serde_json::to_vec(&backup).unwrap()).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        let recovery = loaded.recovery.unwrap();
+        assert!(recovery.used_previous_backup);
+        assert_eq!(fs::read(recovery.original_backup).unwrap(), damaged);
+        assert_eq!(loaded.settings.overlay_font_size, 31.0);
+        assert_eq!(serde_json::from_slice::<Settings>(&fs::read(path).unwrap()).unwrap().overlay_font_size, 31.0);
+    }
+
+    #[test]
+    fn corrupted_settings_without_valid_backup_are_preserved_before_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let backup_path = previous_settings_path(&path);
+        fs::write(&path, b"broken primary").unwrap();
+        fs::write(&backup_path, b"broken previous backup").unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        let recovery = loaded.recovery.unwrap();
+        assert!(!recovery.used_previous_backup);
+        assert_eq!(fs::read(recovery.original_backup).unwrap(), b"broken primary");
+        assert_eq!(fs::read(backup_path).unwrap(), b"broken previous backup");
+        assert_eq!(loaded.settings, Settings::default());
+        assert!(serde_json::from_slice::<Settings>(&fs::read(path).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn saving_never_overwrites_invalid_existing_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, b"broken settings").unwrap();
+        assert!(save_settings_to_path(&path, &Settings::default()).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"broken settings");
+    }
+
+    #[test]
     fn source_position_setting_defaults_on_for_existing_configs_and_can_be_saved_off() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(old.overlay_keep_source_position);
+        assert!(old.history_recording_enabled);
         let changed = Settings { overlay_keep_source_position: false, ..old };
         let saved = serde_json::to_string(&changed).unwrap();
         let reloaded: Settings = serde_json::from_str(&saved).unwrap();

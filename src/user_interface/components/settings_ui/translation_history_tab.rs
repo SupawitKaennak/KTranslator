@@ -207,7 +207,7 @@ pub(super) fn render_translation_history(ui: &mut egui::Ui, settings: &mut Setti
         .id_salt("translation_history")
         .default_open(false)
         .show(ui, |ui| {
-            ui.small(i18n.tr("New translations are saved locally for review. Only approved history entries are reused; matching is exact and language-specific. History reuse is disabled when contextual translation is enabled.", "บันทึกคำแปลใหม่ในเครื่องเพื่อตรวจสอบ ใช้ซ้ำเฉพาะรายการที่อนุมัติและตรงทั้งข้อความกับคู่ภาษา และจะไม่ใช้ประวัติซ้ำเมื่อเปิดการแปลตามบริบท"));
+            ui.small(i18n.tr("Manage new history recording in General. Existing approved entries can be reused when text and language pair match exactly; contextual translation does not reuse history.", "เปิดหรือปิดการบันทึกประวัติใหม่ได้ที่ General รายการที่อนุมัติแล้วยังใช้ซ้ำได้เมื่อตรงทั้งข้อความและคู่ภาษา และจะไม่ใช้ประวัติซ้ำเมื่อเปิดการแปลตามบริบท"));
             let history = match crate::infrastructure::translation_history::shared() {
                 Ok(history) => history,
                 Err(error) => {

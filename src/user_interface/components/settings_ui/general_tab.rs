@@ -74,6 +74,18 @@ pub fn render_tab_general(
     ui.add_space(16.0);
     ui.separator();
     ui.add_space(8.0);
+    super::section_header(ui, i18n.tr("Privacy", "ความเป็นส่วนตัว"));
+    if ui.checkbox(&mut settings.history_recording_enabled, i18n.tr("Save new translations to local history", "บันทึกคำแปลใหม่ในประวัติบนเครื่อง")).changed() {
+        crate::infrastructure::history_recorder::set_recording_enabled(settings.history_recording_enabled);
+    }
+    ui.small(i18n.tr(
+        "OCR text and translations are stored locally for review. Turning this off stops new records; existing entries remain and approved entries can still be reused.",
+        "ข้อความ OCR และคำแปลจะถูกเก็บในเครื่องเพื่อตรวจสอบ เมื่อปิดจะหยุดบันทึกรายการใหม่ แต่รายการเดิมยังอยู่และรายการที่อนุมัติแล้วยังใช้ซ้ำได้",
+    ));
+
+    ui.add_space(16.0);
+    ui.separator();
+    ui.add_space(8.0);
 
     // ── Realtime Stability ──
     super::section_header(ui, i18n.beh_stability);

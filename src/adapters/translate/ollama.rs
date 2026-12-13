@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct OllamaTranslator {
@@ -40,15 +40,16 @@ impl OllamaTranslator {
         let resp = client
             .get(&endpoint)
             .send()
+            .map_err(reqwest::Error::without_url)
             .context("send ollama listModels request")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            bail!("Ollama listModels error: {status} {body}");
+            bail!("Ollama listModels error: {status}{}", http_safety::error_fields(&body, ""));
         }
 
-        let data: serde_json::Value = resp.json().context("parse ollama models response")?;
+        let data: serde_json::Value = resp.json().map_err(|_| anyhow::anyhow!("parse ollama models response"))?;
         let mut out = Vec::new();
         if let Some(list) = data.get("models").and_then(|v| v.as_array()) {
             for item in list {
@@ -136,16 +137,16 @@ impl OllamaTranslator {
 
         let endpoint = format!("{}/api/chat", self.url);
         let resp = self.client.post(&endpoint).json(&req).send()
+            .map_err(reqwest::Error::without_url)
             .context("Failed to send request to Ollama API")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            return Err(anyhow::anyhow!(format!("Ollama error: {status} {body} (Make sure Ollama is running and model '{}' is pulled)", self.model)));
+            return Err(anyhow::anyhow!(format!("Ollama error: {status} (Make sure Ollama is running and the selected model is pulled){}", http_safety::error_fields(&body, ""))));
         }
 
-        let data: OllamaChatResponse = resp.json()
-            .context("Failed to parse Ollama JSON response")?;
+        let data: OllamaChatResponse = resp.json().map_err(|_| anyhow::anyhow!("Failed to parse Ollama JSON response"))?;
         Ok(data.message.content.trim().to_string())
     }
 }

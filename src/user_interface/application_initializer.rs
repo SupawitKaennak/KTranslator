@@ -22,6 +22,7 @@ use crate::{
 };
 
 pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
+    crate::infrastructure::history_recorder::set_recording_enabled(settings.history_recording_enabled);
     #[cfg(target_os = "windows")]
     if let Some(render_state) = &cc.wgpu_render_state {
         crate::user_interface::alpha_overlay_presenter::install_gpu_poller(&cc.egui_ctx, render_state.device.clone());

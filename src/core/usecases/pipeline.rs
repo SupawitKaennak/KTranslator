@@ -67,6 +67,7 @@ pub struct PipelineContext {
     pub th_segmentation: crate::infrastructure::settings::ThaiSegmentationMode,
     pub enable_batching: bool,
     pub enable_llm_ocr_correction: bool,
+    pub history_recording_token: Option<u64>,
 
     // --- Context/history ---
     pub context_segments: Vec<String>,
@@ -114,6 +115,7 @@ impl TranslationPipeline {
             th_segmentation,
             enable_batching,
             enable_llm_ocr_correction,
+            history_recording_token,
             context_segments,
             contextual_translation,
             context_window_size,
@@ -739,7 +741,7 @@ impl TranslationPipeline {
             let pairs: Vec<_> = history_source_lines.iter().copied().zip(block_translations.iter().map(String::as_str)).collect();
             let repaint_ctx = ctx.clone();
             if let Err(error) = crate::infrastructure::history_recorder::record(
-                history_lang, target_lang.as_str(), &pairs,
+                history_recording_token, history_lang, target_lang.as_str(), &pairs,
                 Box::new(move || crate::core::pipeline_execution_result::wake_root(&repaint_ctx)),
             ) {
                 tracing::warn!("Failed to queue translation history: {error:#}");
@@ -931,7 +933,7 @@ mod tests {
             img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
             regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(), context_segments: vec![], contextual_translation: false,
             context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
             status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
         };
@@ -974,7 +976,7 @@ mod tests {
             img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
             regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: true, context_segments: vec![], contextual_translation: false,
+            enable_llm_ocr_correction: true, history_recording_token: crate::infrastructure::history_recorder::recording_token(), context_segments: vec![], contextual_translation: false,
             context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
             status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
         };
@@ -1016,7 +1018,7 @@ mod tests {
             img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
             regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(), context_segments: vec![], contextual_translation: false,
             context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
             status_tx: WorkerSender::new(progress_tx.clone(), 1), ctx: egui::Context::default(),
         };
@@ -1067,7 +1069,7 @@ mod tests {
                 entry_type: crate::infrastructure::settings::GlossaryType::CharacterName, priority: 0,
             }], jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(), context_segments: vec![], contextual_translation: false,
             context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
             status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
         };
@@ -1114,7 +1116,7 @@ mod tests {
             img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
             regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(), context_segments: vec![], contextual_translation: false,
             context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
             status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
         };
@@ -1205,7 +1207,7 @@ mod tests {
             jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard,
             enable_batching: true,
-            enable_llm_ocr_correction: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(),
             context_segments: vec![],
             contextual_translation: false,
             context_window_size: 2,
@@ -1302,7 +1304,7 @@ mod tests {
             jp_merge_vertical: false,
             th_segmentation: ThaiSegmentationMode::Standard,
             enable_batching: true,
-            enable_llm_ocr_correction: false,
+            enable_llm_ocr_correction: false, history_recording_token: crate::infrastructure::history_recorder::recording_token(),
             context_segments: vec![],
             contextual_translation: false,
             context_window_size: 2,

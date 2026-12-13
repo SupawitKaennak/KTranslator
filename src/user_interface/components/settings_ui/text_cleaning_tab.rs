@@ -115,6 +115,12 @@ pub fn render_tab_text_processing(
             egui::Slider::new(&mut tp.min_text_length, 1..=10).suffix(i18n.tr(" chars", " ตัวอักษร")),
         );
     });
+    if tp.min_text_length > 1 {
+        ui.small(i18n.tr(
+            "Short OCR lines may be discarded before grouping. For example, WHY needs a minimum of 3 or less.",
+            "บรรทัด OCR ที่สั้นกว่าเกณฑ์อาจถูกตัดก่อนรวมข้อความ เช่น WHY ต้องตั้งขั้นต่ำไม่เกิน 3",
+        ));
+    }
 
     if tp.remove_garbage {
         ui.add_space(4.0);

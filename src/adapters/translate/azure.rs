@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct AzureOpenAiTranslator {
@@ -91,12 +91,11 @@ impl Translator for AzureOpenAiTranslator {
             max_tokens,
         };
 
-        let res = self.client.post(&self.endpoint)
-            .header("api-key", self.api_key.trim())
+        let res = http_safety::sensitive_header(self.client.post(&self.endpoint), "api-key", self.api_key.trim())?
             .json(&req_body).send().map_err(|e| {
             anyhow::anyhow!(format!(
                 "Azure OpenAI request failed: {:?}",
-                e
+                e.without_url()
             ))
         })?;
 
@@ -105,15 +104,15 @@ impl Translator for AzureOpenAiTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "Azure OpenAI API error {}: {}",
-                status, body_text
+                "Azure OpenAI API error {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: AzureOpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse Azure OpenAI API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse Azure OpenAI API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 
@@ -156,12 +155,11 @@ impl Translator for AzureOpenAiTranslator {
             max_tokens,
         };
 
-        let res = self.client.post(&self.endpoint)
-            .header("api-key", self.api_key.trim())
+        let res = http_safety::sensitive_header(self.client.post(&self.endpoint), "api-key", self.api_key.trim())?
             .json(&req_body).send().map_err(|e| {
             anyhow::anyhow!(format!(
                 "Azure OpenAI request failed during OCR correction: {:?}",
-                e
+                e.without_url()
             ))
         })?;
 
@@ -170,15 +168,15 @@ impl Translator for AzureOpenAiTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "Azure OpenAI API error during OCR correction {}: {}",
-                status, body_text
+                "Azure OpenAI API error during OCR correction {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: AzureOpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse Azure OpenAI API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse Azure OpenAI API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct OpenAiTranslator {
@@ -42,9 +42,9 @@ impl OpenAiTranslator {
         let endpoint = format!("{}/models", base_url.trim_end_matches('/'));
         let mut req = client.get(&endpoint);
         if !api_key.trim().is_empty() {
-            req = req.bearer_auth(api_key.trim());
+            req = http_safety::bearer(req, api_key)?;
         }
-        let resp = req.send()?;
+        let resp = req.send().map_err(reqwest::Error::without_url)?;
         if resp.status().is_success() {
             #[derive(serde::Deserialize)]
             struct ModelsResp {
@@ -55,7 +55,8 @@ impl OpenAiTranslator {
                 id: String,
             }
 
-            let parsed: ModelsResp = serde_json::from_str(&resp.text().unwrap_or_default())?;
+            let parsed: ModelsResp = serde_json::from_str(&resp.text().unwrap_or_default())
+                .map_err(|_| anyhow::anyhow!("Failed to parse OpenAI models response"))?;
             let mut m_list: Vec<String> = parsed.data.into_iter().map(|i| i.id).collect();
             m_list.sort();
             Ok(m_list)
@@ -123,13 +124,13 @@ impl Translator for OpenAiTranslator {
 
         let mut req = self.client.post(&endpoint);
         if !self.api_key.trim().is_empty() {
-            req = req.bearer_auth(self.api_key.trim());
+            req = http_safety::bearer(req, &self.api_key)?;
         }
 
         let res = req.json(&req_body).send().map_err(|e| {
             anyhow::anyhow!(format!(
                 "OpenAI compatible request failed: {:?}",
-                e
+                e.without_url()
             ))
         })?;
 
@@ -138,15 +139,15 @@ impl Translator for OpenAiTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "OpenAI API error {}: {}",
-                status, body_text
+                "OpenAI API error {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: OpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse OpenAI API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse OpenAI API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 
@@ -194,13 +195,13 @@ impl Translator for OpenAiTranslator {
 
         let mut req = self.client.post(&endpoint);
         if !self.api_key.trim().is_empty() {
-            req = req.bearer_auth(self.api_key.trim());
+            req = http_safety::bearer(req, &self.api_key)?;
         }
 
         let res = req.json(&req_body).send().map_err(|e| {
             anyhow::anyhow!(format!(
                 "OpenAI compatible request failed during OCR correction: {:?}",
-                e
+                e.without_url()
             ))
         })?;
 
@@ -209,15 +210,15 @@ impl Translator for OpenAiTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "OpenAI API error during OCR correction {}: {}",
-                status, body_text
+                "OpenAI API error during OCR correction {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: OpenAiResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse OpenAI API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse OpenAI API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 

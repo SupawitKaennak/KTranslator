@@ -204,6 +204,7 @@ impl App {
         }
 
         self.settings = updated;
+        crate::infrastructure::history_recorder::set_recording_enabled(self.settings.history_recording_enabled);
         if theme_changed {
             let mut visuals = if self.settings.dark_mode { egui::Visuals::dark() } else { egui::Visuals::light() };
             visuals.window_corner_radius = 6.0.into();

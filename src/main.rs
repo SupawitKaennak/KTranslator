@@ -39,7 +39,24 @@ fn main() -> eframe::Result<()> {
         height,
     };
 
-    let settings = infrastructure::settings::load_settings().unwrap_or_default();
+    let loaded = match infrastructure::settings::load_settings() {
+        Ok(settings) => settings,
+        Err(error) => {
+            let message = format!("KTranslator could not safely load or recover its settings. The existing files were left in place.\n\n{error:#}\n\nไม่สามารถอ่านหรือกู้คืนการตั้งค่าได้ โดยไฟล์เดิมยังคงอยู่");
+            tracing::error!("{message}");
+            #[cfg(windows)]
+            unsafe {
+                use windows::core::PCWSTR;
+                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+                let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+                let title: Vec<u16> = "KTranslator".encode_utf16().chain(Some(0)).collect();
+                MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR);
+            }
+            std::process::exit(1);
+        }
+    };
+    let settings = loaded.settings;
+    let recovery = loaded.recovery;
     let graphics_backend = settings.perf.graphics_backend;
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -58,6 +75,20 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "KTranslator",
         native_options,
-        Box::new(move |cc| Ok(Box::new(user_interface::App::new(cc, settings)))),
+        Box::new(move |cc| {
+            let app = user_interface::App::new(cc, settings);
+            if let Some(recovery) = recovery {
+                let i18n = user_interface::i18n::get_i18n(app.settings.ui_language);
+                let status = if recovery.used_previous_backup {
+                    i18n.tr("The previous settings backup was restored.", "กู้คืนการตั้งค่าจากไฟล์สำรองก่อนหน้าแล้ว")
+                } else {
+                    i18n.tr("No usable previous backup was found; default settings were loaded.", "ไม่พบไฟล์สำรองก่อนหน้าที่ใช้ได้ จึงใช้ค่าเริ่มต้น")
+                };
+                app.err_handler.report_simple(format!("{}\n{}\n{} {}",
+                    i18n.tr("The settings file was damaged.", "ไฟล์การตั้งค่าเสียหาย"), status,
+                    i18n.tr("Original saved at:", "บันทึกไฟล์เดิมไว้ที่:"), recovery.original_backup.display()));
+            }
+            Ok(Box::new(app))
+        }),
     )
 }

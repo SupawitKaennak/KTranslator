@@ -219,6 +219,7 @@ impl BackgroundCoordinator {
                     jp_merge_vertical: settings.txt_proc.jp_merge_vertical,
                     th_segmentation: settings.txt_proc.th_segmentation,
                     enable_batching: settings.perf.enable_batching,
+                    history_recording_token: crate::infrastructure::history_recorder::recording_token(),
                     enable_llm_ocr_correction: settings.enable_llm_ocr_correction
                         && !matches!(settings.provider,
                             crate::infrastructure::settings::TranslationProvider::Google

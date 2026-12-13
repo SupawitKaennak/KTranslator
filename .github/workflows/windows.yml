@@ -1,0 +1,50 @@
+name: Windows build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check toolchain
+        run: rustc --version
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Run automated tests
+        run: cargo test --locked -- --quiet
+      - name: Check portable packaging
+        shell: pwsh
+        run: ./tests/package_windows.ps1
+      - name: Remove debug build before release build
+        if: matrix.os == 'windows-2025'
+        run: cargo clean
+      - name: Build release
+        if: matrix.os == 'windows-2025'
+        run: cargo build --release --locked
+      - name: Create portable package
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -SkipBuild
+      - name: Upload test artifact
+        if: matrix.os == 'windows-2025'
+        uses: actions/upload-artifact@v7
+        with:
+          name: KTranslator-portable-windows-x64
+          path: dist/KTranslator-*-win-x64.zip
+          if-no-files-found: error
+          retention-days: 7

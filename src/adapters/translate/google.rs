@@ -217,7 +217,7 @@ impl GoogleTranslator {
                         let resp_text = match resp.text() {
                             Ok(t) => t,
                             Err(e) => {
-                                last_err = Some(format!("Read text error: {}", e));
+                                last_err = Some(format!("Read text error: {}", e.without_url()));
                                 continue;
                             }
                         };
@@ -225,11 +225,7 @@ impl GoogleTranslator {
                         let v: Value = match serde_json::from_str(&resp_text) {
                             Ok(val) => val,
                             Err(e) => {
-                                last_err = Some(format!(
-                                    "JSON parse error: {} | raw: {}",
-                                    e,
-                                    resp_text.chars().take(200).collect::<String>()
-                                ));
+                                last_err = Some(format!("JSON parse error at line {}, column {}", e.line(), e.column()));
                                 continue;
                             }
                         };
@@ -251,13 +247,9 @@ impl GoogleTranslator {
                                 tracing::warn!(
                                     sl = sl,
                                     tl = tl,
-                                    "Google Translate: could not extract translation. Response: {}",
-                                    resp_text.chars().take(300).collect::<String>()
+                                    "Google Translate: could not extract translation from the response"
                                 );
-                                last_err = Some(format!(
-                                    "Empty translation returned. Response snippet: {}",
-                                    resp_text.chars().take(200).collect::<String>()
-                                ));
+                                last_err = Some("Empty translation returned or unexpected response format".to_string());
                             }
                         }
                     } else if resp.status().as_u16() == 429 {
@@ -273,7 +265,7 @@ impl GoogleTranslator {
                 }
                 Err(e) => {
                     tracing::warn!(attempt = attempt + 1, response_ms = request_started.elapsed().as_millis(), timeout = e.is_timeout(), "Google Translate HTTP request failed");
-                    last_err = Some(format!("Request send error: {}", e));
+                    last_err = Some(format!("Request send error: {}", e.without_url()));
                 }
             }
 

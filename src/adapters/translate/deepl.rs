@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct DeeplTranslator {
@@ -56,16 +56,15 @@ impl Translator for DeeplTranslator {
             target_lang,
         };
 
-        let res = self
+        let res = http_safety::sensitive_header(self
             .client
-            .post(self.get_endpoint())
-            .header("Authorization", format!("DeepL-Auth-Key {}", self.api_key))
+            .post(self.get_endpoint()), "authorization", &format!("DeepL-Auth-Key {}", self.api_key.trim()))?
             .json(&req_body)
             .send()
             .map_err(|e| {
                 anyhow::anyhow!(format!(
                     "DeepL request failed: {:?}",
-                    e
+                    e.without_url()
                 ))
             })?;
 
@@ -74,15 +73,15 @@ impl Translator for DeeplTranslator {
 
         if !status.is_success() {
             return Err(anyhow::anyhow!(format!(
-                "DeepL API error {}: {}",
-                status, body_text
+                "DeepL API error {}:{}",
+                status, http_safety::error_fields(&body_text, &self.api_key)
             )));
         }
 
         let resp: DeeplResponse = serde_json::from_str(&body_text).map_err(|e| {
             anyhow::anyhow!(format!(
-                "Failed to parse DeepL API response: {}, response was: {}",
-                e, body_text
+                "Failed to parse DeepL API response at line {}, column {}",
+                e.line(), e.column()
             ))
         })?;
 
