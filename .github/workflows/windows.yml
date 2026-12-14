@@ -2,6 +2,8 @@ name: KTranslator Windows Version.
 
 on:
   push:
+    branches:
+      - '**'
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +17,7 @@ defaults:
 jobs:
   windows:
     name: Build and test
-    runs-on: windows-2025
+    runs-on: windows-2025 
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -39,7 +41,7 @@ jobs:
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@v7
         with:
-          path: dist/KTranslator-*-win-x64.zip
+          path: dist/KTranslator-v*-win-x64.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
