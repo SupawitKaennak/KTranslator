@@ -676,9 +676,6 @@ impl eframe::App for App {
             self.region_session = None;
         }
 
-        let mut required_height: f32 = 0.0;
-        let mut required_width: f32 = 520.0;
-
         egui::TopBottomPanel::top("top_bar")
             .frame(egui::Frame::side_top_panel(ctx.style().as_ref()).inner_margin(8.0))
             .show(ctx, |ui| {
@@ -795,67 +792,67 @@ impl eframe::App for App {
                         }
                     });
                 });
-                required_height += ui.min_size().y;
             });
+
+        let mut scroll_to_new_region = false;
+        egui::TopBottomPanel::bottom("region_actions").show(ctx, |ui| {
+            if ui.button(format!("➕ {}", i18n.add_region)).clicked() {
+                let mut model = self.model.lock();
+                model.add_slot();
+                self.slots_runtime.push(SlotRuntimeState::new());
+                scroll_to_new_region = true;
+            }
+            ui.separator();
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(i18n.tip_borderless).small().weak());
+            });
+        });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let slot_count = self.model.lock().slots.len();
 
             let mut remove_idx = None;
-            let content_resp = ui.vertical(|ui| {
-                for i in 0..slot_count {
-                    let mut model = self.model.lock();
-                    let resp = render_slot_item(
-                        ui,
-                        i,
-                        &mut model,
-                        &self.slots_runtime[i],
-                        &self.available_screens,
-                        self.settings.ui_language,
-                    );
-                    if resp.should_remove {
-                        remove_idx = Some(i);
-                    }
-                    if resp.do_crop && self.region_session.is_none() {
-                        let display_id = model.slots[i].display_id;
-                        drop(model);
-                        *self.region_finish.lock() = None;
-                        match RegionPicker::start(
+            egui::ScrollArea::vertical()
+                .id_salt("main_regions_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for i in 0..slot_count {
+                        let mut model = self.model.lock();
+                        let resp = render_slot_item(
+                            ui,
                             i,
-                            display_id,
-                            ui.ctx().clone(),
-                            self.region_finish.clone(),
-                        ) {
-                            Ok(picker) => {
-                                self.region_session = Some(picker);
-                            }
-                            Err(error) => {
-                                self.err_handler.report_simple(format!("{error:#}"));
+                            &mut model,
+                            &self.slots_runtime[i],
+                            &self.available_screens,
+                            self.settings.ui_language,
+                        );
+                        if resp.should_remove {
+                            remove_idx = Some(i);
+                        }
+                        if resp.do_crop && self.region_session.is_none() {
+                            let display_id = model.slots[i].display_id;
+                            drop(model);
+                            *self.region_finish.lock() = None;
+                            match RegionPicker::start(
+                                i,
+                                display_id,
+                                ui.ctx().clone(),
+                                self.region_finish.clone(),
+                            ) {
+                                Ok(picker) => {
+                                    self.region_session = Some(picker);
+                                }
+                                Err(error) => {
+                                    self.err_handler.report_simple(format!("{error:#}"));
+                                }
                             }
                         }
+                        ui.add_space(8.0);
                     }
-                    ui.add_space(8.0);
-                }
-
-                ui.add_space(8.0);
-                if ui.button(format!("➕ {}", i18n.add_region)).clicked() {
-                    let mut model = self.model.lock();
-                    model.add_slot();
-                    self.slots_runtime.push(SlotRuntimeState::new());
-                }
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(i18n.tip_borderless).small().weak());
+                    if scroll_to_new_region {
+                        ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                    }
                 });
-            });
-
-            required_height += content_resp.response.rect.height();
-            // Pin the width to prevent the feedback loop growth bug
-            required_width = 560.0;
-            // Add padding for the window bottom
-            required_height += 40.0;
 
             if let Some(idx) = remove_idx {
                 self.region_session = None;

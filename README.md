@@ -18,7 +18,7 @@ A Windows screen translator that captures a selected region, recognizes text wit
 - **แปลพื้นที่บนหน้าจอ:** เลือกพื้นที่จากเกม มังงะ เอกสาร หรือโปรแกรมอื่น แล้วแสดงคำแปลทับภาพหรืออ่านใน Popup
 - **เลือก OCR ตามการใช้งาน:** รองรับ Windows OCR, Built-in PaddleOCR และ MangaOCR โดยตั้งค่าแยกสำหรับโหมด Game, Manga และ Document
 - **ปรับแต่ง overlay:** ตั้งค่าขนาด สี ขอบตัวอักษร การจัดแนว และตำแหน่งคำแปล พร้อมการจัดรูปภาษาไทย
-- **ลบข้อความต้นฉบับ:** เลือกสีพื้นเอง ใช้สีจากภาพ หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
+- **พื้นหลังคำแปล:** เลือกสีพื้นเอง ใช้สีจากภาพ เบลอพื้นหลัง หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
 - **เลือกบริการแปล:** รองรับ Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, OpenAI-compatible API, Ollama และ LM Studio
 - **ปรับประสิทธิภาพ:** เลือกวิธีจับภาพ GDI, DXGI หรือ Windows Graphics Capture และเลือก CPU, DirectML, CUDA หรือ TensorRT ตามอุปกรณ์ที่รองรับ
 - **กราฟิกหน้าต่างและ overlay:** เลือก Auto, Vulkan, DirectX 12 หรือ OpenGL ใน Performance Tuning และเปิดโปรแกรมใหม่เพื่อใช้ค่า หากไม่พบอุปกรณ์ที่รองรับตัวเลือก โปรแกรมจะเลือก backend ที่รองรับแทน
@@ -57,6 +57,8 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 
 ### Adaptive Inpaint
 
+ใน **Display Settings** เลือก **Blur Background** เพื่อเบลอภาพล่าสุดบริเวณคำแปลโดยไม่ต้องดาวน์โหลดโมเดล ข้อความเดิมอาจยังเห็นเป็นเงาจาง ๆ หากยังไม่มีภาพ พื้นจะโปร่งใสชั่วคราว
+
 เลือก **Adaptive Inpaint (Hayai + Classic)** ใน **Display Settings** และกด **Download Hayai** หากยังไม่มีโมเดล โปรแกรมใช้ mask จากสีของข้อความ แสดงผลซ่อมแบบเร็วเมื่อพื้นเหมาะสม และใช้ Hayai ซ่อมพื้นที่ที่รองรับ
 
 คุณภาพขึ้นอยู่กับ OCR, mask และภาพต้นฉบับ โดยข้อความอาจเหลือบางส่วนหรือเส้นภาพใกล้เคียงอาจได้รับผลกระทบได้ หน้า Display Settings แสดงสถานะ ข้อผิดพลาด และปุ่ม **Retry inpainting**
@@ -76,7 +78,7 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 - **Screen regions:** Capture text from games, manga, documents, and other applications; read translations in an overlay or popup.
 - **OCR engines:** Choose Windows OCR, Built-in PaddleOCR, or MangaOCR independently for Game, Manga, and Document modes.
 - **Customizable overlay:** Adjust text size, color, outline, alignment, and placement, with Thai text layout support.
-- **Text removal:** Choose a manual background color, sample the surrounding image, or use Adaptive Inpaint with Hayai and Classic.
+- **Translation backgrounds:** Choose a manual color, sample the image, blur the background, or use Adaptive Inpaint with Hayai and Classic.
 - **Translation providers:** Use Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, an OpenAI-compatible API, Ollama, or LM Studio.
 - **Capture and acceleration:** Select GDI, DXGI, or Windows Graphics Capture, and use CPU, DirectML, CUDA, or TensorRT when supported by your system.
 - **Window and overlay graphics:** Choose Auto, Vulkan, DirectX 12, or OpenGL in Performance Tuning and restart the app. If the selected backend has no compatible adapter, a compatible backend is selected instead.
@@ -114,6 +116,8 @@ Select **Approve all matching** to approve all pending entries matching the sear
 Use **Delete** or select multiple entries and choose **Delete selected** to discard unwanted records. **Clear all history** removes all entries after confirmation. Deleted text is not recorded again until the app is restarted; existing exported backups are unchanged.
 
 ### Adaptive Inpaint
+
+In **Display Settings**, select **Blur Background** to blur the latest captured image behind translations without downloading a model. Original text may remain faintly visible; the background remains transparent until a frame is available.
 
 Select **Adaptive Inpaint (Hayai + Classic)** in **Display Settings**, then use **Download Hayai** if the model is missing. The application builds a color-based text mask, provides a fast repair on suitable backgrounds, and uses Hayai for supported regions.
 

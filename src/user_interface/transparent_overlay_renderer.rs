@@ -9,6 +9,73 @@ use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+#[derive(Clone)]
+struct CachedBlur {
+    frame: std::sync::Weak<Vec<u8>>,
+    dimensions: [u32; 2],
+    avoid_black: bool,
+    texture: egui::TextureHandle,
+}
+
+fn blur_texture(
+    ctx: &egui::Context,
+    slot_idx: usize,
+    frame: &crate::core::ports::FrameRgba,
+    avoid_black: bool,
+) -> Option<egui::TextureHandle> {
+    let id = egui::Id::new(("blur_background_texture", slot_idx));
+    let previous = ctx.data(|data| data.get_temp::<CachedBlur>(id));
+    if let Some(cached) = previous.filter(|cached| {
+        cached.frame.ptr_eq(&Arc::downgrade(&frame.data))
+            && cached.dimensions == [frame.width, frame.height]
+            && cached.avoid_black == avoid_black
+    }) {
+        return Some(cached.texture);
+    }
+    let image = super::blur_background::blurred_frame(frame, avoid_black)?;
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    );
+    let texture = ctx.load_texture(
+        format!("blur-background-{slot_idx}"),
+        color_image,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            id,
+            CachedBlur {
+                frame: Arc::downgrade(&frame.data),
+                dimensions: [frame.width, frame.height],
+                avoid_black,
+                texture: texture.clone(),
+            },
+        )
+    });
+    Some(texture)
+}
+
+/// Draw the matching captured area, or the existing color fallback if missing.
+fn paint_background(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    color: egui::Color32,
+    blur: Option<&egui::TextureHandle>,
+    frame_rect: egui::Rect,
+) {
+    let Some(blur) = blur.filter(|_| frame_rect.is_positive()) else {
+        painter.rect_filled(rect, radius, color);
+        return;
+    };
+    if let Some(mesh) = super::blur_background::feathered_mesh(rect, frame_rect, blur.id()) {
+        painter
+            .with_clip_rect(frame_rect)
+            .add(egui::Shape::mesh(mesh));
+    }
+}
+
 /// `rgba` is the unmultiplied color selected by the user. Color-key avoidance
 /// is only needed if the per-pixel alpha path cannot be initialized.
 pub(super) fn overlay_color(rgba: [u8; 4], legacy_color_key: bool) -> egui::Color32 {
@@ -504,6 +571,7 @@ pub fn render_overlay_viewport(
                         egui::TextureHandle,
                     )>,
                 >>(egui::Id::new(("adaptive_inpaint_texture", slot_idx)));
+                d.remove::<CachedBlur>(egui::Id::new(("blur_background_texture", slot_idx)));
             });
         }
         return;
@@ -639,12 +707,23 @@ pub fn render_overlay_viewport(
                         frame.filter(|f| super::adaptive_inpaint::frame_matches_translation_cached(&adaptive_state, f, displayed_frame_hash))
                             .and_then(|f| super::adaptive_inpaint::request(&adaptive_state, f, &ocr_lines, language_version, &overlay_settings.perf))
                     } else { None };
+                    let blur_mode = overlay_settings.inpaint_mode == crate::infrastructure::settings::InpaintMode::Blur;
+                    let blur_frame = if show_overlay && blur_mode {
+                        // Blur the latest capture immediately; unlike an AI repair it
+                        // does not need to wait for the displayed OCR frame hash.
+                        last_frame_arc.lock().clone()
+                    } else { None };
+                    let blur = blur_frame.as_ref().and_then(|frame| blur_texture(ctx, slot_idx, frame, legacy_color_key));
+                    if blur.is_none() {
+                        ctx.data_mut(|d| d.remove::<CachedBlur>(egui::Id::new(("blur_background_texture", slot_idx))));
+                    }
                     let repaired = adaptive.as_ref().map(|(_, patches)| repaired_lines(patches, &trans_lines)).unwrap_or_default();
                     #[cfg(target_os = "windows")]
                     let content_signature = overlay_signature(
                         &ocr_lines, &trans_lines, &yolo_bubbles, &fallback_text, show_overlay,
                         &overlay_settings, full_rect, ppp, &sampled_bg_colors,
-                    ) ^ adaptive.as_ref().map_or(0, |(revision, _)| revision.wrapping_mul(0x9e3779b97f4a7c15));
+                    ) ^ adaptive.as_ref().map_or(0, |(revision, _)| revision.wrapping_mul(0x9e3779b97f4a7c15))
+                      ^ blur_frame.as_ref().filter(|_| blur.is_some()).map_or(0, |frame| (Arc::as_ptr(&frame.data) as usize as u64).wrapping_mul(0x517cc1b727220a95));
 
                     if show_overlay {
                         if let Some((_, patches)) = adaptive.as_ref() {
@@ -682,7 +761,7 @@ pub fn render_overlay_viewport(
                             }
                             ctx.data_mut(|d| d.insert_temp(cache_id, cached));
                         }
-                        let overlay_bg_color = overlay_color(overlay_settings.overlay_bg_color, legacy_color_key);
+                        let overlay_bg_color = if blur_mode { egui::Color32::TRANSPARENT } else { overlay_color(overlay_settings.overlay_bg_color, legacy_color_key) };
                         let overlay_text_color = overlay_color(overlay_settings.overlay_text_color, legacy_color_key);
                         let text_outline = outline_style(&overlay_settings, legacy_color_key);
                         let overlay_padding = overlay_settings.overlay_padding;
@@ -702,7 +781,7 @@ pub fn render_overlay_viewport(
                                     let bg = sampled_bg_colors.get(idx).copied().unwrap_or(fallback_bg_array);
                                     let tc = crate::core::usecases::inpainting::contrast_text_color(bg);
                                     (
-                                        if repaired.get(idx).copied().unwrap_or(false) { egui::Color32::TRANSPARENT } else { overlay_color(bg, legacy_color_key) },
+                                        if blur_mode || repaired.get(idx).copied().unwrap_or(false) { egui::Color32::TRANSPARENT } else { overlay_color(bg, legacy_color_key) },
                                         overlay_color(tc, legacy_color_key),
                                     )
                                 } else {
@@ -738,6 +817,15 @@ pub fn render_overlay_viewport(
                                 }
 
                                 if let Some(base_rect) = text_union_rect {
+                                    if blur.is_some() {
+                                        for line in &block_lines {
+                                            let source_rect = egui::Rect::from_min_size(
+                                                full_rect.min + egui::vec2(line.x / ppp, line.y / ppp),
+                                                egui::vec2(line.w / ppp, line.h / ppp),
+                                            ).expand(8.0 / ppp);
+                                            paint_background(&painter, source_rect, 0.0, block_bg_color, blur.as_ref(), full_rect);
+                                        }
+                                    }
                                     // 1. Try to find a matching YOLO bubble
                                     let mut matched_bubble_rect: Option<egui::Rect> = None;
 
@@ -778,7 +866,7 @@ pub fn render_overlay_viewport(
                                     if overlay_settings.overlay_follow_text_geometry && matched_bubble_rect.is_none()
                                         && crate::user_interface::oriented_overlay::render(
                                             ctx, &painter, &block_lines, &full_text, &overlay_settings,
-                                            ppp, block_bg_color, block_text_color, full_rect, idx, legacy_color_key,
+                                            ppp, if blur.is_some() { egui::Color32::TRANSPARENT } else { block_bg_color }, block_text_color, full_rect, idx, legacy_color_key,
                                         ) {
                                         last_bottom_y = last_bottom_y.max(base_rect.bottom());
                                         idx = j;
@@ -878,7 +966,7 @@ pub fn render_overlay_viewport(
                                                 galley = candidate;
                                             }
                                         }
-                                        painter.rect_filled(final_bg_rect, overlay_corner_radius, block_bg_color);
+                                        paint_background(&painter, final_bg_rect, overlay_corner_radius, block_bg_color, blur.as_ref(), full_rect);
                                         last_bottom_y = last_bottom_y.max(final_bg_rect.max.y);
                                         let x = match align {
                                             egui::Align::Min => final_bg_rect.left() + padding,
@@ -914,7 +1002,7 @@ pub fn render_overlay_viewport(
                                             final_bg_rect = final_bg_rect.expand2(egui::vec2(diff / 2.0, 0.0));
                                         }
 
-                                        painter.rect_filled(final_bg_rect, overlay_corner_radius, block_bg_color);
+                                        paint_background(&painter, final_bg_rect, overlay_corner_radius, block_bg_color, blur.as_ref(), full_rect);
                                         last_bottom_y = last_bottom_y.max(final_bg_rect.max.y);
 
                                         // PERFECT CENTERING
@@ -951,7 +1039,7 @@ pub fn render_overlay_viewport(
                                         );
 
                                         last_bottom_y = last_bottom_y.max(bg.max.y);
-                                        painter.rect_filled(bg, overlay_corner_radius, block_bg_color);
+                                        paint_background(&painter, bg, overlay_corner_radius, block_bg_color, blur.as_ref(), full_rect);
 
                                         if !galley.rows.is_empty() {
                                             // PERFECT CENTERING
@@ -992,7 +1080,7 @@ pub fn render_overlay_viewport(
                                         pos - egui::vec2(overlay_padding, overlay_padding/2.0),
                                         galley.size() + egui::vec2(overlay_padding*2.0, overlay_padding),
                                     );
-                                    painter.rect_filled(bg, overlay_corner_radius, overlay_bg_color);
+                                    paint_background(&painter, bg, overlay_corner_radius, overlay_bg_color, blur.as_ref(), full_rect);
                                     let line_h = galley.size().y;
                                     paint_outlined_text(&painter, pos, galley, overlay_text_color, text_outline);
                                     y += line_h + 4.0;
@@ -1028,7 +1116,7 @@ pub fn render_overlay_viewport(
                                     galley.size() + egui::vec2(overlay_padding*2.0, overlay_padding),
                                 );
                                 tracing::debug!("Drawing fallback line at pos: {:?} with bg: {:?}", pos, bg);
-                                painter.rect_filled(bg, overlay_corner_radius, overlay_bg_color);
+                                paint_background(&painter, bg, overlay_corner_radius, overlay_bg_color, blur.as_ref(), full_rect);
                                 let line_h = galley.size().y;
                                 paint_outlined_text(&painter, pos, galley, overlay_text_color, text_outline);
                                 y += line_h + 4.0;

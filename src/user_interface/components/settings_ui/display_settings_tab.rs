@@ -21,40 +21,63 @@ pub(super) fn render_tab_overlay(
 
     // ── Inpaint Mode ──────────────────────────────────────────────────────
     ui.label(i18n.tr("Overlay Mode:", "โหมด Overlay:"));
-    ui.horizontal(|ui| {
-        ui.radio_value(
-            &mut settings.inpaint_mode,
-            InpaintMode::Manual,
-            i18n.tr("🎨 Manual Color", "🎨 กำหนดสีเอง"),
-        )
-        .on_hover_text(i18n.tr(
-            "Use the color pickers below to set overlay colors manually.",
-            "เลือกสีพื้นและตัวอักษรด้วยตนเองด้านล่าง",
-        ));
-        ui.radio_value(
-            &mut settings.inpaint_mode,
-            InpaintMode::AutoSample,
-            i18n.tr("✨ Auto Inpaint (Manga)", "✨ Inpaint อัตโนมัติ (มังงะ)"),
-        )
-        .on_hover_text(i18n.tr(
-            "Samples surrounding pixels to match the background color of each text box.\n\
-             Best for manga with white or solid-color backgrounds.\n\
-             Text color is chosen automatically for maximum readability.",
-            "สุ่มสีบริเวณรอบข้อความให้ใกล้เคียงพื้นหลัง เหมาะกับมังงะที่มีพื้นสีเรียบ และเลือกสีตัวอักษรอัตโนมัติเพื่อให้อ่านง่าย",
-        ));
-    });
-    ui.radio_value(
-        &mut settings.inpaint_mode,
-        InpaintMode::Adaptive,
-        i18n.tr(
-            "✨ Adaptive Inpaint (Hayai + Classic)",
-            "✨ Inpaint แบบปรับอัตโนมัติ (Hayai + Classic)",
-        ),
-    )
-    .on_hover_text(i18n.tr(
-        "Uses a color-based text mask and Hayai Inpaint Nano.",
-        "ใช้สีสร้าง mask ข้อความและซ่อมด้วย Hayai Inpaint Nano",
-    ));
+    egui::ScrollArea::horizontal()
+        .id_salt("overlay_mode_scroll")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.radio_value(
+                    &mut settings.inpaint_mode,
+                    InpaintMode::Manual,
+                    i18n.tr("Manual Color", "กำหนดสีเอง"),
+                )
+                .on_hover_text(i18n.tr(
+                    "Use the color pickers below to set overlay colors manually.",
+                    "เลือกสีพื้นและตัวอักษรด้วยตนเองด้านล่าง",
+                ));
+                ui.radio_value(
+                    &mut settings.inpaint_mode,
+                    InpaintMode::AutoSample,
+                    i18n.tr("Auto Inpaint (Manga)", "Inpaint อัตโนมัติ (มังงะ)"),
+                )
+                .on_hover_text(i18n.tr(
+                    "Samples surrounding pixels to match the background color of each text box.\n\
+                     Best for manga with white or solid-color backgrounds.\n\
+                     Text color is chosen automatically for maximum readability.",
+                    "สุ่มสีบริเวณรอบข้อความให้ใกล้เคียงพื้นหลัง เหมาะกับมังงะที่มีพื้นสีเรียบ และเลือกสีตัวอักษรอัตโนมัติเพื่อให้อ่านง่าย",
+                ));
+                ui.radio_value(
+                    &mut settings.inpaint_mode,
+                    InpaintMode::Blur,
+                    i18n.tr("Blur Background", "เบลอพื้นหลัง"),
+                )
+                .on_hover_text(i18n.tr(
+                    "Blur the captured image behind translations without an AI model. Original text may remain faintly visible.",
+                    "เบลอภาพที่จับได้บริเวณคำแปลโดยไม่ใช้โมเดล AI ข้อความต้นฉบับอาจยังเห็นเป็นเงาจาง ๆ",
+                ));
+                ui.radio_value(
+                    &mut settings.inpaint_mode,
+                    InpaintMode::Adaptive,
+                    i18n.tr(
+                        "Adaptive Inpaint (Hayai + Classic)",
+                        "Inpaint แบบปรับอัตโนมัติ (Hayai + Classic)",
+                    ),
+                )
+                .on_hover_text(i18n.tr(
+                    "Uses a color-based text mask and Hayai Inpaint Nano.",
+                    "ใช้สีสร้าง mask ข้อความและซ่อมด้วย Hayai Inpaint Nano",
+                ));
+            });
+        });
+    if settings.inpaint_mode == InpaintMode::Blur && capture_may_include_overlay(settings) {
+        ui.colored_label(
+            egui::Color32::from_rgb(235, 150, 0),
+            i18n.tr(
+                "Screen capture may include the overlay and blur it repeatedly. Adjust Screenshot Mode in General.",
+                "การจับภาพอาจติด overlay และทำให้ภาพเบลอซ้ำ ปรับโหมดแคปจอได้ที่หน้า General",
+            ),
+        );
+    }
     if settings.inpaint_mode == InpaintMode::Adaptive {
         ui.weak(tr(
             thai,

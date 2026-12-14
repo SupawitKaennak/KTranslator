@@ -188,7 +188,7 @@ pub fn show_settings_window(
         viewport_id,
         egui::ViewportBuilder::default()
             .with_title(format!("KTranslator - {}", i18n.settings))
-            .with_inner_size([720.0, 500.0])
+            .with_inner_size([900.0, 500.0])
             .with_resizable(true)
             .with_visible(false)
             .with_always_on_top(),
