@@ -125,7 +125,9 @@ impl TranslationPipeline {
         } = p;
         let _span = tracing::info_span!("execute_slot", slot = slot_idx).entered();
         let capture_started = std::time::Instant::now();
-        let frame = capture.capture_rect(rect, display_id)?;
+        let captured = capture.capture_rect(rect, display_id);
+        status_tx.captured(capture_started.elapsed());
+        let frame = captured?;
         tracing::debug!(
             slot = slot_idx,
             elapsed_ms = capture_started.elapsed().as_millis(),
@@ -193,6 +195,11 @@ impl TranslationPipeline {
                 });
             }
             StabilityDecision::Ready => {}
+        }
+        if first_unstable_at != 0 {
+            status_tx.stability_wait(std::time::Duration::from_millis(
+                now.saturating_sub(first_unstable_at),
+            ));
         }
 
         if let Some(cache_hit) = crate::core::usecases::pipeline_cache::check_cache(
@@ -325,7 +332,10 @@ impl TranslationPipeline {
                 });
                 tracing::info!(slot = slot_idx, "Applying LLM OCR correction");
                 let corr_hint = source_lang.as_ref().or(detected_source_tag.as_ref());
-                match translator_arc.correct_text(&ocr_text_base, corr_hint) {
+                let correction_started = std::time::Instant::now();
+                let correction = translator_arc.correct_text(&ocr_text_base, corr_hint);
+                status_tx.corrected(correction_started.elapsed());
+                match correction {
                     Ok(corrected) => {
                         tracing::debug!(
                             slot = slot_idx,

@@ -250,7 +250,11 @@ impl BackgroundCoordinator {
                     contextual_translation: settings.trans_behavior.contextual_translation,
                     context_window_size: settings.realtime.context_window_size,
                     last_frame_arc: slots_runtime[i].last_frame.clone(),
-                    status_tx: WorkerSender::new(self.bg_tx.clone(), task_id),
+                    status_tx: WorkerSender::tracked(
+                        self.bg_tx.clone(),
+                        task_id,
+                        slots_runtime[i].diagnostics.clone(),
+                    ),
                     wake: wake.clone(),
                 },
             };
@@ -283,6 +287,7 @@ pub struct SlotTask {
 impl SlotTask {
     pub fn run(self) {
         let tx = self.context.status_tx.clone();
+        tx.started();
         let wake_worker = self.context.wake.clone();
         let slot_idx = self.context.slot_idx;
         let language_version = self.context.language_version;

@@ -674,6 +674,7 @@ pub fn render_overlay_viewport(
     let platform_svc = platform.clone();
     let last_frame_arc = runtime.last_frame.clone();
     let adaptive_state = runtime.adaptive_inpaint.clone();
+    let diagnostics = runtime.diagnostics.clone();
 
     ctx.show_viewport_deferred(
         viewport_id,
@@ -1246,6 +1247,7 @@ pub fn render_overlay_viewport(
                     // Without this, the deferred viewport only paints when explicitly
                     // woken up by the parent — causing it to freeze after the first frame.
                     if show_overlay {
+                        diagnostics.lock().overlay_drawn(displayed_frame_hash);
                         ctx.request_repaint_after(std::time::Duration::from_millis(150));
                     }
                     #[cfg(target_os = "windows")]

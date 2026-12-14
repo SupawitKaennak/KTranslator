@@ -30,23 +30,74 @@ pub type RepaintCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
 pub struct WorkerMessage {
     pub task_id: u64,
     pub result: BgResult,
+    pub sent_at: std::time::Instant,
 }
 
 #[derive(Clone)]
 pub struct WorkerSender {
     tx: mpsc::Sender<WorkerMessage>,
     task_id: u64,
+    diagnostics:
+        Option<std::sync::Arc<parking_lot::Mutex<super::pipeline_diagnostics::RegionDiagnostics>>>,
 }
 
 impl WorkerSender {
+    #[cfg(test)]
     pub fn new(tx: mpsc::Sender<WorkerMessage>, task_id: u64) -> Self {
-        Self { tx, task_id }
+        Self {
+            tx,
+            task_id,
+            diagnostics: None,
+        }
+    }
+
+    pub fn tracked(
+        tx: mpsc::Sender<WorkerMessage>,
+        task_id: u64,
+        diagnostics: std::sync::Arc<
+            parking_lot::Mutex<super::pipeline_diagnostics::RegionDiagnostics>,
+        >,
+    ) -> Self {
+        diagnostics.lock().queued(task_id);
+        Self {
+            tx,
+            task_id,
+            diagnostics: Some(diagnostics),
+        }
+    }
+
+    pub fn started(&self) {
+        if let Some(d) = &self.diagnostics {
+            d.lock().started(self.task_id);
+        }
+    }
+
+    pub fn captured(&self, elapsed: std::time::Duration) {
+        if let Some(d) = &self.diagnostics {
+            d.lock().captured(self.task_id, elapsed);
+        }
+    }
+
+    pub fn corrected(&self, elapsed: std::time::Duration) {
+        if let Some(d) = &self.diagnostics {
+            d.lock().corrected(self.task_id, elapsed);
+        }
+    }
+
+    pub fn stability_wait(&self, elapsed: std::time::Duration) {
+        if let Some(d) = &self.diagnostics {
+            d.lock().stability_wait(self.task_id, elapsed);
+        }
     }
 
     pub fn send(&self, result: BgResult) -> Result<(), mpsc::SendError<WorkerMessage>> {
+        if let Some(d) = &self.diagnostics {
+            d.lock().sent(self.task_id, &result);
+        }
         self.tx.send(WorkerMessage {
             task_id: self.task_id,
             result,
+            sent_at: std::time::Instant::now(),
         })
     }
 }

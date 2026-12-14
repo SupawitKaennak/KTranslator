@@ -129,6 +129,7 @@ pub struct PendingStableResult {
 }
 
 pub struct SlotRuntimeState {
+    pub diagnostics: Arc<Mutex<crate::core::pipeline_diagnostics::RegionDiagnostics>>,
     /// True if the slot has a background task running (capture or API)
     pub busy: bool,
     /// Timestamp (ms) when `busy` was last set to true — used for timeout recovery
@@ -179,6 +180,9 @@ pub struct SlotRuntimeState {
 impl SlotRuntimeState {
     pub fn new() -> Self {
         Self {
+            diagnostics: Arc::new(Mutex::new(
+                crate::core::pipeline_diagnostics::RegionDiagnostics::default(),
+            )),
             busy: false,
             busy_since_ms: 0,
             busy_timeout_reported: false,

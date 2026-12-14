@@ -1,4 +1,5 @@
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use parking_lot::Mutex;
@@ -25,6 +26,87 @@ use crate::{
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
+
+/// The application is focused when either the main or the visible settings
+/// window has focus. A missing settings state is reported as unknown.
+fn application_focus(
+    main: Option<bool>,
+    settings_visible: bool,
+    settings: Option<bool>,
+) -> Option<bool> {
+    if !settings_visible {
+        return main;
+    }
+    match (main, settings) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
+fn window_focus_state(ctx: &egui::Context, settings_visible: bool) -> (Option<bool>, Option<bool>) {
+    ctx.input(|input| {
+        let main = input.viewport();
+        let settings = input
+            .raw
+            .viewports
+            .get(&egui::ViewportId::from_hash_of("settings_viewport"))
+            .and_then(|viewport| viewport.focused);
+        (
+            application_focus(main.focused, settings_visible, settings),
+            main.minimized,
+        )
+    })
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct UiCadence {
+    last_tick: Option<Instant>,
+    pub last_gap: Option<Duration>,
+    pub max_gap: Option<Duration>,
+    pub max_focused_gap: Option<Duration>,
+    pub max_unfocused_gap: Option<Duration>,
+    pub max_minimized_gap: Option<Duration>,
+    pub focused: Option<bool>,
+    pub minimized: Option<bool>,
+}
+
+impl UiCadence {
+    fn observe(
+        &mut self,
+        running: bool,
+        focused: Option<bool>,
+        minimized: Option<bool>,
+        now: Instant,
+    ) {
+        let previous_focus = self.focused;
+        let previous_minimized = self.minimized;
+        self.focused = focused;
+        self.minimized = minimized;
+        if !running {
+            self.last_tick = None;
+            return;
+        }
+        if let Some(previous) = self.last_tick {
+            let gap = now.saturating_duration_since(previous);
+            self.last_gap = Some(gap);
+            self.max_gap = Some(self.max_gap.map_or(gap, |old| old.max(gap)));
+            let bucket = if previous_minimized == Some(true) {
+                Some(&mut self.max_minimized_gap)
+            } else if previous_focus == Some(true) {
+                Some(&mut self.max_focused_gap)
+            } else if previous_focus == Some(false) {
+                Some(&mut self.max_unfocused_gap)
+            } else {
+                None
+            };
+            if let Some(maximum) = bucket {
+                *maximum = Some(maximum.map_or(gap, |old| old.max(gap)));
+            }
+        }
+        self.last_tick = Some(now);
+    }
+}
 
 /// Request repaint on all active child viewports (overlay, live frame, popup).
 pub(crate) fn request_child_viewport_repaints(ctx: &egui::Context, model: &AppModel) {
@@ -87,6 +169,7 @@ pub struct App {
     pub(crate) coordinator: BackgroundCoordinator,
     pub(crate) wake: crate::core::pipeline_execution_result::RepaintCallback,
     pub(crate) slots_runtime: Vec<SlotRuntimeState>,
+    pub(crate) ui_cadence: UiCadence,
 
     /// Available displays for capturing (ID, Label)
     pub(crate) available_screens: Vec<(u32, String)>,
@@ -437,6 +520,7 @@ impl App {
                 slots_runtime: &self.slots_runtime,
                 cache_counts,
                 graphics_runtime: self.graphics_runtime.clone(),
+                ui_cadence: self.ui_cadence.clone(),
             },
             self.settings_sync_pending.clone(),
         );
@@ -601,6 +685,15 @@ impl eframe::App for App {
             None
         };
         #[cfg(target_os = "windows")]
+        let settings_visible =
+            self.show_settings && self.tray.as_ref().is_none_or(|tray| !tray.is_hidden());
+        #[cfg(not(target_os = "windows"))]
+        let settings_visible = self.show_settings;
+        let running = self.model.lock().running;
+        let (focused, minimized) = window_focus_state(ctx, settings_visible);
+        self.ui_cadence
+            .observe(running, focused, minimized, Instant::now());
+        #[cfg(target_os = "windows")]
         crate::user_interface::alpha_overlay_presenter::handle_events(ctx);
         if self.settings_save_pending {
             let now = crate::core::utils::now_ms();
@@ -704,6 +797,7 @@ impl eframe::App for App {
                         *running = !*running;
                         self.services.capture.set_active(*running);
                         if *running {
+                            self.ui_cadence = UiCadence::default();
                             // Reset all timers to trigger immediately when starting manually
                             for slot in &mut model.slots {
                                 slot.next_tick_at_ms = 0;
@@ -977,6 +1071,84 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use crate::user_interface::application_services::AppCaches;
+
+    #[test]
+    fn application_focus_includes_open_settings_and_ignores_closed_settings() {
+        assert_eq!(application_focus(Some(true), true, Some(false)), Some(true));
+        assert_eq!(application_focus(Some(false), true, Some(true)), Some(true));
+        assert_eq!(
+            application_focus(Some(false), true, Some(false)),
+            Some(false)
+        );
+        assert_eq!(application_focus(Some(false), true, None), None);
+        assert_eq!(application_focus(None, true, Some(false)), None);
+        assert_eq!(
+            application_focus(Some(false), false, Some(true)),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn focus_state_reads_main_and_settings_viewports() {
+        let ctx = egui::Context::default();
+        let settings = egui::ViewportId::from_hash_of("settings_viewport");
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .focused = Some(false);
+        input.viewports.insert(
+            settings,
+            egui::ViewportInfo {
+                focused: Some(true),
+                ..Default::default()
+            },
+        );
+        let _ = ctx.run(input, |ctx| {
+            assert_eq!(window_focus_state(ctx, true).0, Some(true));
+            assert_eq!(window_focus_state(ctx, false).0, Some(false));
+        });
+    }
+
+    #[test]
+    fn settings_focus_counts_toward_focused_timing() {
+        let mut cadence = UiCadence::default();
+        let now = Instant::now();
+        cadence.observe(
+            true,
+            application_focus(Some(false), true, Some(true)),
+            Some(false),
+            now,
+        );
+        cadence.observe(
+            true,
+            Some(false),
+            Some(false),
+            now + Duration::from_millis(250),
+        );
+        assert_eq!(cadence.max_focused_gap, Some(Duration::from_millis(250)));
+        assert_eq!(cadence.max_unfocused_gap, None);
+    }
+
+    #[test]
+    fn ui_cadence_records_only_active_gaps() {
+        let mut cadence = UiCadence::default();
+        let now = Instant::now();
+        cadence.observe(true, Some(false), Some(true), now);
+        cadence.observe(
+            true,
+            Some(true),
+            Some(false),
+            now + Duration::from_millis(750),
+        );
+        assert_eq!(cadence.last_gap, Some(Duration::from_millis(750)));
+        assert_eq!(cadence.max_gap, Some(Duration::from_millis(750)));
+        assert_eq!(cadence.max_minimized_gap, Some(Duration::from_millis(750)));
+        cadence.observe(false, Some(true), Some(false), now + Duration::from_secs(2));
+        cadence.observe(true, Some(true), Some(false), now + Duration::from_secs(30));
+        assert_eq!(cadence.max_gap, Some(Duration::from_millis(750)));
+    }
 
     #[test]
     fn capture_setting_change_invalidates_pending_work_and_schedules_capture() {
