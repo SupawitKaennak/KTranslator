@@ -211,7 +211,11 @@ pwsh -File scripts/package-windows.ps1 -SkipBuild -SourceDirectory "target/relea
 
 The ZIP in `dist/` contains the executable, runtime DLLs, fonts, dependency inventory and checksums. Models, personal settings, translation history, logs and API keys are excluded. It may require the Microsoft Visual C++ Redistributable and compatible GPU drivers on the target PC. The script refuses to replace an existing ZIP.
 
+GitHub Actions uploads this ZIP directly as the workflow artifact. Its artifact name is the versioned ZIP filename, and extracting it once opens the `KTranslator` folder.
+
 ไฟล์ ZIP ใน `dist/` ประกอบด้วยโปรแกรม DLL ฟอนต์ รายการ dependencies และ checksum โดยไม่รวมโมเดล การตั้งค่า ประวัติ log หรือ API key เครื่องปลายทางอาจต้องติดตั้ง Microsoft Visual C++ Redistributable และไดรเวอร์ GPU ที่รองรับ สคริปต์จะไม่เขียนทับ ZIP ที่มีอยู่
+
+GitHub Actions อัปโหลด ZIP นี้เป็น artifact โดยตรง ชื่อ artifact จะตรงกับชื่อไฟล์ ZIP ที่มีเวอร์ชัน และแตกไฟล์ครั้งเดียวจะได้โฟลเดอร์ `KTranslator`
 
 When settings cannot be read, the application preserves the damaged file and attempts to restore the previous backup, notifying the user. A preserved legacy file may contain sensitive information; keep it private. See the [release review checklist](docs/release-readiness.md) before distribution.
 

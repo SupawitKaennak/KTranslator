@@ -60,8 +60,8 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: KTranslator-${{ steps.version.outputs.version }}-windows-x64
           path: dist/KTranslator-${{ steps.version.outputs.version }}-win-x64.zip
+          archive: false
           if-no-files-found: error
           retention-days: 7
       - name: Create and push version tag

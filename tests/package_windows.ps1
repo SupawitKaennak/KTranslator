@@ -15,6 +15,30 @@ try {
         $notice = Join-Path $repoRoot $entry.file
         if ((Get-FileHash -LiteralPath $notice -Algorithm SHA256).Hash -ne $entry.sha256) { throw "License source checksum mismatch: $($entry.file)" }
     }
+    # Reproduce a Windows checkout, including Git's clean and checkout filters.
+    # Hashing only the original worktree misses files normalized during git add.
+    $gitSource = Join-Path $testRoot 'license-git-source'
+    $gitCheckout = Join-Path $testRoot 'license-git-checkout'
+    New-Item -ItemType Directory -Path $gitSource | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot '.gitattributes') -Destination $gitSource
+    foreach ($entry in $licenseSources) {
+        $destination = Join-Path $gitSource $entry.file
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot $entry.file) -Destination $destination
+    }
+    & git init -q $gitSource
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize license checkout test repository' }
+    & git -C $gitSource -c core.autocrlf=true add --all
+    if ($LASTEXITCODE -ne 0) { throw 'Could not add license checkout test files' }
+    & git -C $gitSource -c user.name=LicenseTest -c user.email=license-test@invalid -c commit.gpgsign=false commit -q -m 'License checkout test'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not commit license checkout test files' }
+    New-Item -ItemType Directory -Path $gitCheckout | Out-Null
+    & git -C $gitSource -c core.autocrlf=true --work-tree=$gitCheckout checkout -f HEAD -- .
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create license test checkout' }
+    foreach ($entry in $licenseSources) {
+        $notice = Join-Path $gitCheckout $entry.file
+        if ((Get-FileHash -LiteralPath $notice -Algorithm SHA256).Hash -ne $entry.sha256) { throw "License checksum changed after Git checkout: $($entry.file)" }
+    }
     $source = Join-Path $testRoot 'source'
     $output = Join-Path $testRoot 'output'
     New-Item -ItemType Directory -Path $source | Out-Null
