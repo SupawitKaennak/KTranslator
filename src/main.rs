@@ -20,7 +20,7 @@ fn main() -> eframe::Result<()> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             // Set AppUserModelID to ensure taskbar icon shows correctly
-            let app_id: Vec<u16> = "KTranslator.V2.App".encode_utf16().chain(Some(0)).collect();
+            let app_id: Vec<u16> = "KTranslator".encode_utf16().chain(Some(0)).collect();
             let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR(app_id.as_ptr()));
         }
     }

@@ -171,7 +171,4 @@ pub fn render_tab_general(
             }
         });
     }
-
-    ui.add_space(16.0);
-    ui.small(format!("KTranslator v{}", env!("KTRANSLATOR_APP_VERSION")));
 }
