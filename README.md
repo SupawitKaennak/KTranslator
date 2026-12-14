@@ -186,9 +186,9 @@ Create a portable Windows package (builds release first) / สร้าง ZIP �
 cargo dist
 ~~~
 
-The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `--version` for each package. Missing locked dependencies are fetched if needed.
+The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-V<version>-win-x64.zip`. The examples below are alternatives; choose an unused `--version` for each package. Missing locked dependencies are fetched if needed.
 
-ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `--version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน ระบบจะดาวน์โหลด dependencies ที่ขาดเมื่อจำเป็น
+ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-V<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `--version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน ระบบจะดาวน์โหลด dependencies ที่ขาดเมื่อจำเป็น
 
 `--version` changes the ZIP filename only; it does not change the version embedded in the executable.
 

@@ -34,7 +34,7 @@ pub fn fnv_hash_str(s: &str) -> u64 {
     fnv_hash_bytes(s.as_bytes())
 }
 
-/// Smart hash converts RGBA to thresholded grayscale before hashing.
+/// Hash quantized RGB pixels while ignoring alpha and small color fluctuations.
 /// This prevents minor lighting/background particle changes from triggering text translation.
 /// Uses FNV-1a internally (see `crate::core::utils::fnv_hash_bytes` for the plain variant).
 pub fn smart_hash(data: &[u8]) -> u64 {
@@ -42,22 +42,15 @@ pub fn smart_hash(data: &[u8]) -> u64 {
     const FNV_PRIME: u64 = 0x00000100000001B3;
     let mut h: u64 = FNV_OFFSET;
 
-    // Dynamic step: smaller regions need finer sampling to detect
-    // single-character text changes; large regions can skip more.
-    let pixel_count = data.len() / 4;
-    let step: usize = if pixel_count < 50_000 { 8 } else { 16 };
-    let mut i = 0;
-    while i + 2 < data.len() {
+    for pixel in data.chunks_exact(4) {
         // Quantize each channel to 3 bits (8 levels) to ignore compression noise and dithering
-        let r = data[i] >> 5;
-        let g = data[i + 1] >> 5;
-        let b = data[i + 2] >> 5;
+        let r = u64::from(pixel[0] >> 5);
+        let g = u64::from(pixel[1] >> 5);
+        let b = u64::from(pixel[2] >> 5);
         let combined = (r << 6) | (g << 3) | b;
 
-        h ^= combined as u64;
+        h ^= combined;
         h = h.wrapping_mul(FNV_PRIME);
-
-        i += step;
     }
     h
 }
@@ -87,6 +80,17 @@ pub fn enforce_cache_limit<K, V>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smart_hash_keeps_all_color_bits_and_samples_every_pixel() {
+        let black = [0, 0, 0, 255, 0, 0, 0, 255];
+        let red = [128, 0, 0, 255, 0, 0, 0, 255];
+        let second_pixel = [0, 0, 0, 255, 0, 255, 0, 255];
+        assert_ne!(smart_hash(&black), smart_hash(&red));
+        assert_ne!(smart_hash(&black), smart_hash(&second_pixel));
+        let minor_change = [1, 1, 1, 0, 0, 0, 0, 0];
+        assert_eq!(smart_hash(&black), smart_hash(&minor_change));
+    }
 
     #[test]
     fn large_cache_evicts_oldest_entries_in_a_batch() {

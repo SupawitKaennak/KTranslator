@@ -134,15 +134,20 @@ impl TranslationPipeline {
             "Capture completed"
         );
 
-        {
+        let frame_changed = {
             let mut last = last_frame_arc.lock();
             if last.as_ref().is_none_or(|old| {
                 old.width != frame.width || old.height != frame.height || old.data != frame.data
             }) {
                 *last = Some(frame.clone());
+                true
+            } else {
+                false
             }
+        };
+        if frame_changed {
+            wake();
         }
-        wake();
         let hash = smart_hash(&frame.data);
         let now = crate::core::utils::now_ms();
 

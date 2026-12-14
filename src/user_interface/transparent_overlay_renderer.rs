@@ -11,10 +11,73 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 struct CachedBlur {
+    key: super::blur_background::BlurKey,
+    texture: egui::TextureHandle,
+    revision: u64,
+}
+
+#[derive(Clone)]
+struct CachedBackgroundColors {
     frame: std::sync::Weak<Vec<u8>>,
     dimensions: [u32; 2],
-    avoid_black: bool,
-    texture: egui::TextureHandle,
+    geometry: Vec<[u32; 4]>,
+    fallback: [u8; 4],
+    colors: Vec<[u8; 4]>,
+}
+
+fn sampled_background_colors(
+    ctx: &egui::Context,
+    slot_idx: usize,
+    frame: &crate::core::ports::FrameRgba,
+    lines: &[crate::core::ports::OcrTextLine],
+    fallback: [u8; 4],
+) -> Vec<[u8; 4]> {
+    let id = egui::Id::new(("sampled_background_colors", slot_idx));
+    let geometry: Vec<_> = lines
+        .iter()
+        .map(|line| {
+            [
+                line.x.to_bits(),
+                line.y.to_bits(),
+                line.w.to_bits(),
+                line.h.to_bits(),
+            ]
+        })
+        .collect();
+    if let Some(cached) = ctx
+        .data(|data| data.get_temp::<CachedBackgroundColors>(id))
+        .filter(|cached| {
+            cached.frame.ptr_eq(&Arc::downgrade(&frame.data))
+                && cached.dimensions == [frame.width, frame.height]
+                && cached.geometry == geometry
+                && cached.fallback == fallback
+        })
+    {
+        return cached.colors;
+    }
+    let colors = crate::core::usecases::inpainting::sample_bg_colors(frame, lines, fallback);
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            id,
+            CachedBackgroundColors {
+                frame: Arc::downgrade(&frame.data),
+                dimensions: [frame.width, frame.height],
+                geometry,
+                fallback,
+                colors: colors.clone(),
+            },
+        )
+    });
+    colors
+}
+
+fn cancel_pending_blur(ctx: &egui::Context, slot_idx: usize) {
+    let id = egui::Id::new(("blur_background_worker", slot_idx));
+    if let Some(worker) =
+        ctx.data(|data| data.get_temp::<Arc<super::blur_background::BlurWorker>>(id))
+    {
+        worker.cancel_pending();
+    }
 }
 
 fn blur_texture(
@@ -22,38 +85,56 @@ fn blur_texture(
     slot_idx: usize,
     frame: &crate::core::ports::FrameRgba,
     avoid_black: bool,
-) -> Option<egui::TextureHandle> {
+) -> Option<(egui::TextureHandle, u64)> {
     let id = egui::Id::new(("blur_background_texture", slot_idx));
+    let worker_id = egui::Id::new(("blur_background_worker", slot_idx));
+    let worker = ctx.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(worker_id, || {
+            Arc::new(super::blur_background::BlurWorker::default())
+        })
+        .clone()
+    });
     let previous = ctx.data(|data| data.get_temp::<CachedBlur>(id));
-    if let Some(cached) = previous.filter(|cached| {
-        cached.frame.ptr_eq(&Arc::downgrade(&frame.data))
-            && cached.dimensions == [frame.width, frame.height]
-            && cached.avoid_black == avoid_black
-    }) {
-        return Some(cached.texture);
+    if let Some(cached) = previous
+        .as_ref()
+        .filter(|cached| cached.key.matches(frame, avoid_black))
+    {
+        return Some((cached.texture.clone(), cached.revision));
     }
-    let image = super::blur_background::blurred_frame(frame, avoid_black)?;
+    let Some((key, image)) = worker.request(frame, avoid_black, ctx) else {
+        return previous
+            .filter(|cached| cached.key.compatible(frame, avoid_black))
+            .map(|cached| (cached.texture, cached.revision));
+    };
     let color_image = egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
     );
-    let texture = ctx.load_texture(
-        format!("blur-background-{slot_idx}"),
-        color_image,
-        egui::TextureOptions::LINEAR,
-    );
+    let revision = previous
+        .as_ref()
+        .map_or(1, |cached| cached.revision.wrapping_add(1));
+    let texture = if let Some(cached) = previous {
+        let mut texture = cached.texture;
+        texture.set(color_image, egui::TextureOptions::LINEAR);
+        texture
+    } else {
+        ctx.load_texture(
+            format!("blur-background-{slot_idx}"),
+            color_image,
+            egui::TextureOptions::LINEAR,
+        )
+    };
     ctx.data_mut(|data| {
         data.insert_temp(
             id,
             CachedBlur {
-                frame: Arc::downgrade(&frame.data),
-                dimensions: [frame.width, frame.height],
-                avoid_black,
+                key,
                 texture: texture.clone(),
+                revision,
             },
         )
     });
-    Some(texture)
+    Some((texture, revision))
 }
 
 /// Draw the matching captured area, or the existing color fallback if missing.
@@ -572,7 +653,12 @@ pub fn render_overlay_viewport(
                     )>,
                 >>(egui::Id::new(("adaptive_inpaint_texture", slot_idx)));
                 d.remove::<CachedBlur>(egui::Id::new(("blur_background_texture", slot_idx)));
+                d.remove::<CachedBackgroundColors>(egui::Id::new((
+                    "sampled_background_colors",
+                    slot_idx,
+                )));
             });
+            cancel_pending_blur(ctx, slot_idx);
         }
         return;
     }
@@ -697,7 +783,7 @@ pub fn render_overlay_viewport(
                     let fallback_bg_array = overlay_settings.overlay_bg_color;
                     let sampled_bg_colors = if show_overlay && overlay_settings.inpaint_mode != crate::infrastructure::settings::InpaintMode::Manual {
                         if let Some(frame) = last_frame_arc.lock().as_ref() {
-                            crate::core::usecases::inpainting::sample_bg_colors(frame, &ocr_lines, fallback_bg_array)
+                            sampled_background_colors(ctx, slot_idx, frame, &ocr_lines, fallback_bg_array)
                         } else {
                             vec![]
                         }
@@ -713,9 +799,12 @@ pub fn render_overlay_viewport(
                         // does not need to wait for the displayed OCR frame hash.
                         last_frame_arc.lock().clone()
                     } else { None };
-                    let blur = blur_frame.as_ref().and_then(|frame| blur_texture(ctx, slot_idx, frame, legacy_color_key));
-                    if blur.is_none() {
+                    let blur_result = blur_frame.as_ref().and_then(|frame| blur_texture(ctx, slot_idx, frame, legacy_color_key));
+                    let blur_revision = blur_result.as_ref().map_or(0, |(_, revision)| *revision);
+                    let blur = blur_result.map(|(texture, _)| texture);
+                    if !show_overlay || !blur_mode {
                         ctx.data_mut(|d| d.remove::<CachedBlur>(egui::Id::new(("blur_background_texture", slot_idx))));
+                        cancel_pending_blur(ctx, slot_idx);
                     }
                     let repaired = adaptive.as_ref().map(|(_, patches)| repaired_lines(patches, &trans_lines)).unwrap_or_default();
                     #[cfg(target_os = "windows")]
@@ -723,7 +812,7 @@ pub fn render_overlay_viewport(
                         &ocr_lines, &trans_lines, &yolo_bubbles, &fallback_text, show_overlay,
                         &overlay_settings, full_rect, ppp, &sampled_bg_colors,
                     ) ^ adaptive.as_ref().map_or(0, |(revision, _)| revision.wrapping_mul(0x9e3779b97f4a7c15))
-                      ^ blur_frame.as_ref().filter(|_| blur.is_some()).map_or(0, |frame| (Arc::as_ptr(&frame.data) as usize as u64).wrapping_mul(0x517cc1b727220a95));
+                      ^ blur_revision.wrapping_mul(0x517cc1b727220a95);
 
                     if show_overlay {
                         if let Some((_, patches)) = adaptive.as_ref() {

@@ -5,6 +5,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod about_tab;
 mod ai_provider_tab;
 mod debugging_tab;
 mod dictionary_rules_tab;
@@ -18,6 +19,7 @@ mod text_cleaning_tab;
 mod translation_history_tab;
 mod translation_style_tab;
 
+use about_tab::render_tab_about;
 use ai_provider_tab::render_tab_ai_provider;
 use debugging_tab::render_tab_debugging;
 use dictionary_rules_tab::render_tab_custom_rules;
@@ -100,6 +102,7 @@ enum SettingsTab {
     CustomRules,
     Overlay,
     Debugging,
+    About,
 }
 
 /// Runtime information shown in the settings viewport.
@@ -236,22 +239,28 @@ pub fn show_settings_window(
                         (SettingsTab::CustomRules, i18n.tab_custom_rules),
                         (SettingsTab::Overlay, i18n.tab_overlay),
                         (SettingsTab::Debugging, i18n.tab_debugging),
+                        (SettingsTab::About, i18n.tr("About", "เกี่ยวกับ")),
                     ];
 
-                    for (tab, label) in tabs {
-                        let selected = active_tab == tab;
-                        let text = egui::RichText::new(label).size(14.0);
-                        let text = if selected { text.strong() } else { text };
-                        let btn = ui.add_sized(
-                            [ui.available_width(), 32.0],
-                            egui::SelectableLabel::new(selected, text),
-                        );
-                        if btn.clicked() {
-                            ctx.data_mut(|d| {
-                                d.insert_temp(egui::Id::new("settings_active_tab"), tab)
-                            });
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings_tabs_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (tab, label) in tabs {
+                                let selected = active_tab == tab;
+                                let text = egui::RichText::new(label).size(14.0);
+                                let text = if selected { text.strong() } else { text };
+                                let btn = ui.add_sized(
+                                    [ui.available_width(), 32.0],
+                                    egui::SelectableLabel::new(selected, text),
+                                );
+                                if btn.clicked() {
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(egui::Id::new("settings_active_tab"), tab)
+                                    });
+                                }
+                            }
+                        });
                 });
 
             // ── Right Content Panel ──
@@ -305,6 +314,7 @@ pub fn show_settings_window(
                     SettingsTab::Debugging => {
                         render_tab_debugging(ui, &mut settings, &debug_infos, i18n)
                     }
+                    SettingsTab::About => render_tab_about(ui, i18n),
                 });
 
                 // If any setting was actually modified, notify the main window to sync

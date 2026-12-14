@@ -185,7 +185,7 @@ pub fn create(root: &Path, options: &Options) -> Result<PathBuf> {
     let output = resolve(root, &options.output);
     fs::create_dir_all(&output)?;
     let output = output.canonicalize()?;
-    let archive = output.join(format!("KTranslator-{version}-win-x64.zip"));
+    let archive = output.join(format!("KTranslator-V{version}-win-x64.zip"));
     ensure!(
         !archive.exists(),
         "Output already exists: {}",
@@ -415,7 +415,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             archive.file_name().unwrap(),
-            format!("KTranslator-{version}-win-x64.zip").as_str()
+            format!("KTranslator-V{version}-win-x64.zip").as_str()
         );
         let original_hash = sha256_file(&archive)?;
         let mut zip = zip::ZipArchive::new(File::open(&archive)?)?;
@@ -499,7 +499,7 @@ mod tests {
             ..options
         };
         assert!(create(&root, &invalid).is_err());
-        assert!(!output.join("KTranslator-invalid-win-x64.zip").exists());
+        assert!(!output.join("KTranslator-Vinvalid-win-x64.zip").exists());
         assert!(fs::read_dir(&output)?.all(|entry| {
             !entry
                 .unwrap()
