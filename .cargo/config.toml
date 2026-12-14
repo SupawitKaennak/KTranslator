@@ -1,3 +1,7 @@
 [target.x86_64-pc-windows-msvc]
 # บังคับให้โปรเจกต์ใช้ Dynamic CRT (MD) เพื่อให้ทำงานร่วมกับ ONNX Runtime (ort) ได้
 rustflags = ["-C", "target-feature=-crt-static"]
+
+[alias]
+dist = "run --locked --package xtask -- dist"
+release-version = "run --locked --package xtask -- release-version"

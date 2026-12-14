@@ -7,7 +7,7 @@ building and testing locally are in the [project README](../../README.md#build).
 
 [`windows.yml`](windows.yml) runs on push, pull request, or manual dispatch. It
 checks formatting, tests beta version selection, runs the Rust and packaging
-tests, then builds and packages the Windows release. The resulting versioned ZIP
+tests, then uses `cargo dist` to build and package the Windows release. The resulting versioned ZIP
 is uploaded directly as an artifact and is retained for 7 days. Extract it once
 to obtain the `KTranslator` folder. This CI build uses the default version from
 `Cargo.toml`; it does not select or increment a release version.

@@ -153,16 +153,16 @@ The Hayai model file is `models/hayai/hayai-inpaint-nano.onnx`.
 - `src/adapters/`: capture, OCR, translation provider, and inpainting implementations.
 - `src/infrastructure/`: settings and history persistence, model downloads, and OS services.
 - `src/user_interface/`: application windows, overlay rendering, and user controls.
-- `tests/`, `scripts/`, and `docs/`: test fixtures, build tooling, and release review notes.
+- `tests/`, `xtask/`, and `docs/`: test fixtures, build tooling, and release review notes.
 
 The application connects these pieces at startup; the core workflow receives services through interfaces. การเชื่อมต่อส่วนต่าง ๆ ทำที่จุดเริ่มต้นโปรแกรม โดย workflow ใน core รับบริการผ่าน interface
 
 <a id="build"></a>
 ## Build from source / สร้างจากซอร์ส
 
-Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. Packaging also requires PowerShell 7 (`pwsh`). Run the commands below from the repository root. The first build may require internet access to download dependencies and ONNX Runtime.
+Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. Run the commands below from the repository root. The first build may require internet access to download dependencies and ONNX Runtime.
 
-ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools สำหรับสร้าง ZIP ต้องมี PowerShell 7 (`pwsh`) รันคำสั่งต่อไปนี้จากโฟลเดอร์โปรเจกต์ การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools แล้วรันคำสั่งต่อไปนี้จากโฟลเดอร์โปรเจกต์ การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
 
 Build a debug executable / สร้างโปรแกรมสำหรับพัฒนา:
 
@@ -183,34 +183,33 @@ Executable / ไฟล์โปรแกรม: `target/release/ktranslator.exe`
 Create a portable Windows package (builds release first) / สร้าง ZIP แบบ portable (build release ให้อัตโนมัติ):
 
 ~~~powershell
-cargo fetch --locked
-pwsh -File scripts/package-windows.ps1
+cargo dist
 ~~~
 
-The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `-Version` for each package. Run `cargo fetch --locked` first if the locked dependencies have not been fetched, including when using `-SkipBuild`.
+The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `--version` for each package. Missing locked dependencies are fetched if needed.
 
-ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `-Version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน และรัน `cargo fetch --locked` ก่อนหากยังไม่ได้ดาวน์โหลด dependencies แม้จะใช้ `-SkipBuild` ก็ตาม
+ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `--version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน ระบบจะดาวน์โหลด dependencies ที่ขาดเมื่อจำเป็น
 
-`-Version` changes the ZIP filename only; it does not change the version embedded in the executable.
+`--version` changes the ZIP filename only; it does not change the version embedded in the executable.
 
-`-Version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้
+`--version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -Version "0.1.0-test"
+cargo dist --version "0.1.0-test"
 ~~~
 
-To package an existing release build without rebuilding, use `-SkipBuild`. Rebuild first if the code has changed; otherwise the ZIP contains the old executable:
+To package an existing release build without rebuilding, use `--skip-build`. Rebuild first if the code has changed; otherwise the ZIP contains the old executable:
 
-ถ้า build release ไว้แล้วและต้องการแพ็กอย่างเดียว ใช้ `-SkipBuild` หากแก้โค้ดหลัง build ต้อง build ใหม่ก่อน ไม่เช่นนั้น ZIP จะมีโปรแกรมเวอร์ชันเก่า:
+ถ้า build release ไว้แล้วและต้องการแพ็กอย่างเดียว ใช้ `--skip-build` หากแก้โค้ดหลัง build ต้อง build ใหม่ก่อน ไม่เช่นนั้น ZIP จะมีโปรแกรมเวอร์ชันเก่า:
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -SkipBuild -Version "0.1.0-test"
+cargo dist --skip-build --version "0.1.0-test"
 ~~~
 
-`-SourceDirectory` and `-OutputDirectory` can override the defaults `target/release` and `dist` / สามารถใช้ `-SourceDirectory` และ `-OutputDirectory` เพื่อเปลี่ยนโฟลเดอร์ต้นทางและปลายทางได้:
+`--source-directory` and `--output-directory` can override the defaults `target/release` and `dist` / สามารถใช้ `--source-directory` และ `--output-directory` เพื่อเปลี่ยนโฟลเดอร์ต้นทางและปลายทางได้:
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -SkipBuild -SourceDirectory "target/release" -OutputDirectory "dist-test" -Version "0.1.0-test"
+cargo dist --skip-build --source-directory "target/release" --output-directory "dist-test" --version "0.1.0-test"
 ~~~
 
 The ZIP in `dist/` contains the executable, runtime DLLs, fonts, dependency inventory and checksums. Models, personal settings, translation history, logs and API keys are excluded. It may require the Microsoft Visual C++ Redistributable and compatible GPU drivers on the target PC. The script refuses to replace an existing ZIP.
@@ -225,7 +224,7 @@ Run the regular tests / รันชุดทดสอบทั่วไป:
 
 ~~~powershell
 cargo test --locked
-pwsh -File tests/package_windows.ps1
+cargo test --locked -p xtask
 ~~~
 
 Additional ignored tests have individual requirements such as local models, an interactive Windows desktop, DirectML, or network access.
