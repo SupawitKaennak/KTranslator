@@ -80,6 +80,7 @@ try {
     $docsDestination = Join-Path $stagingApp 'docs'
     New-Item -ItemType Directory -Path $docsDestination | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'docs/release-readiness.md') -Destination $docsDestination
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'docs/third-party-licenses.md') -Destination $docsDestination
 
     $fontSource = Join-Path $repoRoot 'assets/fonts'
     $fontDestination = Join-Path $stagingApp 'assets/fonts'
@@ -91,6 +92,22 @@ try {
     }
 
     & (Join-Path $repoRoot 'scripts/collect-third-party-notices.ps1') -OutputDirectory (Join-Path $stagingApp 'third-party')
+    $thirdParty = Join-Path $stagingApp 'third-party'
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'licenses') -Destination $stagingApp -Recurse
+    $nativeInfo = [System.Collections.Generic.List[string]]::new()
+    $nativeInfo.Add('# Packaged native binaries')
+    $nativeInfo.Add('Check these exact files against the component notices and the distributor bundle before release.')
+    foreach ($binary in @(Get-ChildItem -LiteralPath $stagingApp -File | Where-Object { $_.Name -eq 'DirectML.dll' -or $_.Name -like 'onnxruntime*.dll' } | Sort-Object Name)) {
+        $hash = (Get-FileHash -LiteralPath $binary.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $version = $binary.VersionInfo.FileVersion
+        if (-not $version) { $version = 'not available' }
+        $nativeInfo.Add(('- {0}: file version {1}; SHA-256 {2}' -f $binary.Name, $version, $hash))
+        if ($binary.Name -eq 'DirectML.dll' -and $hash -ne '9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1') {
+            $nativeInfo.Add('  This file does not match the audited DirectML 1.15.4 x64 DLL; obtain its exact terms.')
+            Write-Warning 'DirectML.dll differs from the audited 1.15.4 DLL; review its exact redistribution terms.'
+        }
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $thirdParty 'NATIVE-BINARIES.md'), [string[]]$nativeInfo, [System.Text.UTF8Encoding]::new($false))
 
     $manifest = Get-ChildItem -LiteralPath $stagingApp -File -Recurse | Sort-Object FullName | ForEach-Object {
         $relative = [System.IO.Path]::GetRelativePath($stagingApp, $_.FullName).Replace('\', '/')

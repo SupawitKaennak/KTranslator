@@ -9,17 +9,18 @@ and the exact binary/model versions before publishing a release.
 - KTranslator's repository identifies the project license as GPL v3; see
   `LICENSE`. Review the distribution obligations for the intended release.
 - The portable-package script generates `third-party/INDEX.md` from Cargo
-  metadata and copies license files available in downloaded crates. Metadata is
-  not a legal review. The index identifies crates whose license files need to be
-  obtained from upstream; it can include build and test dependencies.
+  metadata and copies license files available in downloaded crates or verified
+  against checked-in upstream notices. Metadata is not a legal review. The
+  index identifies crates needing further review and can include build and test
+  dependencies. See [third-party licenses and provenance](third-party-licenses.md)
+  for the remaining unresolved items and the embedded English dictionary.
 - The bundled Noto fonts declare SIL Open Font License 1.1 in their metadata.
   The package includes `assets/fonts/OFL.txt` and `NOTICE.txt`.
-- The package includes native ONNX Runtime and DirectML binaries. The
-  [ONNX Runtime source license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE),
-  [ONNX Runtime third-party notices](https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt),
-  and [DirectML redistributable information](https://learn.microsoft.com/en-us/windows/ai/directml/dml-version-history)
-  are starting points. Obtain and review the notices and terms corresponding to
-  the **exact binaries** shipped, including any NVIDIA provider dependencies.
+- The package includes version-specific reference notices for ONNX Runtime
+  1.31.0 and DirectML 1.15.4, and records native binary versions and hashes.
+  Verify that these cover the **exact binaries and distributor bundle** shipped,
+  including any NVIDIA provider dependencies; a DirectML hash mismatch triggers
+  a packaging warning.
 - Models are downloaded separately and are not in the portable ZIP:
   - [Hayai Inpaint Nano](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano)
     and [Manga-Bubble-YOLO](https://huggingface.co/Kiuyha/Manga-Bubble-YOLO)
@@ -40,6 +41,9 @@ and the exact binary/model versions before publishing a release.
 ## Before distributing a build
 
 - [ ] Complete the missing crate, font, native binary, model, and service terms review.
+- [ ] Verify the exact SCOWL constituents and required notices for the bundled English dictionary.
+- [ ] Verify the Word Ninja model's data and upstream code provenance and terms.
+- [ ] Provide corresponding source and build instructions for the exact GPL release; the workflow sets `KTRANSLATOR_BUILD_VERSION` during the build.
 - [ ] Record authoritative model download hashes and verify the exact files before release.
 - [ ] Test the portable ZIP on a clean Windows installation without Rust or the
       developer's model/config folders. Install the applicable

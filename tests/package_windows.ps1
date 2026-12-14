@@ -10,6 +10,11 @@ if (-not $testRoot.StartsWith($targetRoot.TrimEnd('\') + '\', [System.StringComp
 }
 
 try {
+    $licenseSources = Get-Content -LiteralPath (Join-Path $repoRoot 'licenses/sources.json') -Raw | ConvertFrom-Json
+    foreach ($entry in $licenseSources) {
+        $notice = Join-Path $repoRoot $entry.file
+        if ((Get-FileHash -LiteralPath $notice -Algorithm SHA256).Hash -ne $entry.sha256) { throw "License source checksum mismatch: $($entry.file)" }
+    }
     $source = Join-Path $testRoot 'source'
     $output = Join-Path $testRoot 'output'
     New-Item -ItemType Directory -Path $source | Out-Null
@@ -31,15 +36,23 @@ try {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
     try {
         $names = @($zip.Entries | ForEach-Object FullName)
-        foreach ($name in @('ktranslator.exe', 'DirectML.dll', 'onnxruntime_providers_shared.dll', 'README.md', 'LICENSE', 'SHA256SUMS.txt', 'docs/release-readiness.md', 'third-party/INDEX.md', 'assets/fonts/NotoSansJP-Regular.otf', 'assets/fonts/NotoSansThai.ttf', 'assets/fonts/OFL.txt', 'assets/fonts/NOTICE.txt')) {
+        foreach ($name in @('ktranslator.exe', 'DirectML.dll', 'onnxruntime_providers_shared.dll', 'README.md', 'LICENSE', 'SHA256SUMS.txt', 'docs/release-readiness.md', 'docs/third-party-licenses.md', 'third-party/INDEX.md', 'third-party/NATIVE-BINARIES.md', 'licenses/sources.json', 'licenses/crate-overrides.json', 'licenses/native/directml-1.15.4-LICENSE.txt', 'licenses/native/directml-1.15.4-LICENSE-CODE.txt', 'licenses/native/directml-1.15.4-ThirdPartyNotices.txt', 'licenses/native/onnxruntime-1.31.0-LICENSE.txt', 'licenses/native/onnxruntime-1.31.0-ThirdPartyNotices.txt', 'licenses/data/CC-BY-3.0.txt', 'licenses/data/symspell-repository-MIT.txt', 'assets/fonts/NotoSansJP-Regular.otf', 'assets/fonts/NotoSansThai.ttf', 'assets/fonts/OFL.txt', 'assets/fonts/NOTICE.txt')) {
             if ("KTranslator/$name" -notin $names) { throw "Missing archive entry: $name" }
         }
         foreach ($entry in $names) {
             if ($entry -match '(?i)^KTranslator/(settings\.json|translation-history\.jsonl|debug\.log|unrelated\.dll|models/)') { throw "Unexpected archive entry: $entry" }
         }
+        if ('KTranslator/licenses/data/wordninja-original-MIT.txt' -notin $names) { throw 'Original Word Ninja notice missing' }
         $reader = [System.IO.StreamReader]::new($zip.GetEntry('KTranslator/SHA256SUMS.txt').Open())
         try { $hashManifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
         if ($hashManifest -notmatch 'assets/fonts/NotoSansJP-Regular\.otf') { throw 'Font is missing from checksum manifest' }
+        $reader = [System.IO.StreamReader]::new($zip.GetEntry('KTranslator/third-party/INDEX.md').Open())
+        try { $index = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($index -notmatch 'egui 0\.31\.1:.*verified upstream file') { throw 'Verified egui license override missing' }
+        if ($index -notmatch 'fxhash 0\.2\.1:.*review upstream') { throw 'Unresolved crate must remain flagged for review' }
+        $reader = [System.IO.StreamReader]::new($zip.GetEntry('KTranslator/third-party/NATIVE-BINARIES.md').Open())
+        try { $nativeInfo = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($nativeInfo -notmatch 'DirectML\.dll.*SHA-256' -or $nativeInfo -notmatch 'does not match the audited') { throw 'Unexpected native binary must be identified for review' }
     } finally { $zip.Dispose() }
 
     $before = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash

@@ -1,0 +1,140 @@
+{
+  "clipboard-win@5.4.1": {
+    "file": "licenses/crates/clipboard-win-5.4.1-BSL.txt",
+    "source": "https://raw.githubusercontent.com/DoumanAsh/clipboard-win/3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342/LICENSE",
+    "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+    "vcs": "3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342"
+  },
+  "codespan-reporting@0.11.1": {
+    "file": "licenses/crates/codespan-reporting-0.11.1-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/brendanzab/codespan/fd389a13f5bb6d625b71e2e4694b26e127f393f9/LICENSE",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "vcs": "fd389a13f5bb6d625b71e2e4694b26e127f393f9"
+  },
+  "ecolor@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "eframe@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "egui@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "egui_glow@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "egui-wgpu@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "egui-winit@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "emath@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "epaint@0.31.1": {
+    "file": "licenses/crates/egui-0.31.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+    "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "vcs": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887"
+  },
+  "gl_generator@0.14.0": {
+    "file": "licenses/crates/gl-generator-0.14.0-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/rust-windowing/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "vcs": "ea503e8d5fb6d73c6030e6191ce738cd3bf3433e"
+  },
+  "khronos_api@3.1.0": {
+    "file": "licenses/crates/khronos-api-3.1.0-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/rust-windowing/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "vcs": "f150967b1c44ae888e6676f93f639ebc82771bdc"
+  },
+  "gpu-alloc@0.6.2": {
+    "file": "licenses/crates/gpu-alloc-0.6.2-MIT.txt",
+    "source": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/61020bdcb4eb04fca6bbf748aeb9570e859236e0/license/MIT",
+    "sha256": "f774bf68151714985324d90adbd59e8f271b7ba518608d871b6ba16464692879",
+    "vcs": "61020bdcb4eb04fca6bbf748aeb9570e859236e0"
+  },
+  "gpu-alloc-types@0.3.1": {
+    "file": "licenses/crates/gpu-alloc-types-0.3.1-MIT.txt",
+    "source": "https://raw.githubusercontent.com/zakarumych/gpu-alloc/7ddd1fe576fcfc503347eb97e476a47581479f22/license/MIT",
+    "sha256": "f774bf68151714985324d90adbd59e8f271b7ba518608d871b6ba16464692879",
+    "vcs": "7ddd1fe576fcfc503347eb97e476a47581479f22"
+  },
+  "gpu-descriptor@0.3.2": {
+    "file": "licenses/crates/gpu-descriptor-0.3.2-MIT.txt",
+    "source": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/license/MIT",
+    "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+    "vcs": "bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a"
+  },
+  "gpu-descriptor-types@0.2.0": {
+    "file": "licenses/crates/gpu-descriptor-types-0.2.0-MIT.txt",
+    "source": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/license/MIT",
+    "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+    "vcs": "9f2fb9546591322e7b77ee1e79385e01effd85e4"
+  },
+  "naga@24.0.0": {
+    "file": "licenses/crates/naga-24.0.0-MIT.txt",
+    "source": "https://raw.githubusercontent.com/gfx-rs/wgpu/dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a/LICENSE.MIT",
+    "sha256": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4",
+    "vcs": "dc1e50e08cd4a5c8d6c3e8a180e93535d40bec4a"
+  },
+  "oar-ocr-core@0.11.1": {
+    "file": "licenses/crates/oar-ocr-0.11.1-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/GreatV/oar-ocr/v0.11.1/LICENSE",
+    "sha256": "8a7ec3e5de8c98ead49da38ca820edb995102e95093da040b304413e37b6c607",
+    "vcs": "c1b08bf6ed74a518eac725be6934873b5c325556"
+  },
+  "oar-ocr-derive@0.11.1": {
+    "file": "licenses/crates/oar-ocr-0.11.1-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/GreatV/oar-ocr/v0.11.1/LICENSE",
+    "sha256": "8a7ec3e5de8c98ead49da38ca820edb995102e95093da040b304413e37b6c607",
+    "vcs": "c1b08bf6ed74a518eac725be6934873b5c325556"
+  },
+  "profiling@1.0.18": {
+    "file": "licenses/crates/profiling-1.0.18-MIT.txt",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333",
+    "vcs": "8271551172eb6fa4cba47369aedd93790c623df9"
+  },
+  "profiling-procmacros@1.0.18": {
+    "file": "licenses/crates/profiling-1.0.18-MIT.txt",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+    "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333",
+    "vcs": "8271551172eb6fa4cba47369aedd93790c623df9"
+  },
+  "spirv@0.3.0+sdk-1.3.268.0": {
+    "file": "licenses/crates/spirv-0.3.0-APACHE.txt",
+    "source": "https://raw.githubusercontent.com/gfx-rs/rspirv/e91a5debc10c395b36db7721dfff6326d697a1e2/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "vcs": "e91a5debc10c395b36db7721dfff6326d697a1e2"
+  },
+  "zune-inflate@0.2.54": {
+    "file": "licenses/crates/zune-inflate-0.2.54-ZLIB.txt",
+    "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB",
+    "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352",
+    "vcs": "69502ce83fdfecdd0beefd677e2abb3781b29d98"
+  }
+}

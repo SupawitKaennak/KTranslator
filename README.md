@@ -261,3 +261,7 @@ KTranslator uses [egui](https://github.com/emilk/egui), [ONNX Runtime](https://o
 ## License / สัญญาอนุญาต
 
 Copyright © 2026 Supawit Kaennak. Licensed under the [GNU General Public License v3.0](LICENSE).
+
+Third-party libraries, fonts, datasets, native binaries and downloaded models have their own terms. See [third-party licenses and provenance](docs/third-party-licenses.md) for attribution and items still requiring verification; the Windows ZIP also contains the collected notices.
+
+ไลบรารี ฟอนต์ ชุดข้อมูล DLL และโมเดลจากผู้พัฒนาอื่นมีเงื่อนไขของตนเอง ดูแหล่งที่มาและรายการที่ยังต้องตรวจสอบได้ใน [ข้อมูล license ของส่วนประกอบอื่น](docs/third-party-licenses.md) โดย ZIP สำหรับ Windows มีไฟล์ประกาศสิทธิ์ที่รวบรวมไว้ด้วย

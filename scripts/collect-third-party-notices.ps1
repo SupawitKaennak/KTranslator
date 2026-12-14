@@ -16,6 +16,7 @@ try {
 
 $workspaceIds = @($metadata.workspace_members)
 $packages = @($metadata.packages | Where-Object { $_.id -notin $workspaceIds } | Sort-Object name, version, id)
+$overrides = Get-Content -LiteralPath (Join-Path $repoRoot 'licenses/crate-overrides.json') -Raw | ConvertFrom-Json -AsHashtable
 $index = [System.Collections.Generic.List[string]]::new()
 $index.Add('# Third-party Rust dependency inventory')
 $index.Add('')
@@ -48,10 +49,32 @@ foreach ($package in $packages) {
         }
     }
     $declared = if ($package.license) { $package.license } elseif ($package.license_file) { 'See declared license file' } else { 'Not declared' }
-    $licenseInfo = if ($files.Count) { "files: licenses/$safeName/" } else { 'license file not present in downloaded crate; review upstream' }
-    if (-not $files.Count) { $missingFiles++ }
+    $override = $null
+    $key = '{0}@{1}' -f $package.name, $package.version
+    if (-not $files.Count -and $overrides.ContainsKey($key)) {
+        $entry = $overrides[$key]
+        $vcsPath = Join-Path $root '.cargo_vcs_info.json'
+        $noticePath = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $entry.file))
+        $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'licenses/crates')).TrimEnd('\') + '\'
+        if (-not $noticePath.StartsWith($allowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) { throw "Invalid license override path for $key" }
+        if (-not (Test-Path -LiteralPath $noticePath -PathType Leaf)) { throw "Missing license override for $key" }
+        if ((Get-FileHash -LiteralPath $noticePath -Algorithm SHA256).Hash -ne $entry.sha256) { throw "License override checksum mismatch for $key" }
+        if (Test-Path -LiteralPath $vcsPath -PathType Leaf) {
+            $vcs = Get-Content -LiteralPath $vcsPath -Raw | ConvertFrom-Json
+            if ($vcs.git.sha1 -eq $entry.vcs) { $override = $entry }
+        }
+        if (-not $override) { Write-Warning "Upstream revision does not match license override for $key; review required." }
+    }
+    $licenseInfo = if ($files.Count) { "files: licenses/$safeName/" } elseif ($override) { "verified upstream file: licenses/$safeName/" } else { 'license file not present in downloaded crate; review upstream' }
+    if (-not $files.Count -and -not $override) { $missingFiles++ }
     $index.Add(('- {0} {1}: {2}; {3}' -f $package.name, $package.version, $declared, $licenseInfo))
     if ($package.repository) { $index.Add(('  Source: {0}' -f $package.repository)) }
+    if ($override) {
+        $index.Add(('  License source: {0}; revision: {1}; SHA-256: {2}' -f $override.source, $override.vcs, $override.sha256))
+        $packageDir = Join-Path $destination "licenses/$safeName"
+        New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
+        Copy-Item -LiteralPath $noticePath -Destination (Join-Path $packageDir (Split-Path -Leaf $noticePath))
+    }
     if ($files.Count) {
         $packageDir = Join-Path $destination "licenses/$safeName"
         New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
