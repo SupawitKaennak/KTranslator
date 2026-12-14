@@ -92,17 +92,28 @@ impl ResultDispatcher {
                 .map(|slot| slot.language_version);
             if current != Some(version) {
                 if !is_status {
+                    slots_runtime[index]
+                        .diagnostics
+                        .lock()
+                        .discarded(message.task_id, message.sent_at);
                     if let Some(runtime) = slots_runtime.get_mut(result_slot) {
                         if runtime.active_version == Some(version) {
                             runtime.busy = false;
                             runtime.busy_since_ms = 0;
                             runtime.processing = false;
+                            runtime.status = "Idle".to_owned();
                             runtime.active_version = None;
                             runtime.active_task = None;
                         }
                     }
                 }
                 continue;
+            }
+            if !is_status {
+                slots_runtime[index]
+                    .diagnostics
+                    .lock()
+                    .received(message.task_id, message.sent_at);
             }
             if !is_status {
                 slots_runtime[index].active_task = None;
@@ -274,6 +285,9 @@ impl ResultDispatcher {
         let new_ocr = ocr_text.trim();
         let old_ocr = slot.last_ocr_text.trim();
         slot.displayed_frame_hash = frame_hash;
+        if slot.overlay_mode && !translated.trim().is_empty() {
+            runtime.diagnostics.lock().overlay_ready(frame_hash);
+        }
 
         if new_ocr != old_ocr {
             slot.last_ocr_text = ocr_text.clone();
@@ -603,6 +617,9 @@ impl ResultDispatcher {
             runtime.last_hash = frame_hash;
             runtime.last_stable_ocr_text = ocr_text.trim().to_string();
             slot.displayed_frame_hash = frame_hash;
+            if slot.overlay_mode && !translated.trim().is_empty() {
+                runtime.diagnostics.lock().overlay_ready(frame_hash);
+            }
             slot.pending_text.clear();
             slot.pending_translation = false;
             runtime.identical_frames_count = settings.realtime.stability_threshold_frames.max(1);
@@ -871,8 +888,11 @@ mod tests {
         runtime[0].busy = true;
         runtime[0].active_version = Some(1);
         runtime[0].active_task = Some(1);
+        runtime[0].status = "Scanning Text...".into();
         let (tx, rx) = mpsc::channel();
-        let tx = WorkerSender::new(tx, 1);
+        let tx = WorkerSender::tracked(tx, 1, runtime[0].diagnostics.clone());
+        tx.started();
+        tx.captured(std::time::Duration::from_millis(18));
         let errors = ErrorHandler::new();
         tx.send(BgResult::Error {
             slot_idx: 0,
@@ -882,7 +902,14 @@ mod tests {
         .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(!runtime[0].busy);
+        assert_eq!(runtime[0].status, "Idle");
         assert_eq!(runtime[0].error_streak, 0);
+        let diagnostic = runtime[0].diagnostics.lock().snapshot();
+        assert_eq!(diagnostic.discarded_count, 1);
+        let timing = diagnostic.last_completed.unwrap();
+        assert!(timing.discarded);
+        assert_eq!(timing.capture, Some(std::time::Duration::from_millis(18)));
+        assert!(timing.ui_delivery.is_some());
 
         runtime[0].busy = true;
         runtime[0].active_version = Some(2);

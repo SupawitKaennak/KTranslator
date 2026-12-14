@@ -88,6 +88,8 @@ pub struct SlotDebugInfo {
     pub trans_lines_count: usize,
     pub busy: bool,
     pub processing: bool,
+    pub diagnostics: Arc<Mutex<crate::core::pipeline_diagnostics::RegionDiagnostics>>,
+    pub unstable_since_ms: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,6 +112,7 @@ pub struct SettingsViewportData<'a> {
     pub slots_runtime: &'a [crate::core::region_slot_state::SlotRuntimeState],
     pub cache_counts: (usize, usize),
     pub(crate) graphics_runtime: crate::user_interface::graphics_backend::GraphicsRuntimeInfo,
+    pub(crate) ui_cadence: crate::user_interface::application::UiCadence,
 }
 
 #[derive(Clone)]
@@ -167,10 +170,13 @@ pub fn show_settings_window(
             trans_lines_count: slot.persistent_trans_lines.lock().len(),
             busy: slot.busy,
             processing: slot.processing,
+            diagnostics: slot.diagnostics.clone(),
+            unstable_since_ms: slot.first_unstable_at,
         })
         .collect();
     let cache_counts = viewport_data.cache_counts;
     let graphics_runtime = viewport_data.graphics_runtime;
+    let ui_cadence = viewport_data.ui_cadence;
     let inpaint_slots: Vec<InpaintSlotHandles> = viewport_data
         .slots_runtime
         .iter()
@@ -312,7 +318,7 @@ pub fn show_settings_window(
                         &inpaint_slots,
                     ),
                     SettingsTab::Debugging => {
-                        render_tab_debugging(ui, &mut settings, &debug_infos, i18n)
+                        render_tab_debugging(ui, &mut settings, &debug_infos, &ui_cadence, i18n)
                     }
                     SettingsTab::About => render_tab_about(ui, i18n),
                 });

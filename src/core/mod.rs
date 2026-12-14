@@ -4,6 +4,7 @@ pub mod coordinator;
 pub mod language_detector;
 pub mod llm_prompt_builder;
 pub mod ocr_languages;
+pub mod pipeline_diagnostics;
 pub mod pipeline_execution_result;
 pub mod ports;
 pub mod provider_error;

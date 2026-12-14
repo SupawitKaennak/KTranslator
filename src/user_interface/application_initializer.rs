@@ -145,6 +145,7 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
         coordinator,
         wake: crate::user_interface::repaint::callback(cc.egui_ctx.clone()),
         slots_runtime: vec![SlotRuntimeState::new()],
+        ui_cadence: Default::default(),
         available_screens: screenshots::Screen::all()
             .unwrap_or_default()
             .into_iter()
