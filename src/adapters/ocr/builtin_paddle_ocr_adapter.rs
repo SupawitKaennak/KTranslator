@@ -1,6 +1,6 @@
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::core::{
     ports::{FrameRgba, OcrEngine, OcrTextLine},
@@ -13,6 +13,7 @@ use crate::infrastructure::settings::PpocrModelSuite;
 /// directly in-process via ONNX Runtime, eliminating IPC overhead (~125ms).
 pub struct BuiltinPaddleOcr {
     pipeline: Arc<Mutex<Option<oar_ocr::oarocr::OAROCR>>>,
+    pipeline_ready: OnceLock<()>,
     models_dir: String,
     model_suite: PpocrModelSuite,
     gpu_backend: crate::infrastructure::settings::GpuBackend,
@@ -30,6 +31,7 @@ impl BuiltinPaddleOcr {
     ) -> Self {
         Self {
             pipeline: Arc::new(Mutex::new(None)),
+            pipeline_ready: OnceLock::new(),
             models_dir,
             model_suite,
             gpu_backend,
@@ -39,6 +41,11 @@ impl BuiltinPaddleOcr {
     }
 
     fn ensure_pipeline(&self) -> anyhow::Result<()> {
+        // Once initialized, preparing another frame need not wait for an
+        // inference that currently owns the pipeline lock.
+        if self.pipeline_ready.get().is_some() {
+            return Ok(());
+        }
         let current_suite = self.model_suite;
         let mut guard = self.pipeline.lock();
 
@@ -174,6 +181,7 @@ impl BuiltinPaddleOcr {
         })?;
 
         *guard = Some(pipeline);
+        let _ = self.pipeline_ready.set(());
         tracing::info!(
             "Built-in PaddleOCR pipeline ready with {:?} GPU backend for {:?}",
             self.gpu_backend,
@@ -226,6 +234,9 @@ impl OcrEngine for BuiltinPaddleOcr {
             .map_err(|e| anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e)))?;
 
         let infer_duration = infer_start.elapsed();
+        // Post-processing does not use the model. Let the next region start
+        // inference without waiting for this region's result conversion.
+        drop(guard);
 
         let mut out = Vec::new();
 

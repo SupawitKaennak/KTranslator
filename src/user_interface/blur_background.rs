@@ -1,5 +1,130 @@
 //! Prepare a small blurred copy of the captured frame for overlay backgrounds.
 use crate::core::ports::FrameRgba;
+use parking_lot::Mutex;
+use std::sync::{Arc, Weak};
+
+#[derive(Clone)]
+pub(super) struct BlurKey {
+    frame: Weak<Vec<u8>>,
+    dimensions: [u32; 2],
+    avoid_black: bool,
+}
+
+impl BlurKey {
+    fn new(frame: &FrameRgba, avoid_black: bool) -> Self {
+        Self {
+            frame: Arc::downgrade(&frame.data),
+            dimensions: [frame.width, frame.height],
+            avoid_black,
+        }
+    }
+
+    pub(super) fn matches(&self, frame: &FrameRgba, avoid_black: bool) -> bool {
+        self.frame.ptr_eq(&Arc::downgrade(&frame.data)) && self.compatible(frame, avoid_black)
+    }
+
+    pub(super) fn compatible(&self, frame: &FrameRgba, avoid_black: bool) -> bool {
+        self.dimensions == [frame.width, frame.height] && self.avoid_black == avoid_black
+    }
+}
+
+struct BlurJob {
+    frame: FrameRgba,
+    avoid_black: bool,
+}
+
+#[derive(Default)]
+struct BlurQueue {
+    running: bool,
+    generation: u64,
+    active: Option<BlurKey>,
+    pending: Option<BlurJob>,
+    completed: Option<(BlurKey, image::RgbaImage)>,
+}
+
+/// One active job and at most one latest pending frame per overlay.
+#[derive(Default)]
+pub(super) struct BlurWorker {
+    queue: Mutex<BlurQueue>,
+}
+
+impl BlurWorker {
+    pub(super) fn cancel_pending(&self) {
+        let mut queue = self.queue.lock();
+        queue.generation = queue.generation.wrapping_add(1);
+        queue.active = None;
+        queue.pending = None;
+        queue.completed = None;
+    }
+
+    pub(super) fn request(
+        self: &Arc<Self>,
+        frame: &FrameRgba,
+        avoid_black: bool,
+        ctx: &egui::Context,
+    ) -> Option<(BlurKey, image::RgbaImage)> {
+        let mut queue = self.queue.lock();
+        let completed = queue
+            .completed
+            .take()
+            .filter(|(key, _)| key.compatible(frame, avoid_black));
+        let already_completed = completed
+            .as_ref()
+            .is_some_and(|(key, _)| key.matches(frame, avoid_black));
+        let already_active = queue
+            .active
+            .as_ref()
+            .is_some_and(|key| key.matches(frame, avoid_black));
+        if already_completed || already_active {
+            queue.pending = None;
+        } else {
+            queue.pending = Some(BlurJob {
+                frame: frame.clone(),
+                avoid_black,
+            });
+        }
+
+        if !queue.running && queue.pending.is_some() {
+            queue.running = true;
+            let worker = Arc::clone(self);
+            let context = ctx.clone();
+            let viewport = ctx.viewport_id();
+            if let Err(error) = std::thread::Builder::new()
+                .name("overlay-blur".into())
+                .spawn(move || {
+                    loop {
+                        let (job, generation) = {
+                            let mut queue = worker.queue.lock();
+                            match queue.pending.take() {
+                                Some(job) => {
+                                    queue.active = Some(BlurKey::new(&job.frame, job.avoid_black));
+                                    (job, queue.generation)
+                                }
+                                None => {
+                                    queue.running = false;
+                                    break;
+                                }
+                            }
+                        };
+                        let key = BlurKey::new(&job.frame, job.avoid_black);
+                        let image = blurred_frame(&job.frame, job.avoid_black);
+                        let mut queue = worker.queue.lock();
+                        queue.active = None;
+                        if let Some(image) = image.filter(|_| generation == queue.generation) {
+                            queue.completed = Some((key, image));
+                            drop(queue);
+                            context.request_repaint_of(viewport);
+                        }
+                    }
+                })
+            {
+                queue.running = false;
+                tracing::warn!(%error, "Could not start overlay blur worker");
+            }
+        }
+        completed
+    }
+}
 
 /// Bound both the texture size and blur cost even for a large capture region.
 const MAX_SIDE: u32 = 512;
@@ -107,6 +232,60 @@ pub(super) fn blurred_frame(frame: &FrameRgba, avoid_black: bool) -> Option<imag
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn background_worker_produces_and_reuses_matching_frames() {
+        let frame = FrameRgba {
+            width: 32,
+            height: 32,
+            data: Arc::new(vec![255; 32 * 32 * 4]),
+        };
+        let worker = Arc::new(BlurWorker::default());
+        let context = egui::Context::default();
+        assert!(worker.request(&frame, false, &context).is_none());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let (key, image) = loop {
+            if let Some(result) = worker.request(&frame, false, &context) {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "blur worker did not finish"
+            );
+            std::thread::yield_now();
+        };
+        assert!(key.matches(&frame, false));
+        assert!(!key.matches(&frame, true));
+        assert_eq!(image.dimensions(), (32, 32));
+    }
+
+    #[test]
+    fn pending_blur_replaces_old_frames_and_can_be_cancelled() {
+        let frame = |value| FrameRgba {
+            width: 4,
+            height: 4,
+            data: Arc::new(vec![value; 4 * 4 * 4]),
+        };
+        let active = frame(1);
+        let older = frame(2);
+        let latest = frame(3);
+        let worker = Arc::new(BlurWorker::default());
+        {
+            let mut queue = worker.queue.lock();
+            queue.running = true;
+            queue.active = Some(BlurKey::new(&active, false));
+        }
+        let context = egui::Context::default();
+        worker.request(&older, false, &context);
+        worker.request(&latest, false, &context);
+        assert!(Arc::ptr_eq(
+            &worker.queue.lock().pending.as_ref().unwrap().frame.data,
+            &latest.data
+        ));
+        worker.cancel_pending();
+        assert!(worker.queue.lock().pending.is_none());
+        assert!(worker.queue.lock().active.is_none());
+    }
 
     #[test]
     fn feather_mesh_preserves_the_interior_and_fades_the_perimeter() {

@@ -85,6 +85,28 @@ fn benchmark_translation_pipeline_components() {
         frame.height,
         std::process::id()
     );
+    let mut frame_hash_samples = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        std::hint::black_box(crate::core::utils::smart_hash(&frame.data));
+        frame_hash_samples.push(ms(start.elapsed()));
+    }
+    eprintln!(
+        "BENCH full_frame_hash median_ms={:.2}",
+        median(&mut frame_hash_samples)
+    );
+    let mut blur_samples = Vec::new();
+    for _ in 0..5 {
+        let start = Instant::now();
+        std::hint::black_box(
+            crate::user_interface::blur_background::blurred_frame(&frame, false).unwrap(),
+        );
+        blur_samples.push(ms(start.elapsed()));
+    }
+    eprintln!(
+        "BENCH blur_compute median_ms={:.2}",
+        median(&mut blur_samples)
+    );
     for scale in [1.0, 2.0] {
         let config = crate::infrastructure::settings::ImageProcessingSettings {
             resize_scale: scale,

@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn sampled_color_cache_updates_for_pixels_geometry_and_fallback() {
+    use crate::core::ports::{FrameRgba, OcrTextLine};
+    let ctx = egui::Context::default();
+    let frame = |value| FrameRgba {
+        width: 32,
+        height: 32,
+        data: Arc::new(vec![value; 32 * 32 * 4]),
+    };
+    let white = frame(255);
+    let black = frame(0);
+    let mut line = OcrTextLine {
+        x: 10.0,
+        y: 10.0,
+        w: 8.0,
+        h: 8.0,
+        ..Default::default()
+    };
+    let fallback = [7, 8, 9, 255];
+    assert_eq!(
+        sampled_background_colors(&ctx, 0, &white, &[line.clone()], fallback)[0],
+        [255, 255, 255, 255]
+    );
+    assert_eq!(
+        sampled_background_colors(&ctx, 0, &black, &[line.clone()], fallback)[0],
+        [0, 0, 0, 255]
+    );
+    line.w = 0.0;
+    assert_eq!(
+        sampled_background_colors(&ctx, 0, &black, &[line.clone()], fallback)[0],
+        fallback
+    );
+    let next_fallback = [3, 4, 5, 255];
+    assert_eq!(
+        sampled_background_colors(&ctx, 0, &black, &[line], next_fallback)[0],
+        next_fallback
+    );
+}
+
+#[test]
 fn outline_uses_the_same_shaped_text_and_keeps_foreground_color() {
     let ctx = egui::Context::default();
     let _ = ctx.run(egui::RawInput::default(), |ctx| {

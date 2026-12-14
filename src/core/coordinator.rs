@@ -257,9 +257,18 @@ impl BackgroundCoordinator {
 
             let in_flight = self.in_flight.clone();
             in_flight.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            let queued_at = std::time::Instant::now();
             self.pool.lock().execute(move || {
+                let queue_ms = queued_at.elapsed().as_secs_f64() * 1000.0;
+                let started = std::time::Instant::now();
                 let wake = task.context.wake.clone();
                 task.run();
+                tracing::debug!(
+                    slot = i,
+                    queue_ms,
+                    processing_ms = started.elapsed().as_secs_f64() * 1000.0,
+                    "Region background task completed"
+                );
                 in_flight.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
                 wake();
             });
