@@ -1,7 +1,7 @@
 #[cfg(target_os = "windows")]
-use windows::core::HSTRING;
-#[cfg(target_os = "windows")]
 use windows::Data::Text::WordsSegmenter;
+#[cfg(target_os = "windows")]
+use windows::core::HSTRING;
 
 /// Adds invisible break opportunities without inserting visible word spaces.
 pub fn segment_thai(
@@ -34,8 +34,14 @@ pub fn segment_thai(
                 // The WinRT token list omits punctuation and whitespace. Use
                 // UTF-16 positions instead of rebuilding from token text, so
                 // punctuation, line breaks and supplementary characters survive.
-                let starts: Vec<u32> = tokens.into_iter()
-                    .filter_map(|token| token.SourceTextSegment().ok().map(|segment| segment.StartPosition))
+                let starts: Vec<u32> = tokens
+                    .into_iter()
+                    .filter_map(|token| {
+                        token
+                            .SourceTextSegment()
+                            .ok()
+                            .map(|segment| segment.StartPosition)
+                    })
                     .collect();
                 return insert_word_boundaries(text, &starts);
             }
@@ -52,10 +58,7 @@ fn insert_word_boundaries(text: &str, starts: &[u32]) -> String {
     let mut previous = None;
     let is_word = |c: char| c.is_alphanumeric() || matches!(c as u32, 0x0E01..=0x0E5B);
     for c in text.chars() {
-        if boundaries.contains(&utf16_offset)
-            && previous.is_some_and(is_word)
-            && is_word(c)
-        {
+        if boundaries.contains(&utf16_offset) && previous.is_some_and(is_word) && is_word(c) {
             out.push('\u{200B}');
         }
         out.push(c);
@@ -72,14 +75,18 @@ mod tests {
     #[test]
     fn dictionary_boundaries_preserve_punctuation_whitespace_and_surrogates() {
         // UTF-16 offsets: emoji 0..2, ก 2, ข 3, comma 4, newline 5, ค 6.
-        assert_eq!(insert_word_boundaries("😀กข,\nค", &[2, 3, 6]), "😀ก\u{200B}ข,\nค");
+        assert_eq!(
+            insert_word_boundaries("😀กข,\nค", &[2, 3, 6]),
+            "😀ก\u{200B}ข,\nค"
+        );
         assert_eq!(insert_word_boundaries("ก ข!", &[0, 2]), "ก ข!");
     }
 
     #[test]
     fn standard_preserves_natural_thai_spacing() {
         use crate::infrastructure::settings::ThaiSegmentationMode;
-        for text in ["เบริลเซนเซก็อยู่ที่นี่แล้ว", "สวัสดี ครับ!"] {
+        for text in ["เบริลเซนเซก็อยู่ที่นี่แล้ว", "สวัสดี ครับ!"]
+        {
             assert_eq!(segment_thai(text, ThaiSegmentationMode::Standard), text);
         }
     }

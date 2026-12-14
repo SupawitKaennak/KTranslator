@@ -1,0 +1,11 @@
+Bundled Noto fonts
+
+The following copyright information was read from the font metadata:
+
+- Noto Sans, Noto Sans Arabic: Copyright 2015-2021 Google LLC.
+- Noto Sans Devanagari: Copyright 2015-2022 Google Inc.
+- Noto Sans CJK JP, KR, SC and TC: Copyright 2014-2021 Adobe.
+- Noto Sans Thai: Copyright 2022 The Noto Project Authors.
+
+These fonts are distributed under the SIL Open Font License, Version 1.1.
+The license text is provided in OFL.txt.

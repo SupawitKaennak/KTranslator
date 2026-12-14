@@ -1,5 +1,5 @@
 use crate::core::ports::FrameRgba;
-use crate::infrastructure::settings::{ImageProcessingSettings, MorphologyOp};
+use crate::core::settings::{ImageProcessingSettings, MorphologyOp};
 use std::cell::RefCell;
 use std::thread_local;
 
@@ -11,12 +11,18 @@ pub fn validate_source_size(width: u32, height: u32) -> Result<(), String> {
         return Err("Invalid image dimensions".into());
     }
     if (width as u64).saturating_mul(height as u64) > MAX_PROCESSED_PIXELS {
-        return Err(format!("Source image is {width}x{height}, exceeding the 32 million pixel limit. Select a smaller region."));
+        return Err(format!(
+            "Source image is {width}x{height}, exceeding the 32 million pixel limit. Select a smaller region."
+        ));
     }
     Ok(())
 }
 
-pub fn validate_output_size(width: u32, height: u32, config: &ImageProcessingSettings) -> Result<(), String> {
+pub fn validate_output_size(
+    width: u32,
+    height: u32,
+    config: &ImageProcessingSettings,
+) -> Result<(), String> {
     let scale = config.resize_scale;
     validate_source_size(width, height)?;
     if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
@@ -25,7 +31,9 @@ pub fn validate_output_size(width: u32, height: u32, config: &ImageProcessingSet
     let w = ((width as f64 * scale as f64).max(1.0)) as u64;
     let h = ((height as f64 * scale as f64).max(1.0)) as u64;
     if w.saturating_mul(h) > MAX_PROCESSED_PIXELS {
-        return Err(format!("Processed image would be {w}x{h}, exceeding the 32 million pixel limit. Select a smaller region or reduce upscale."));
+        return Err(format!(
+            "Processed image would be {w}x{h}, exceeding the 32 million pixel limit. Select a smaller region or reduce upscale."
+        ));
     }
     Ok(())
 }
@@ -56,7 +64,8 @@ pub fn process_image_for_ocr(
     height: u32,
     config: &ImageProcessingSettings,
 ) -> (Vec<u8>, u32, u32) {
-    let (data, width, height, _) = process_image_for_ocr_with_transform(rgba_data, width, height, config);
+    let (data, width, height, _) =
+        process_image_for_ocr_with_transform(rgba_data, width, height, config);
     (data, width, height)
 }
 
@@ -78,14 +87,23 @@ fn needs_processing(config: &ImageProcessingSettings) -> bool {
 
 /// Share the immutable capture when preprocessing is disabled; filtered frames
 /// get their own buffer so neither OCR nor other consumers can alter the source.
-pub fn process_frame_for_ocr(frame: &FrameRgba, config: &ImageProcessingSettings) -> (FrameRgba, f32) {
+pub fn process_frame_for_ocr(
+    frame: &FrameRgba,
+    config: &ImageProcessingSettings,
+) -> (FrameRgba, f32) {
     if !needs_processing(config) || frame.data.is_empty() {
         return (frame.clone(), 0.0);
     }
-    let (data, width, height, rotation) = process_image_for_ocr_with_transform(
-        &frame.data, frame.width, frame.height, config,
-    );
-    (FrameRgba { data: std::sync::Arc::new(data), width, height }, rotation)
+    let (data, width, height, rotation) =
+        process_image_for_ocr_with_transform(&frame.data, frame.width, frame.height, config);
+    (
+        FrameRgba {
+            data: std::sync::Arc::new(data),
+            width,
+            height,
+        },
+        rotation,
+    )
 }
 
 /// Also returns the rotation used to map deskewed pixels back to the source.
@@ -215,7 +233,8 @@ pub fn process_image_for_ocr_with_transform(
                 // Integral values can wrap for large images; local windows are
                 // much smaller than u32::MAX, so modular subtraction is exact.
                 row_sum = row_sum.wrapping_add(buf_a[(row_idx + x) * 4] as u32);
-                integral[next_int_row_idx + x + 1] = row_sum.wrapping_add(integral[int_row_idx + x + 1]);
+                integral[next_int_row_idx + x + 1] =
+                    row_sum.wrapping_add(integral[int_row_idx + x + 1]);
             }
         }
 
@@ -360,12 +379,14 @@ pub fn process_image_for_ocr_with_transform(
         let orig_w = width as usize;
         let orig_h = height as usize;
         let inv_scale = 1.0 / config.resize_scale;
-        let x_weights: Vec<_> = (0..final_w).map(|x| {
-            let fx = (x as f32 * inv_scale).min((orig_w - 1) as f32);
-            let x0 = fx as usize;
-            let wx = fx - x0 as f32;
-            (x0, (x0 + 1).min(orig_w - 1), wx, 1.0 - wx)
-        }).collect();
+        let x_weights: Vec<_> = (0..final_w)
+            .map(|x| {
+                let fx = (x as f32 * inv_scale).min((orig_w - 1) as f32);
+                let x0 = fx as usize;
+                let wx = fx - x0 as f32;
+                (x0, (x0 + 1).min(orig_w - 1), wx, 1.0 - wx)
+            })
+            .collect();
         for y in 0..final_h {
             let fy = (y as f32 * inv_scale).min((orig_h - 1) as f32);
             let y0 = fy as usize;
@@ -373,7 +394,6 @@ pub fn process_image_for_ocr_with_transform(
             let wy = fy - y0 as f32;
             let wy_inv = 1.0 - wy;
             for (x, &(x0, x1, wx, wx_inv)) in x_weights.iter().enumerate() {
-
                 let i00 = (y0 * orig_w + x0) * 4;
                 let i10 = (y0 * orig_w + x1) * 4;
                 let i01 = (y1 * orig_w + x0) * 4;
@@ -475,7 +495,6 @@ pub fn process_image_for_ocr_with_transform(
             angle += 0.5;
         }
 
-
         // Only apply rotation if the detected skew exceeds 0.3 degrees
         if best_angle.abs() > 0.3 {
             tracing::debug!(angle = %best_angle, "Deskew: rotating image to correct skew");
@@ -536,7 +555,10 @@ pub fn process_image_for_ocr_with_transform(
     // while also cloning the result triples memory use at high upscale factors.
     REUSE_BUFFERS.with(|bufs| {
         const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
-        *bufs.borrow_mut() = (None, (buf_b.capacity() <= MAX_RETAINED_BYTES).then_some(buf_b));
+        *bufs.borrow_mut() = (
+            None,
+            (buf_b.capacity() <= MAX_RETAINED_BYTES).then_some(buf_b),
+        );
     });
     (buf_a, final_w, final_h, source_rotation)
 }
@@ -547,11 +569,18 @@ mod performance_tests {
 
     #[test]
     fn unchanged_frame_shares_pixels_but_filters_create_a_new_buffer() {
-        let frame = FrameRgba { width: 2, height: 2, data: std::sync::Arc::new(vec![10; 16]) };
+        let frame = FrameRgba {
+            width: 2,
+            height: 2,
+            data: std::sync::Arc::new(vec![10; 16]),
+        };
         let (identity, angle) = process_frame_for_ocr(&frame, &ImageProcessingSettings::default());
         assert!(std::sync::Arc::ptr_eq(&identity.data, &frame.data));
         assert_eq!(angle, 0.0);
-        let config = ImageProcessingSettings { invert: true, ..Default::default() };
+        let config = ImageProcessingSettings {
+            invert: true,
+            ..Default::default()
+        };
         let (filtered, _) = process_frame_for_ocr(&frame, &config);
         assert!(!std::sync::Arc::ptr_eq(&filtered.data, &frame.data));
         assert_eq!(filtered.data[0], 245);
@@ -560,7 +589,10 @@ mod performance_tests {
 
     #[test]
     fn rejects_unbounded_or_invalid_output_sizes() {
-        let mut config = ImageProcessingSettings { resize_scale: 4.0, ..Default::default() };
+        let mut config = ImageProcessingSettings {
+            resize_scale: 4.0,
+            ..Default::default()
+        };
         assert!(validate_output_size(800, 450, &config).is_ok());
         assert!(validate_output_size(1920, 1080, &config).is_err());
         config.resize_scale = f32::NAN;
@@ -570,10 +602,17 @@ mod performance_tests {
 
     #[test]
     fn adaptive_threshold_handles_windows_away_from_origin() {
-        let config = ImageProcessingSettings { adaptive_threshold: true, ..Default::default() };
+        let config = ImageProcessingSettings {
+            adaptive_threshold: true,
+            ..Default::default()
+        };
         let input = vec![255; 64 * 64 * 4];
         let (output, width, height) = process_image_for_ocr(&input, 64, 64, &config);
         assert_eq!((width, height), (64, 64));
-        assert!(output.chunks_exact(4).all(|pixel| pixel == [255, 255, 255, 255]));
+        assert!(
+            output
+                .chunks_exact(4)
+                .all(|pixel| pixel == [255, 255, 255, 255])
+        );
     }
 }

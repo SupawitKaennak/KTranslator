@@ -54,9 +54,7 @@ impl OcrAdapterFactory {
                 None,
             ),
             OcrEngineType::Windows => (Arc::new(WindowsOcr::new()), None),
-            OcrEngineType::BubbleYOLO => {
-                (Arc::new(WindowsOcr::new()), None)
-            }
+            OcrEngineType::BubbleYOLO => (Arc::new(WindowsOcr::new()), None),
         }
     }
 }

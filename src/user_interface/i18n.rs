@@ -913,13 +913,28 @@ impl I18n {
             ),
             ("History writing is paused", "หยุดบันทึกประวัติชั่วคราว"),
             ("History recorder has stopped", "ตัวบันทึกประวัติหยุดทำงาน"),
-            ("History recorder stopped while flushing", "ตัวบันทึกประวัติหยุดก่อนบันทึกข้อมูลครบ"),
+            (
+                "History recorder stopped while flushing",
+                "ตัวบันทึกประวัติหยุดก่อนบันทึกข้อมูลครบ",
+            ),
             ("History recorder worker failed", "งานบันทึกประวัติขัดข้อง"),
             ("Cannot start history recorder", "เริ่มตัวบันทึกประวัติไม่สำเร็จ"),
-            ("Cannot create history recovery backup", "สร้างไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ"),
-            ("Cannot back up history before recovery", "สำรองประวัติก่อนกู้คืนไม่สำเร็จ"),
-            ("Cannot preserve history recovery backup", "เก็บไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ"),
-            ("Cannot replace recovered history", "บันทึกประวัติที่กู้คืนแล้วไม่สำเร็จ"),
+            (
+                "Cannot create history recovery backup",
+                "สร้างไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ",
+            ),
+            (
+                "Cannot back up history before recovery",
+                "สำรองประวัติก่อนกู้คืนไม่สำเร็จ",
+            ),
+            (
+                "Cannot preserve history recovery backup",
+                "เก็บไฟล์สำรองเพื่อกู้ประวัติไม่สำเร็จ",
+            ),
+            (
+                "Cannot replace recovered history",
+                "บันทึกประวัติที่กู้คืนแล้วไม่สำเร็จ",
+            ),
             ("Cannot create history folder", "สร้างโฟลเดอร์ประวัติไม่สำเร็จ"),
             ("History path has no parent", "ไม่พบโฟลเดอร์ของไฟล์ประวัติ"),
             (
@@ -1450,7 +1465,10 @@ mod tests {
         );
         assert_eq!(th.error("Google error: HTTP 503"), "Google error: HTTP 503");
         let raw = r#"Region 1: OpenAI API error: {"error":{"message":"Region 2: invalid"}}"#;
-        assert!(th.error(raw).ends_with(r#"{"error":{"message":"Region 2: invalid"}}"#));
+        assert!(
+            th.error(raw)
+                .ends_with(r#"{"error":{"message":"Region 2: invalid"}}"#)
+        );
     }
 
     #[test]

@@ -1,2 +1,9 @@
 * text=auto eol=lf
 *.rs text eol=lf
+
+# Upstream license checksums cover the exact downloaded bytes, including line endings.
+licenses/crates/*.txt -text
+licenses/data/*.txt -text
+licenses/native/*.txt -text
+# Preserve Microsoft's original whitespace as well as its CRLF line endings.
+licenses/native/directml-*.txt whitespace=cr-at-eol,-blank-at-eol

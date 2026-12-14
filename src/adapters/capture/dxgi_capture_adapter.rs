@@ -1,29 +1,29 @@
 //! DXGI Desktop Duplication, with one reusable session per display.
-use super::windows_capture_common::{validate_crop, Display, DisplayCache, GpuFrame};
+use super::windows_capture_common::{Display, DisplayCache, GpuFrame, validate_crop};
 use crate::core::{
     ports::{FrameRgba, FrameSource},
     types::Rect,
 };
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use parking_lot::Mutex;
 use std::{collections::HashMap, sync::Arc};
 use windows::{
-    core::Interface,
     Win32::{
         Foundation::HMODULE,
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
             Direct3D11::{
-                D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
+                ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
             },
             Dxgi::{
-                CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1, IDXGIOutput1,
-                IDXGIOutputDuplication, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+                CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
                 DXGI_ERROR_NOT_FOUND, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+                IDXGIAdapter, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
             },
         },
     },
+    core::Interface,
 };
 
 struct DxgiSession {
@@ -114,7 +114,7 @@ impl DxgiSession {
         } {
             Ok(()) => {}
             Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT && self.latest.is_some() => {
-                return Ok(())
+                return Ok(());
             }
             Err(error) => return Err(error.into()),
         }

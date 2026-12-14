@@ -4,14 +4,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use parking_lot::Mutex;
 use screenshots::Screen;
 use windows::Win32::Graphics::{
     Direct3D11::{
-        ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_CPU_ACCESS_READ,
-        D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
-        D3D11_USAGE_STAGING,
+        D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+        D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device,
+        ID3D11DeviceContext, ID3D11Texture2D,
     },
     Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
 };
@@ -371,16 +371,18 @@ mod tests {
                 h: 30
             }
         );
-        assert!(validate_crop(
-            Rect {
-                x: -5.0,
-                y: 0.0,
-                w: 20.0,
-                h: 20.0
-            },
-            display
-        )
-        .is_err());
+        assert!(
+            validate_crop(
+                Rect {
+                    x: -5.0,
+                    y: 0.0,
+                    w: 20.0,
+                    h: 20.0
+                },
+                display
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -394,16 +396,18 @@ mod tests {
             height: 4320,
             rotation: Rotation::R0,
         };
-        assert!(validate_crop(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 7680.0,
-                h: 4320.0
-            },
-            display
-        )
-        .is_ok());
+        assert!(
+            validate_crop(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 7680.0,
+                    h: 4320.0
+                },
+                display
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn rotations_restore_bgra_pixels_to_oriented_rgba() {

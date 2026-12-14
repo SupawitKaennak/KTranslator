@@ -1,10 +1,14 @@
-use anyhow::{bail, Context, Result};
-use reqwest::blocking::Client;
+use anyhow::{Context, Result, bail};
+use reqwest::blocking::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
+
+fn authenticate(request: RequestBuilder, api_key: &str) -> Result<RequestBuilder> {
+    http_safety::sensitive_header(request, "x-goog-api-key", api_key.trim())
+}
 
 #[derive(Debug, Clone)]
 pub struct GeminiModel {
@@ -46,19 +50,26 @@ impl GeminiTranslator {
             .build()
             .context("build http client")?;
 
-        let resp = client
-            .get("https://generativelanguage.googleapis.com/v1beta/models")
-            .query(&[("key", api_key)])
-            .send()
-            .context("send listModels request")?;
+        let resp = authenticate(
+            client.get("https://generativelanguage.googleapis.com/v1beta/models"),
+            api_key,
+        )?
+        .send()
+        .map_err(reqwest::Error::without_url)
+        .context("send listModels request")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            bail!("Gemini listModels error: {status} {body}");
+            bail!(
+                "Gemini listModels error: {status}{}",
+                http_safety::error_fields(&body, api_key)
+            );
         }
 
-        let data: ListModelsResponse = resp.json().context("parse listModels response")?;
+        let data: ListModelsResponse = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse listModels response"))?;
         let mut out = Vec::new();
         for m in data.models {
             let id = m
@@ -102,7 +113,9 @@ impl Translator for GeminiTranslator {
         self.translate_with_guidance(text, source, target, context_hint, "")
     }
 
-    fn supports_glossary_guidance(&self) -> bool { true }
+    fn supports_glossary_guidance(&self) -> bool {
+        true
+    }
 
     fn translate_with_guidance(
         &self,
@@ -144,56 +157,39 @@ impl Translator for GeminiTranslator {
             }),
         };
 
-        let resp = self
-            .client
-            .post(self.endpoint())
-            .query(&[("key", &self.api_key)])
+        let resp = authenticate(self.client.post(self.endpoint()), &self.api_key)?
             .json(&body)
             .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "send generateContent request: {:?}",
-                    e
-                ))
-            })?;
+            .map_err(reqwest::Error::without_url)
+            .context("send generateContent request")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
             return Err(anyhow::anyhow!(format!(
-                "Gemini API error: {status} {body}"
+                "Gemini API error: {status}{}",
+                http_safety::error_fields(&body, &self.api_key)
             )));
         }
 
-        let data: ResponseBody = resp.json().map_err(|e| {
-            anyhow::anyhow!(format!(
-                "parse generateContent response: {:?}",
-                e
-            ))
-        })?;
+        let data: ResponseBody = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse generateContent response"))?;
         let translated = data
             .candidates
             .first()
             .and_then(|c| c.content.parts.first())
             .map(|p| p.text.clone())
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Gemini returned no candidates (Safety filter?)".to_string(),
-                )
+                anyhow::anyhow!("Gemini returned no candidates (Safety filter?)".to_string(),)
             })?;
 
         Ok(translated)
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         if self.api_key.trim().is_empty() {
-            return Err(anyhow::anyhow!(
-                "Gemini API key is empty".to_string(),
-            ));
+            return Err(anyhow::anyhow!("Gemini API key is empty".to_string(),));
         }
 
         let system = "You are an OCR error correction engine. Fix typos and garbled text in the following input. Return ONLY the corrected text. Do NOT translate it. Preserve the original formatting.";
@@ -216,33 +212,24 @@ impl Translator for GeminiTranslator {
             }),
         };
 
-        let resp = self
-            .client
-            .post(self.endpoint())
-            .query(&[("key", &self.api_key)])
+        let resp = authenticate(self.client.post(self.endpoint()), &self.api_key)?
             .json(&body)
             .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "send generateContent request: {:?}",
-                    e
-                ))
-            })?;
+            .map_err(reqwest::Error::without_url)
+            .context("send generateContent request")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
             return Err(anyhow::anyhow!(format!(
-                "Gemini API error during OCR correction: {status} {body}"
+                "Gemini API error during OCR correction: {status}{}",
+                http_safety::error_fields(&body, &self.api_key)
             )));
         }
 
-        let data: ResponseBody = resp.json().map_err(|e| {
-            anyhow::anyhow!(format!(
-                "parse generateContent response: {:?}",
-                e
-            ))
-        })?;
+        let data: ResponseBody = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse generateContent response"))?;
 
         let corrected = data
             .candidates
@@ -250,9 +237,7 @@ impl Translator for GeminiTranslator {
             .and_then(|c| c.content.parts.first())
             .map(|p| p.text.trim().to_string())
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Gemini returned no candidates during OCR correction".to_string(),
-                )
+                anyhow::anyhow!("Gemini returned no candidates during OCR correction".to_string(),)
             })?;
 
         Ok(corrected)
@@ -307,4 +292,28 @@ struct ModelInfo {
     display_name: Option<String>,
     #[serde(rename = "supportedGenerationMethods")]
     supported_generation_methods: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authentication_uses_sensitive_header_and_never_puts_key_in_url() {
+        let key = "test-gemini-secret";
+        let client = Client::new();
+        for request in [
+            client.get("https://generativelanguage.googleapis.com/v1beta/models"),
+            client.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/test:generateContent",
+            ),
+        ] {
+            let request = authenticate(request, key).unwrap().build().unwrap();
+            assert!(!request.url().as_str().contains(key));
+            let value = request.headers().get("x-goog-api-key").unwrap();
+            assert_eq!(value.to_str().unwrap(), key);
+            assert!(value.is_sensitive());
+            assert!(!format!("{request:?}").contains(key));
+        }
+    }
 }

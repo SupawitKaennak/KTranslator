@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::non_max_suppression_utils::{nms, DetectionBox};
+use super::non_max_suppression_utils::{DetectionBox, nms};
 
 /// Type alias for backwards compatibility with callers expecting BubbleBox
 pub type BubbleBox = DetectionBox;
@@ -48,7 +48,10 @@ impl YoloBubbleDetector {
         }
 
         if !resolved_path.exists() {
-            anyhow::bail!("YOLO Speech Bubble detector model not found at {}. Please download it in settings first.", resolved_path.display());
+            anyhow::bail!(
+                "YOLO Speech Bubble detector model not found at {}. Please download it in settings first.",
+                resolved_path.display()
+            );
         }
 
         let session = super::onnx_inference_engine::OnnxEngine::create_session(
@@ -65,8 +68,13 @@ impl YoloBubbleDetector {
         self.ensure_session()?;
 
         let mut session_guard = self.session.lock();
-        let session = session_guard.as_mut().ok_or_else(|| anyhow::anyhow!("YOLO session not initialized"))?;
-        let shape = session.inputs().first().and_then(|input| input.dtype().tensor_shape())
+        let session = session_guard
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("YOLO session not initialized"))?;
+        let shape = session
+            .inputs()
+            .first()
+            .and_then(|input| input.dtype().tensor_shape())
             .ok_or_else(|| anyhow::anyhow!("YOLO model does not have a tensor input"))?;
         if shape.len() != 4 || (shape[1] > 0 && shape[1] != 3) {
             anyhow::bail!("Unsupported YOLO input shape: {:?}", shape);
@@ -83,10 +91,15 @@ impl YoloBubbleDetector {
         }
         let scale = (input_w as f32 / orig_w).min(input_h as f32 / orig_h);
         let resized = img
-            .resize_exact((orig_w * scale).round().max(1.0) as u32, (orig_h * scale).round().max(1.0) as u32, image::imageops::FilterType::Triangle)
+            .resize_exact(
+                (orig_w * scale).round().max(1.0) as u32,
+                (orig_h * scale).round().max(1.0) as u32,
+                image::imageops::FilterType::Triangle,
+            )
             .to_rgb8();
 
-        let mut input = Array4::<f32>::from_elem((1, 3, input_h as usize, input_w as usize), 114.0 / 255.0);
+        let mut input =
+            Array4::<f32>::from_elem((1, 3, input_h as usize, input_w as usize), 114.0 / 255.0);
 
         // Center the resized image in the 1280x1280 canvas
         let pad_x = (input_w - resized.width()) / 2;
@@ -138,14 +151,16 @@ impl YoloBubbleDetector {
 
                     let box_w = ox2 - ox1;
                     let box_h = oy2 - oy1;
-                    
+
                     // Smart Aspect-Ratio Aware Padding
                     // If vertical text (h > w * 1.2), pad more on top/bottom
                     let (pad_w, pad_h) = if box_h > box_w * 1.2 {
                         ((box_w * 0.06).max(6.0), (box_h * 0.12).max(12.0))
-                    } else if box_w > box_h * 1.2 { // Horizontal text
+                    } else if box_w > box_h * 1.2 {
+                        // Horizontal text
                         ((box_w * 0.12).max(12.0), (box_h * 0.06).max(6.0))
-                    } else { // Square-ish
+                    } else {
+                        // Square-ish
                         ((box_w * 0.08).max(8.0), (box_h * 0.08).max(8.0))
                     };
 
@@ -199,13 +214,15 @@ impl YoloBubbleDetector {
 
                     let box_w = ox2 - ox1;
                     let box_h = oy2 - oy1;
-                    
+
                     // Smart Aspect-Ratio Aware Padding
                     let (pad_w, pad_h) = if box_h > box_w * 1.2 {
                         ((box_w * 0.06).max(6.0), (box_h * 0.12).max(12.0))
-                    } else if box_w > box_h * 1.2 { // Horizontal text
+                    } else if box_w > box_h * 1.2 {
+                        // Horizontal text
                         ((box_w * 0.12).max(12.0), (box_h * 0.06).max(6.0))
-                    } else { // Square-ish
+                    } else {
+                        // Square-ish
                         ((box_w * 0.08).max(8.0), (box_h * 0.08).max(8.0))
                     };
 
@@ -241,6 +258,26 @@ impl YoloBubbleDetector {
     }
 }
 
+impl crate::core::ports::BubbleDetector for YoloBubbleDetector {
+    fn detect(
+        &self,
+        frame: &crate::core::ports::FrameRgba,
+    ) -> Result<Vec<crate::core::ports::BubbleRegion>> {
+        let image = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone())
+            .ok_or_else(|| anyhow::anyhow!("Invalid frame data for YOLO detection"))?;
+        let boxes = nms(self.detect_bubbles(&DynamicImage::ImageRgba8(image))?, 0.6);
+        Ok(boxes
+            .into_iter()
+            .map(|b| crate::core::ports::BubbleRegion {
+                x1: b.x1,
+                y1: b.y1,
+                x2: b.x2,
+                y2: b.y2,
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,30 +286,83 @@ mod tests {
     #[ignore = "requires synthetic page and installed YOLO/Paddle models"]
     fn synthetic_page_preserves_text_in_each_detected_region() {
         use crate::core::ports::{FrameRgba, OcrEngine};
-        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode, PpocrModelSuite};
-        let session = super::super::onnx_inference_engine::OnnxEngine::create_session("target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2).unwrap();
-        let detector = Arc::new(YoloBubbleDetector { session: Arc::new(Mutex::new(Some(session))), gpu_backend: GpuBackend::Cpu, vram_limit_mb: 0, worker_threads: 2 });
-        let image = image::open("tests/fixtures/ocr-layout-synthetic.png").unwrap().to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
-        let engine: Arc<dyn OcrEngine> = Arc::new(super::super::builtin_paddle_ocr_adapter::BuiltinPaddleOcr::new(
-            "target/ocr-model-check/models".into(), PpocrModelSuite::CnEnMobile, GpuBackend::Cpu, 0, 2,
-        ));
+        use crate::infrastructure::settings::{
+            ImageProcessingSettings, PpocrModelSuite, TextDetectorMode,
+        };
+        let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
+            "target/yolo-validation.onnx",
+            GpuBackend::Cpu,
+            0,
+            2,
+        )
+        .unwrap();
+        let detector = Arc::new(YoloBubbleDetector {
+            session: Arc::new(Mutex::new(Some(session))),
+            gpu_backend: GpuBackend::Cpu,
+            vram_limit_mb: 0,
+            worker_threads: 2,
+        });
+        let image = image::open("tests/fixtures/ocr-layout-synthetic.png")
+            .unwrap()
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let engine: Arc<dyn OcrEngine> = Arc::new(
+            super::super::builtin_paddle_ocr_adapter::BuiltinPaddleOcr::new(
+                "target/ocr-model-check/models".into(),
+                PpocrModelSuite::CnEnMobile,
+                GpuBackend::Cpu,
+                0,
+                2,
+            ),
+        );
         let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
-            &frame, &engine, None, Some(&detector), TextDetectorMode::YoloBubble,
-            &ImageProcessingSettings::default(), false,
-        ).unwrap();
+            &frame,
+            &engine,
+            None,
+            Some(detector.as_ref()),
+            TextDetectorMode::YoloBubble,
+            &ImageProcessingSettings::default(),
+            false,
+        )
+        .unwrap();
         eprintln!("bubbles={} groups={}", boxes.len(), groups.len());
-        for group in &groups { eprintln!("{:?}", group.iter().map(|line| line.text.as_str()).collect::<Vec<_>>()); }
-        assert!(groups.iter().flatten().any(|line| line.text.to_uppercase().contains("CONFIDENT")));
-        assert!(groups.iter().flatten().any(|line| line.text.to_uppercase().contains("CHANNEL")));
+        for group in &groups {
+            eprintln!(
+                "{:?}",
+                group
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            groups
+                .iter()
+                .flatten()
+                .any(|line| line.text.to_uppercase().contains("CONFIDENT"))
+        );
+        assert!(
+            groups
+                .iter()
+                .flatten()
+                .any(|line| line.text.to_uppercase().contains("CHANNEL"))
+        );
     }
 
     #[test]
     #[ignore = "requires target/yolo-validation.onnx"]
     fn real_model_runs_on_non_square_frame() {
         let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
-            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
-        ).unwrap();
+            "target/yolo-validation.onnx",
+            GpuBackend::Cpu,
+            0,
+            2,
+        )
+        .unwrap();
         let detector = YoloBubbleDetector {
             session: Arc::new(Mutex::new(Some(session))),
             gpu_backend: GpuBackend::Cpu,
@@ -283,8 +373,14 @@ mod tests {
         assert!(detector.detect_bubbles(&image).is_ok());
         let example = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap();
         let boxes = detector.detect_bubbles(&example).unwrap();
-        assert!(!boxes.is_empty(), "speech bubbles should be detected in the example image");
-        assert!(boxes.iter().all(|b| b.x1 >= 0.0 && b.y1 >= 0.0 && b.x2 <= example.width() as f32 && b.y2 <= example.height() as f32));
+        assert!(
+            !boxes.is_empty(),
+            "speech bubbles should be detected in the example image"
+        );
+        assert!(boxes.iter().all(|b| b.x1 >= 0.0
+            && b.y1 >= 0.0
+            && b.x2 <= example.width() as f32
+            && b.y2 <= example.height() as f32));
     }
 
     #[test]
@@ -294,23 +390,50 @@ mod tests {
         use crate::core::types::LanguageTag;
         use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
         let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
-            "target/yolo-validation.onnx", GpuBackend::Cpu, 0, 2,
-        ).unwrap();
+            "target/yolo-validation.onnx",
+            GpuBackend::Cpu,
+            0,
+            2,
+        )
+        .unwrap();
         let detector = Arc::new(YoloBubbleDetector {
             session: Arc::new(Mutex::new(Some(session))),
             gpu_backend: GpuBackend::Cpu,
             vram_limit_mb: 0,
             worker_threads: 2,
         });
-        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
-        let engine: Arc<dyn OcrEngine> = Arc::new(super::super::windows_native_ocr_adapter::WindowsOcr::new());
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png")
+            .unwrap()
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let engine: Arc<dyn OcrEngine> =
+            Arc::new(super::super::windows_native_ocr_adapter::WindowsOcr::new());
         let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
-            &frame, &engine, Some(&LanguageTag("en".into())), Some(&detector),
-            TextDetectorMode::YoloBubble, &ImageProcessingSettings::default(), false,
-        ).unwrap();
+            &frame,
+            &engine,
+            Some(&LanguageTag("en".into())),
+            Some(detector.as_ref()),
+            TextDetectorMode::YoloBubble,
+            &ImageProcessingSettings::default(),
+            false,
+        )
+        .unwrap();
         assert!(!boxes.is_empty());
-        assert!(groups.iter().flatten().any(|line| !line.text.trim().is_empty()));
-        assert!(groups.iter().flatten().all(|line| line.bubble_idx.is_some()));
+        assert!(
+            groups
+                .iter()
+                .flatten()
+                .any(|line| !line.text.trim().is_empty())
+        );
+        assert!(
+            groups
+                .iter()
+                .flatten()
+                .all(|line| line.bubble_idx.is_some())
+        );
     }
 }

@@ -217,9 +217,16 @@ mod tests {
 
     #[test]
     fn identity_resize_can_be_skipped_without_changing_image_or_binary_mask() {
-        let rgb = ImageBuffer::from_fn(17, 19, |x, y| Rgb([(x * 11) as u8, (y * 13) as u8, (x + y) as u8]));
-        let mask = ImageBuffer::from_fn(17, 19, |x, y| Luma([if (x + y) % 3 == 0 { 255 } else { 0 }]));
-        assert_eq!(image::imageops::resize(&rgb, 17, 19, FilterType::Triangle), rgb);
+        let rgb = ImageBuffer::from_fn(17, 19, |x, y| {
+            Rgb([(x * 11) as u8, (y * 13) as u8, (x + y) as u8])
+        });
+        let mask = ImageBuffer::from_fn(17, 19, |x, y| {
+            Luma([if (x + y) % 3 == 0 { 255 } else { 0 }])
+        });
+        assert_eq!(
+            image::imageops::resize(&rgb, 17, 19, FilterType::Triangle),
+            rgb
+        );
         assert_eq!(resize_mask_conservatively(&mask, 17, 19), mask);
     }
 

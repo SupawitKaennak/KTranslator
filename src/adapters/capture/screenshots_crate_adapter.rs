@@ -9,7 +9,7 @@ use crate::core::{
 
 /// Universal screen-capture adapter.
 /// Uses `screenshots` crate which leverages GDI (BitBlt) on Windows.
-/// GDI is highly stable and does not conflict with DXGI Desktop Duplication 
+/// GDI is highly stable and does not conflict with DXGI Desktop Duplication
 /// sessions opened by streaming apps like Discord or OBS.
 pub struct ScreenshotsCapture {
     screen_cache: Mutex<Option<(Instant, Vec<Screen>)>>,
@@ -38,15 +38,10 @@ impl ScreenshotsCapture {
         // GDI/Cross-platform capture
         let rel_x = (rect.x - screen.display_info.x as f32).max(0.0) as i32;
         let rel_y = (rect.y - screen.display_info.y as f32).max(0.0) as i32;
-        
+
         let image = screen
             .capture_area(rel_x, rel_y, rect.w as u32, rect.h as u32)
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "GDI/Cross-platform capture failed: {:?}",
-                    e
-                ))
-            })?;
+            .map_err(|e| anyhow::anyhow!(format!("GDI/Cross-platform capture failed: {:?}", e)))?;
 
         Ok(FrameRgba {
             width: image.width(),
@@ -57,11 +52,7 @@ impl ScreenshotsCapture {
 }
 
 impl FrameSource for ScreenshotsCapture {
-    fn capture_rect(
-        &self,
-        rect: Rect,
-        display_id: u32,
-    ) -> anyhow::Result<FrameRgba> {
+    fn capture_rect(&self, rect: Rect, display_id: u32) -> anyhow::Result<FrameRgba> {
         let now = Instant::now();
         let mut screen_guard = self.screen_cache.lock();
 
@@ -74,9 +65,8 @@ impl FrameSource for ScreenshotsCapture {
             }
             cached_screens.clone()
         } else {
-            let fresh = Screen::all().map_err(|e| {
-                anyhow::anyhow!(format!("enumerate screens: {:?}", e))
-            })?;
+            let fresh = Screen::all()
+                .map_err(|e| anyhow::anyhow!(format!("enumerate screens: {:?}", e)))?;
             let (_, cached) = screen_guard.insert((now, fresh));
             cached.clone()
         };

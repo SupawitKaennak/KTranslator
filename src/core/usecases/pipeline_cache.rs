@@ -157,16 +157,10 @@ mod tests {
         // Two OCR blocks: block 0 spans 2 OCR lines, block 1 spans 3 OCR lines.
         // Block 0's cached translation itself contains a '\n' — must stay in index 0
         // and leave empty continuation markers so overlay renderer groups lines properly.
-        let blocks = vec![
-            "สวัสดี\nเพื่อน".to_string(),
-            "ไปกันเถอะ".to_string(),
-        ];
+        let blocks = vec!["สวัสดี\nเพื่อน".to_string(), "ไปกันเถอะ".to_string()];
         let sizes = vec![2, 3];
         let aligned = align_blocks_to_lines(&blocks, &sizes);
-        assert_eq!(
-            aligned,
-            vec!["สวัสดี\nเพื่อน", "", "ไปกันเถอะ", "", ""]
-        );
+        assert_eq!(aligned, vec!["สวัสดี\nเพื่อน", "", "ไปกันเถอะ", "", ""]);
     }
 
     #[test]

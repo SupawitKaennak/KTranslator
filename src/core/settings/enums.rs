@@ -156,7 +156,10 @@ impl<'de> Deserialize<'de> for TextDetectorMode {
         match value.as_str() {
             "None" | "CraftRegion" => Ok(Self::None),
             "YoloBubble" | "YoloFullPageHybrid" => Ok(Self::YoloBubble),
-            _ => Err(serde::de::Error::unknown_variant(&value, &["None", "YoloBubble"])),
+            _ => Err(serde::de::Error::unknown_variant(
+                &value,
+                &["None", "YoloBubble"],
+            )),
         }
     }
 }
@@ -167,9 +170,8 @@ mod detector_mode_tests {
 
     #[test]
     fn old_detector_settings_migrate_without_losing_other_settings() {
-        let craft: crate::infrastructure::settings::Settings = serde_json::from_str(
-            r#"{"text_detector":"CraftRegion","dark_mode":false}"#,
-        ).unwrap();
+        let craft: crate::core::settings::Settings =
+            serde_json::from_str(r#"{"text_detector":"CraftRegion","dark_mode":false}"#).unwrap();
         assert_eq!(craft.text_detector, TextDetectorMode::None);
         assert!(!craft.dark_mode);
         let hybrid: TextDetectorMode = serde_json::from_str(r#""YoloFullPageHybrid""#).unwrap();
@@ -185,17 +187,36 @@ mod ppocr_model_tests {
     fn legacy_japanese_setting_reuses_multilingual_model() {
         let legacy: PpocrModelSuite = serde_json::from_str("\"JapaneseMobile\"").unwrap();
         assert_eq!(legacy.canonical(), PpocrModelSuite::CnEnMobile);
-        assert_eq!(legacy.folder_name(), PpocrModelSuite::CnEnMobile.folder_name());
+        assert_eq!(
+            legacy.folder_name(),
+            PpocrModelSuite::CnEnMobile.folder_name()
+        );
         assert_eq!(legacy.get_urls(), PpocrModelSuite::CnEnMobile.get_urls());
     }
 
     #[test]
     fn language_models_use_matching_v5_dictionaries() {
         for (suite, model_name, dict_name) in [
-            (PpocrModelSuite::ThaiMobile, "th_pp-ocrv5_mobile_rec.onnx", "ppocrv5_th_dict.txt"),
-            (PpocrModelSuite::KoreanMobile, "korean_pp-ocrv5_mobile_rec.onnx", "ppocrv5_korean_dict.txt"),
-            (PpocrModelSuite::LatinMobile, "latin_pp-ocrv5_mobile_rec.onnx", "ppocrv5_latin_dict.txt"),
-            (PpocrModelSuite::CyrillicMobile, "cyrillic_pp-ocrv5_mobile_rec.onnx", "ppocrv5_cyrillic_dict.txt"),
+            (
+                PpocrModelSuite::ThaiMobile,
+                "th_pp-ocrv5_mobile_rec.onnx",
+                "ppocrv5_th_dict.txt",
+            ),
+            (
+                PpocrModelSuite::KoreanMobile,
+                "korean_pp-ocrv5_mobile_rec.onnx",
+                "ppocrv5_korean_dict.txt",
+            ),
+            (
+                PpocrModelSuite::LatinMobile,
+                "latin_pp-ocrv5_mobile_rec.onnx",
+                "ppocrv5_latin_dict.txt",
+            ),
+            (
+                PpocrModelSuite::CyrillicMobile,
+                "cyrillic_pp-ocrv5_mobile_rec.onnx",
+                "ppocrv5_cyrillic_dict.txt",
+            ),
         ] {
             let (model, dictionary) = suite.get_urls();
             assert!(model.contains("/v0.3.0/") && model.ends_with(model_name));

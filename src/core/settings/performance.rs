@@ -6,7 +6,7 @@ pub struct RealtimeStabilitySettings {
     pub stability_threshold_frames: u32, // Wait N identical text frames before translating (typewriter debounce)
     pub subtitle_persistence_ms: u64,    // Keep text on screen for N ms after source disappears
     pub context_window_size: u32,        // N previous segment translations passed as context
-    pub debounce_timeout_ms: u64,        // How long the screen needs to stay still before translation starts
+    pub debounce_timeout_ms: u64, // How long the screen needs to stay still before translation starts
 }
 
 impl Default for RealtimeStabilitySettings {
@@ -158,10 +158,16 @@ mod tests {
     fn graphics_backend_survives_serialization_and_presets() {
         let mut perf = PerformanceSettings::default();
         perf.graphics_backend = GraphicsBackend::DirectX12;
-        perf.apply_preset(PerformancePreset::Eco, &mut RealtimeStabilitySettings::default(), 8);
-        let restored: PerformanceSettings = serde_json::from_str(&serde_json::to_string(&perf).unwrap()).unwrap();
+        perf.apply_preset(
+            PerformancePreset::Eco,
+            &mut RealtimeStabilitySettings::default(),
+            8,
+        );
+        let restored: PerformanceSettings =
+            serde_json::from_str(&serde_json::to_string(&perf).unwrap()).unwrap();
         assert_eq!(restored.graphics_backend, GraphicsBackend::DirectX12);
-        let future: PerformanceSettings = serde_json::from_str(r#"{"graphics_backend":"FutureApi","worker_threads":3}"#).unwrap();
+        let future: PerformanceSettings =
+            serde_json::from_str(r#"{"graphics_backend":"FutureApi","worker_threads":3}"#).unwrap();
         assert_eq!(future.graphics_backend, GraphicsBackend::Auto);
         assert_eq!(future.worker_threads, 3);
     }

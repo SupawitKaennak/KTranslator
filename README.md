@@ -29,7 +29,7 @@ A Windows screen translator that captures a selected region, recognizes text wit
 
 1. เปิด KTranslator บน Windows หากมีไฟล์ที่เผยแพร่ สามารถดาวน์โหลดได้จากหน้า [Releases](https://github.com/SupawitKaennak/KTranslator/releases) หรือ [สร้างจากซอร์ส](#build)
 2. ไปที่ **Settings → AI Provider & API** เลือกบริการแปลและใส่ข้อมูลที่จำเป็น Google Translate ใช้ได้โดยไม่ต้องใส่ API key
-3. ไปที่ **Settings → OCR System** เลือกโหมดและเอนจิน OCR ดาวน์โหลดโมเดลหากโปรแกรมแจ้งว่ายังไม่มี สำหรับมังงะให้เริ่มจาก **Manga/Comic**
+3. ไปที่ **Settings → OCR System** เลือกโหมด เอนจิน OCR และชุดภาษา แล้วดาวน์โหลดโมเดลหากโปรแกรมแจ้งว่ายังไม่มี
 4. ในหน้าหลัก เลือกจอและพื้นที่ด้วย **Select Area** ตั้งค่าภาษาต้นฉบับและปลายทาง แล้วกด **Start Translate**
 5. เปิด **Overlay Mode** เพื่อแสดงคำแปลบนภาพ หรือเลือก **Open Popup** เพื่อดูข้อความแยก
 
@@ -41,11 +41,15 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
+หากเพิ่มค่า minimum text length โปรแกรมอาจกรองคำสั้นก่อนรวมบรรทัด เช่น `WHY` ตรวจคำเตือนในหน้า Text Cleaning และลดค่าเมื่อคำสั้นหาย
+
 ใน **Display Settings** เปิด **Auto-fit font size** และ **Keep source text position** เพื่อจัดคำแปลใกล้ตำแหน่งที่ OCR ตรวจพบ หากคำแปลยาวเกินพื้นที่ อาจแสดงไม่ครบใน overlay; สามารถดูคำแปลเต็มใน Popup ได้
 
 ### ประวัติคำแปล
 
 ผลแปลที่จับคู่กับข้อความ OCR ได้จะบันทึกในเครื่องแยกตามคู่ภาษา เปิด **Settings → Dictionary & Rules → Translation History** เพื่อตรวจและแก้คำแปล กด **Save & use** เพื่ออนุมัติให้ใช้ซ้ำเมื่อข้อความตรงกัน หรือ **Save without reuse** เพื่อเก็บไว้โดยไม่ใช้ซ้ำ ระบบจะไม่ใช้ประวัติที่อนุมัติในโหมด Contextual Translation สามารถสำรองและนำเข้าประวัติได้ด้วยปุ่ม Import/Export history
+
+การบันทึกประวัติเปิดอยู่เป็นค่าเริ่มต้น ปิดได้ที่ **Settings → General** เพื่อหยุดบันทึกรายการใหม่ รายการเดิมจะยังอยู่และรายการที่อนุมัติยังใช้ซ้ำได้จนกว่าจะลบเอง
 
 กด **Approve all matching** เพื่ออนุมัติรายการที่ยังรอตรวจทั้งหมดซึ่งตรงกับคำค้น รวมถึงรายการที่ไม่ได้แสดงบนหน้าจอ หากช่องค้นหาว่างจะอนุมัติรายการที่รอตรวจทั้งหมด เปิด **Show approved entries** เพื่อดูรายการที่อนุมัติแล้ว
 
@@ -83,7 +87,7 @@ With DirectX 12 or OpenGL, drag inside Show Frame to move it or drag a corner to
 
 1. Launch KTranslator on Windows. If a packaged build is available, download it from [Releases](https://github.com/SupawitKaennak/KTranslator/releases), or [build from source](#build).
 2. Open **Settings → AI Provider & API**, select a translation provider, and enter any required credentials. Google Translate does not require an API key.
-3. In **Settings → OCR System**, select a mode and OCR engine, then download its models if prompted. For manga, start with **Manga/Comic**.
+3. In **Settings → OCR System**, select a mode, OCR engine and language suite, then download its models if prompted.
 4. On the main window, select a display and capture region with **Select Area**, choose source and target languages, and click **Start Translate**.
 5. Enable **Overlay Mode** to place translations over the image, or choose **Open Popup** to read them separately.
 
@@ -95,11 +99,15 @@ Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and Mang
 
 Enable **Smart Text Grouping** in **Text Cleaning** to combine related OCR lines before translation, or disable it to translate lines individually. Text Layout Analysis Heuristics controls merging distances when grouping is enabled.
 
+A higher minimum text length can filter short OCR lines such as `WHY` before grouping. Check the warning in Text Cleaning and lower the value if short words disappear.
+
 In **Display Settings**, enable **Auto-fit font size** and **Keep source text position** to place translations near the detected text. A translation that does not fit may be truncated in the overlay; its full text remains available in the popup.
 
 ### Translation history
 
 Aligned OCR text and translations are saved locally by language pair. In **Settings → Dictionary & Rules → Translation History**, review or edit a result and select **Save & use** to reuse exact matches, or **Save without reuse** to keep it unapproved. Approved history is not reused in Contextual Translation mode. Use the history Import/Export buttons to back up or restore entries.
+
+History recording is enabled by default. Turn it off in **Settings → General** to stop recording new entries. Existing records remain available, and approved matches can still be reused until deleted.
 
 Select **Approve all matching** to approve all pending entries matching the search, including entries outside the visible list. An empty search approves every pending entry. Enable **Show approved entries** to review entries you have already approved.
 
@@ -135,28 +143,108 @@ models/
 
 The Hayai model file is `models/hayai/hayai-inpaint-nano.onnx`.
 
+## Project structure / โครงสร้างโปรเจกต์
+
+- `src/core/`: translation workflow, interfaces, settings types, and text processing.
+- `src/adapters/`: capture, OCR, translation provider, and inpainting implementations.
+- `src/infrastructure/`: settings and history persistence, model downloads, and OS services.
+- `src/user_interface/`: application windows, overlay rendering, and user controls.
+- `tests/`, `scripts/`, and `docs/`: test fixtures, build tooling, and release review notes.
+
+The application connects these pieces at startup; the core workflow receives services through interfaces. การเชื่อมต่อส่วนต่าง ๆ ทำที่จุดเริ่มต้นโปรแกรม โดย workflow ใน core รับบริการผ่าน interface
+
 <a id="build"></a>
 ## Build from source / สร้างจากซอร์ส
 
-Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. The first build may require internet access to download dependencies and ONNX Runtime.
+Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. Packaging also requires PowerShell 7 (`pwsh`). Run the commands below from the repository root. The first build may require internet access to download dependencies and ONNX Runtime.
 
-ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools สำหรับสร้าง ZIP ต้องมี PowerShell 7 (`pwsh`) รันคำสั่งต่อไปนี้จากโฟลเดอร์โปรเจกต์ การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+
+Build a debug executable / สร้างโปรแกรมสำหรับพัฒนา:
 
 ~~~powershell
-cargo build --release
+cargo build --locked
+~~~
+
+Executable / ไฟล์โปรแกรม: `target/debug/ktranslator.exe`
+
+Build an optimized release executable / สร้างโปรแกรม release:
+
+~~~powershell
+cargo build --release --locked
 ~~~
 
 Executable / ไฟล์โปรแกรม: `target/release/ktranslator.exe`
 
+Create a portable Windows package (builds release first) / สร้าง ZIP แบบ portable (build release ให้อัตโนมัติ):
+
+~~~powershell
+cargo fetch --locked
+pwsh -File scripts/package-windows.ps1
+~~~
+
+The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `-Version` for each package. Run `cargo fetch --locked` first if the locked dependencies have not been fetched, including when using `-SkipBuild`.
+
+ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `-Version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน และรัน `cargo fetch --locked` ก่อนหากยังไม่ได้ดาวน์โหลด dependencies แม้จะใช้ `-SkipBuild` ก็ตาม
+
+`-Version` changes the ZIP filename only; it does not change the version embedded in an existing executable. The beta release workflow sets both to the same version.
+
+`-Version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้ ส่วน workflow ออก beta จะตั้งทั้งสองค่าให้ตรงกัน
+
+~~~powershell
+pwsh -File scripts/package-windows.ps1 -Version "0.1.0-test"
+~~~
+
+To package an existing release build without rebuilding, use `-SkipBuild`. Rebuild first if the code has changed; otherwise the ZIP contains the old executable:
+
+ถ้า build release ไว้แล้วและต้องการแพ็กอย่างเดียว ใช้ `-SkipBuild` หากแก้โค้ดหลัง build ต้อง build ใหม่ก่อน ไม่เช่นนั้น ZIP จะมีโปรแกรมเวอร์ชันเก่า:
+
+~~~powershell
+pwsh -File scripts/package-windows.ps1 -SkipBuild -Version "0.1.0-test"
+~~~
+
+`-SourceDirectory` and `-OutputDirectory` can override the defaults `target/release` and `dist` / สามารถใช้ `-SourceDirectory` และ `-OutputDirectory` เพื่อเปลี่ยนโฟลเดอร์ต้นทางและปลายทางได้:
+
+~~~powershell
+pwsh -File scripts/package-windows.ps1 -SkipBuild -SourceDirectory "target/release" -OutputDirectory "dist-test" -Version "0.1.0-test"
+~~~
+
+The ZIP in `dist/` contains the executable, runtime DLLs, fonts, dependency inventory and checksums. Models, personal settings, translation history, logs and API keys are excluded. It may require the Microsoft Visual C++ Redistributable and compatible GPU drivers on the target PC. The script refuses to replace an existing ZIP.
+
+GitHub Actions uploads this ZIP directly as the workflow artifact. Its artifact name is the versioned ZIP filename, and extracting it once opens the `KTranslator` folder.
+
+ไฟล์ ZIP ใน `dist/` ประกอบด้วยโปรแกรม DLL ฟอนต์ รายการ dependencies และ checksum โดยไม่รวมโมเดล การตั้งค่า ประวัติ log หรือ API key เครื่องปลายทางอาจต้องติดตั้ง Microsoft Visual C++ Redistributable และไดรเวอร์ GPU ที่รองรับ สคริปต์จะไม่เขียนทับ ZIP ที่มีอยู่
+
+GitHub Actions อัปโหลด ZIP นี้เป็น artifact โดยตรง ชื่อ artifact จะตรงกับชื่อไฟล์ ZIP ที่มีเวอร์ชัน และแตกไฟล์ครั้งเดียวจะได้โฟลเดอร์ `KTranslator`
+
+When settings cannot be read, the application preserves the damaged file and attempts to restore the previous backup, notifying the user. A preserved legacy file may contain sensitive information; keep it private. See the [release review checklist](docs/release-readiness.md) before distribution.
+
+หากไฟล์ตั้งค่าเสีย โปรแกรมจะเก็บไฟล์เดิมไว้และพยายามกู้คืนจากสำรอง พร้อมแจ้งผู้ใช้ ไฟล์เก่าที่เก็บไว้อาจมีข้อมูลสำคัญจึงควรเก็บเป็นส่วนตัว โปรดตรวจ [รายการเตรียม release](docs/release-readiness.md) ก่อนแจกจ่าย
+
 Run the regular tests / รันชุดทดสอบทั่วไป:
 
 ~~~powershell
-cargo test
+cargo test --locked
+pwsh -File tests/package_windows.ps1
 ~~~
 
 Additional ignored tests have individual requirements such as local models, an interactive Windows desktop, DirectML, or network access.
 
 การทดสอบที่กำหนดเป็น ignored มีข้อกำหนดแตกต่างกัน เช่น โมเดลในเครื่อง หน้าจอ Windows ที่ใช้งานอยู่ DirectML หรือเครือข่าย
+
+### Manual beta release / ออกรุ่น beta
+
+After pushing the workflow, open **GitHub → Actions → Create beta release → Run workflow** and choose the branch. The workflow checks existing Git tags and releases, runs tests, builds a versioned ZIP, creates an annotated tag, and prepares a **draft prerelease**. Review and publish the draft from GitHub Releases when ready. The selected version appears in **Settings → General**, Windows executable properties, and the ZIP filename.
+
+หลัง push workflow แล้ว ให้เปิด **GitHub → Actions → Create beta release → Run workflow** และเลือก branch ระบบจะตรวจ tag และ release เดิม รันทดสอบ สร้าง ZIP พร้อมเวอร์ชัน สร้าง tag และเตรียม **draft prerelease** จากนั้นตรวจและกดเผยแพร่เองใน GitHub Releases เวอร์ชันจะแสดงใน **Settings → General**, properties ของไฟล์โปรแกรม และชื่อ ZIP
+
+With no matching beta tags or releases, the first version is `v0.1.0-beta`; subsequent runs increment the patch number (`v0.1.1-beta`, `v0.1.2-beta`, and so on). Existing versions are never overwritten: for example, if `v0.2.9-beta` remains, the next version will be `v0.2.10-beta`. Remove old tags **and releases yourself** before running if you intend to restart at `v0.1.0-beta`.
+
+เมื่อไม่มี beta tag หรือ release ที่ตรงรูปแบบ รุ่นแรกจะเป็น `v0.1.0-beta` และครั้งถัดไปเพิ่มเลข patch เป็น `v0.1.1-beta`, `v0.1.2-beta` ตามลำดับ ระบบจะไม่เขียนทับรุ่นเดิม เช่น หากยังมี `v0.2.9-beta` รุ่นถัดไปจะเป็น `v0.2.10-beta` หากต้องการเริ่ม `v0.1.0-beta` ใหม่ ให้ลบ tag **และ release** เก่าด้วยตัวเองก่อนรัน workflow
+
+The workflow requires permission to write repository contents. It records the release version in the executable at build time using `KTRANSLATOR_BUILD_VERSION`; it does not modify or commit `Cargo.toml`. A normal local build uses the version in `Cargo.toml`. If draft creation fails after the tag was pushed, the tag and workflow artifact may already exist; inspect them before retrying.
+
+workflow ต้องมีสิทธิ์เขียน repository โดยส่งเวอร์ชันเข้า build ผ่าน `KTRANSLATOR_BUILD_VERSION` และไม่แก้หรือ commit `Cargo.toml` การ build ในเครื่องตามปกติใช้เวอร์ชันจาก `Cargo.toml` หากสร้าง draft ไม่สำเร็จหลัง push tag อาจมี tag และ artifact อยู่แล้ว ควรตรวจก่อนรันซ้ำ
 
 ## Screenshots / ภาพตัวอย่าง
 
@@ -177,3 +265,7 @@ KTranslator uses [egui](https://github.com/emilk/egui), [ONNX Runtime](https://o
 ## License / สัญญาอนุญาต
 
 Copyright © 2026 Supawit Kaennak. Licensed under the [GNU General Public License v3.0](LICENSE).
+
+Third-party libraries, fonts, datasets, native binaries and downloaded models have their own terms. See [third-party licenses and provenance](docs/third-party-licenses.md) for attribution and items still requiring verification; the Windows ZIP also contains the collected notices.
+
+ไลบรารี ฟอนต์ ชุดข้อมูล DLL และโมเดลจากผู้พัฒนาอื่นมีเงื่อนไขของตนเอง ดูแหล่งที่มาและรายการที่ยังต้องตรวจสอบได้ใน [ข้อมูล license ของส่วนประกอบอื่น](docs/third-party-licenses.md) โดย ZIP สำหรับ Windows มีไฟล์ประกาศสิทธิ์ที่รวบรวมไว้ด้วย

@@ -39,7 +39,7 @@ pub fn detect_hardware() -> SystemHardwareInfo {
 #[cfg(target_os = "windows")]
 fn detect_cpu_name() -> String {
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
     };
 
     unsafe {
@@ -83,8 +83,8 @@ fn detect_cpu_name() -> String {
 #[cfg(target_os = "windows")]
 fn detect_gpus() -> Vec<DetectedGpu> {
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD,
-        REG_QWORD, REG_SZ,
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_QWORD, REG_SZ, RegCloseKey,
+        RegOpenKeyExW, RegQueryValueExW,
     };
 
     let mut gpus = Vec::new();
@@ -190,7 +190,10 @@ mod tests {
         let info = detect_hardware();
         assert!(!info.cpu_name.is_empty(), "CPU name should not be empty");
         assert!(info.cpu_threads >= 1, "CPU threads should be >= 1");
-        println!("Detected CPU: {} ({} Threads)", info.cpu_name, info.cpu_threads);
+        println!(
+            "Detected CPU: {} ({} Threads)",
+            info.cpu_name, info.cpu_threads
+        );
         if let Some(gpu) = &info.primary_gpu {
             println!("Detected GPU: {} ({} MB VRAM)", gpu.name, gpu.vram_mb);
         }

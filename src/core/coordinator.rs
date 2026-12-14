@@ -1,13 +1,13 @@
 use crate::core::{
     pipeline_execution_result::{BgResult, WorkerMessage, WorkerSender},
-    ports::{FrameSource, OcrEngine, Translator},
+    ports::{BubbleDetector, FrameSource, OcrEngine, TranslationHistory, Translator},
     region_slot_state::AppModel,
     region_slot_state::SlotRuntimeState,
     types::{BlockTranslationCache, TextTranslationCache, TranslationCache},
     usecases::pipeline::TranslationPipeline,
 };
 use parking_lot::Mutex;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 /// Report a long-running operation without starting a second one for the same slot.
 const BUSY_TIMEOUT_MS: u64 = 20_000;
@@ -19,13 +19,24 @@ pub struct BackgroundCoordinator {
     next_slot: std::sync::atomic::AtomicUsize,
     in_flight: Arc<std::sync::atomic::AtomicUsize>,
     pool: Mutex<threadpool::ThreadPool>,
-    yolo_bubble: Arc<
-        Mutex<Option<Arc<crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector>>>,
+    yolo_bubble: Arc<Mutex<Option<Arc<dyn BubbleDetector>>>>,
+    detector_factory: Arc<
+        dyn Fn(&crate::core::settings::PerformanceSettings) -> Arc<dyn BubbleDetector>
+            + Send
+            + Sync,
     >,
+    history: Arc<dyn TranslationHistory>,
 }
 
 impl BackgroundCoordinator {
-    pub fn new() -> Self {
+    pub fn new(
+        detector_factory: Arc<
+            dyn Fn(&crate::core::settings::PerformanceSettings) -> Arc<dyn BubbleDetector>
+                + Send
+                + Sync,
+        >,
+        history: Arc<dyn TranslationHistory>,
+    ) -> Self {
         let (bg_tx, bg_rx) = mpsc::channel();
         let pool = Mutex::new(threadpool::ThreadPool::new(4)); // Default 4 worker threads
         let yolo_bubble = Arc::new(Mutex::new(None));
@@ -37,6 +48,8 @@ impl BackgroundCoordinator {
             in_flight: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pool,
             yolo_bubble,
+            detector_factory,
+            history,
         }
     }
 
@@ -44,7 +57,7 @@ impl BackgroundCoordinator {
         *self.yolo_bubble.lock() = None;
     }
 
-    pub fn has_capacity(&self, settings: &crate::infrastructure::settings::Settings) -> bool {
+    pub fn has_capacity(&self, settings: &crate::core::settings::Settings) -> bool {
         let in_flight = self.in_flight.load(std::sync::atomic::Ordering::Acquire);
         let max = settings.perf.worker_threads.max(1).saturating_mul(2);
         in_flight < max && (settings.perf.parallel_ocr || in_flight == 0)
@@ -61,9 +74,9 @@ impl BackgroundCoordinator {
         translation_cache: &Arc<Mutex<TranslationCache>>,
         text_translation_cache: &Arc<Mutex<TextTranslationCache>>,
         block_translation_cache: &Arc<Mutex<BlockTranslationCache>>,
-        settings: &crate::infrastructure::settings::Settings,
-        platform: &Arc<dyn crate::infrastructure::platform::PlatformServices>,
-        ctx: egui::Context,
+        settings: &crate::core::settings::Settings,
+        platform: &Arc<dyn crate::core::ports::PlatformServices>,
+        wake: crate::core::pipeline_execution_result::RepaintCallback,
     ) {
         // Dynamically apply user-configured worker thread counts
         self.pool
@@ -76,22 +89,16 @@ impl BackgroundCoordinator {
             return;
         }
 
-        let yolo_detector = if settings.text_detector
-            == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
-            let mut guard = self.yolo_bubble.lock();
-            if guard.is_none() {
-                *guard = Some(Arc::new(
-                    crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector::new(
-                        settings.perf.gpu_backend,
-                        settings.perf.vram_limit_mb,
-                        settings.perf.worker_threads,
-                    ),
-                ));
-            }
-            guard.clone()
-        } else {
-            None
-        };
+        let yolo_detector =
+            if settings.text_detector == crate::core::settings::TextDetectorMode::YoloBubble {
+                let mut guard = self.yolo_bubble.lock();
+                if guard.is_none() {
+                    *guard = Some((self.detector_factory)(&settings.perf));
+                }
+                guard.clone()
+            } else {
+                None
+            };
 
         let parallel_ocr = settings.perf.parallel_ocr;
         let count = snapshot.slots.len();
@@ -99,7 +106,10 @@ impl BackgroundCoordinator {
             return;
         }
         // Rotate the first slot so a busy set of regions cannot starve later ones.
-        let first = self.next_slot.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % count;
+        let first = self
+            .next_slot
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            % count;
         let max_in_flight = settings.perf.worker_threads.max(1).saturating_mul(2);
 
         for offset in 0..count {
@@ -168,16 +178,21 @@ impl BackgroundCoordinator {
             }
 
             let in_flight = self.in_flight.load(std::sync::atomic::Ordering::Acquire);
-            if slots_runtime[i].busy || now < slot.next_tick_at_ms
-                || in_flight >= max_in_flight || (!parallel_ocr && in_flight != 0) {
+            if slots_runtime[i].busy
+                || now < slot.next_tick_at_ms
+                || in_flight >= max_in_flight
+                || (!parallel_ocr && in_flight != 0)
+            {
                 continue;
             }
 
             slots_runtime[i].busy = true;
-            slots_runtime[i].busy_since_ms = now;  // record when busy started
+            slots_runtime[i].busy_since_ms = now; // record when busy started
             slots_runtime[i].busy_timeout_reported = false;
             slots_runtime[i].active_version = Some(slot.language_version);
-            let task_id = self.next_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let task_id = self
+                .next_task
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             slots_runtime[i].active_task = Some(task_id);
             slots_runtime[i].processing = false;
             {
@@ -210,7 +225,7 @@ impl BackgroundCoordinator {
                     block_cache_arc: block_translation_cache.clone(),
                     max_cache_entries: settings.perf.max_cache_entries,
                     smart_merge: settings.smart_merge_enabled(),
-                    manga_layout: settings.ocr_mode == crate::infrastructure::settings::OcrMode::Manga,
+                    manga_layout: settings.ocr_mode == crate::core::settings::OcrMode::Manga,
                     debounce_timeout_ms: settings.realtime.debounce_timeout_ms,
                     img_proc_cfg: settings.img_proc.clone(),
                     txt_proc_cfg: settings.txt_proc.clone(),
@@ -219,10 +234,14 @@ impl BackgroundCoordinator {
                     jp_merge_vertical: settings.txt_proc.jp_merge_vertical,
                     th_segmentation: settings.txt_proc.th_segmentation,
                     enable_batching: settings.perf.enable_batching,
+                    history: self.history.clone(),
+                    history_recording_token: self.history.recording_token(),
                     enable_llm_ocr_correction: settings.enable_llm_ocr_correction
-                        && !matches!(settings.provider,
-                            crate::infrastructure::settings::TranslationProvider::Google
-                            | crate::infrastructure::settings::TranslationProvider::DeepL),
+                        && !matches!(
+                            settings.provider,
+                            crate::core::settings::TranslationProvider::Google
+                                | crate::core::settings::TranslationProvider::DeepL
+                        ),
                     context_segments: slots_runtime[i]
                         .recent_translations
                         .iter()
@@ -232,17 +251,17 @@ impl BackgroundCoordinator {
                     context_window_size: settings.realtime.context_window_size,
                     last_frame_arc: slots_runtime[i].last_frame.clone(),
                     status_tx: WorkerSender::new(self.bg_tx.clone(), task_id),
-                    ctx: ctx.clone(),
+                    wake: wake.clone(),
                 },
             };
 
             let in_flight = self.in_flight.clone();
             in_flight.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             self.pool.lock().execute(move || {
-                let ctx = task.context.ctx.clone();
+                let wake = task.context.wake.clone();
                 task.run();
                 in_flight.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-                crate::core::pipeline_execution_result::wake_root(&ctx);
+                wake();
             });
         }
     }
@@ -255,12 +274,12 @@ pub struct SlotTask {
 impl SlotTask {
     pub fn run(self) {
         let tx = self.context.status_tx.clone();
-        let ctx_worker = self.context.ctx.clone();
+        let wake_worker = self.context.wake.clone();
         let slot_idx = self.context.slot_idx;
         let language_version = self.context.language_version;
 
         let tx_for_panic = tx.clone();
-        let ctx_for_panic = ctx_worker.clone();
+        let wake_for_panic = wake_worker.clone();
 
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let tx_inner = tx.clone();
@@ -269,7 +288,7 @@ impl SlotTask {
             match result {
                 Ok(res) => {
                     let _ = tx_inner.send(res);
-                    crate::core::pipeline_execution_result::wake_root(&ctx_worker);
+                    wake_worker();
                 }
                 Err(e) => {
                     let _ = tx_inner.send(BgResult::Error {
@@ -277,13 +296,15 @@ impl SlotTask {
                         language_version,
                         err: format!("{e:#}").into(),
                     });
-                    crate::core::pipeline_execution_result::wake_root(&ctx_worker);
+                    wake_worker();
                 }
             }
         }));
 
         if let Err(payload) = res {
-            let message = payload.downcast_ref::<String>().map(String::as_str)
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
                 .or_else(|| payload.downcast_ref::<&str>().copied())
                 .unwrap_or("unknown panic");
             let _ = tx_for_panic.send(BgResult::Error {
@@ -291,7 +312,7 @@ impl SlotTask {
                 language_version,
                 err: format!("Background task failed: {message}").into(),
             });
-            crate::core::pipeline_execution_result::wake_root(&ctx_for_panic);
+            wake_for_panic();
         }
     }
 }
@@ -300,8 +321,8 @@ impl SlotTask {
 mod tests {
     use super::*;
     use crate::core::ports::{FrameRgba, OcrTextLine};
+    use crate::core::settings::{Settings, TextDetectorMode, ThaiSegmentationMode};
     use crate::core::types::{LanguageTag, Rect};
-    use crate::infrastructure::settings::{Settings, ThaiSegmentationMode, TextDetectorMode};
     use parking_lot::Condvar;
 
     struct BlockedCapture(Arc<(Mutex<bool>, Condvar)>);
@@ -309,49 +330,87 @@ mod tests {
         fn capture_rect(&self, _: Rect, _: u32) -> anyhow::Result<FrameRgba> {
             let (lock, ready) = &*self.0;
             let mut released = lock.lock();
-            while !*released { ready.wait(&mut released); }
-            Ok(FrameRgba { width: 1, height: 1, data: Arc::new(vec![255; 4]) })
+            while !*released {
+                ready.wait(&mut released);
+            }
+            Ok(FrameRgba {
+                width: 1,
+                height: 1,
+                data: Arc::new(vec![255; 4]),
+            })
         }
     }
     struct EmptyOcr;
     impl OcrEngine for EmptyOcr {
-        fn recognize_lines(&self, _: FrameRgba, _: Option<&LanguageTag>) -> anyhow::Result<Vec<OcrTextLine>> { Ok(vec![]) }
+        fn recognize_lines(
+            &self,
+            _: FrameRgba,
+            _: Option<&LanguageTag>,
+        ) -> anyhow::Result<Vec<OcrTextLine>> {
+            Ok(vec![])
+        }
     }
     struct TestPlatform;
-    impl crate::infrastructure::platform::PlatformServices for TestPlatform {
-        fn find_window_by_title(&self, _: &str) -> Option<isize> { None }
+    impl crate::core::ports::PlatformServices for TestPlatform {
+        fn find_window_by_title(&self, _: &str) -> Option<isize> {
+            None
+        }
         fn boost_process_priority(&self) {}
-        fn segment_thai(&self, text: &str, _: ThaiSegmentationMode) -> String { text.to_owned() }
+        fn segment_thai(&self, text: &str, _: ThaiSegmentationMode) -> String {
+            text.to_owned()
+        }
         fn set_window_capture_exclusion(&self, _: isize, _: bool) {}
     }
 
     fn scheduled_count(parallel: bool, workers: usize) -> usize {
-        let coordinator = BackgroundCoordinator::new();
+        let coordinator = BackgroundCoordinator::new(
+            Arc::new(|_| panic!("detector not expected")),
+            Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+        );
         let mut model = AppModel::new_default();
         model.running = true;
-        for _ in 1..5 { model.add_slot(); }
+        for _ in 1..5 {
+            model.add_slot();
+        }
         for slot in &mut model.slots {
             slot.enabled = true;
-            slot.rect = Some(Rect { x: 0.0, y: 0.0, w: 32.0, h: 24.0 });
+            slot.rect = Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 32.0,
+                h: 24.0,
+            });
         }
         let model = Arc::new(Mutex::new(model));
         let mut settings = Settings::default();
         settings.perf.parallel_ocr = parallel;
         settings.perf.worker_threads = workers;
         settings.text_detector = TextDetectorMode::None;
-        let mut runtime: Vec<_> = (0..5).map(|_| {
-            let mut state = SlotRuntimeState::new();
-            state.last_langs = (None, "en".into());
-            state.last_ppocr_model = Some(settings.ppocr_model);
-            state
-        }).collect();
+        let mut runtime: Vec<_> = (0..5)
+            .map(|_| {
+                let mut state = SlotRuntimeState::new();
+                state.last_langs = (None, "en".into());
+                state.last_ppocr_model = Some(settings.ppocr_model);
+                state
+            })
+            .collect();
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let capture: Arc<dyn FrameSource> = Arc::new(BlockedCapture(gate.clone()));
         let ocr: Arc<dyn OcrEngine> = Arc::new(EmptyOcr);
-        let platform: Arc<dyn crate::infrastructure::platform::PlatformServices> = Arc::new(TestPlatform);
-        coordinator.tick(&model, &mut runtime, &capture, &ocr, &None,
-            &Arc::new(Mutex::new(Default::default())), &Arc::new(Mutex::new(Default::default())),
-            &Arc::new(Mutex::new(Default::default())), &settings, &platform, egui::Context::default());
+        let platform: Arc<dyn crate::core::ports::PlatformServices> = Arc::new(TestPlatform);
+        coordinator.tick(
+            &model,
+            &mut runtime,
+            &capture,
+            &ocr,
+            &None,
+            &Arc::new(Mutex::new(Default::default())),
+            &Arc::new(Mutex::new(Default::default())),
+            &Arc::new(Mutex::new(Default::default())),
+            &settings,
+            &platform,
+            Arc::new(|| {}),
+        );
         let count = runtime.iter().filter(|state| state.busy).count();
         *gate.0.lock() = true;
         gate.1.notify_all();

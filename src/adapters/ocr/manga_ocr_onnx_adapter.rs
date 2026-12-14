@@ -11,7 +11,7 @@ use crate::core::types::LanguageTag;
 use crate::infrastructure::settings::GpuBackend;
 use std::cmp::Ordering;
 
-use super::non_max_suppression_utils::{nms, DetectionBox};
+use super::non_max_suppression_utils::{DetectionBox, nms};
 
 const REQUIRED_MODELS: [&str; 4] = [
     "encoder_model.onnx",
@@ -20,7 +20,10 @@ const REQUIRED_MODELS: [&str; 4] = [
     "manga109_yolo_s.onnx",
 ];
 
-fn resolve_models_dir_from(models_dir: &Path, exe_dir: Option<&Path>) -> Result<std::path::PathBuf> {
+fn resolve_models_dir_from(
+    models_dir: &Path,
+    exe_dir: Option<&Path>,
+) -> Result<std::path::PathBuf> {
     let mut candidates = vec![models_dir.to_path_buf()];
     if let Some(exe_dir) = exe_dir {
         let exe_relative = exe_dir.join(models_dir);
@@ -33,14 +36,19 @@ fn resolve_models_dir_from(models_dir: &Path, exe_dir: Option<&Path>) -> Result<
     }
     anyhow::bail!(
         "Manga-OCR model files are incomplete. Download them in Settings > OCR. Checked: {}",
-        candidates.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+        candidates
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 
 fn find_complete_model_dir(candidates: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
-    candidates.iter().find(|path| {
-        REQUIRED_MODELS.iter().all(|file| path.join(file).is_file())
-    }).cloned()
+    candidates
+        .iter()
+        .find(|path| REQUIRED_MODELS.iter().all(|file| path.join(file).is_file()))
+        .cloned()
 }
 
 pub fn resolve_models_dir(models_dir: &Path) -> Result<std::path::PathBuf> {
@@ -327,16 +335,11 @@ impl OcrEngine for OnnxMangaRecognizer {
         _lang_hint: Option<&LanguageTag>,
     ) -> anyhow::Result<Vec<OcrTextLine>> {
         let img = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone())
-            .ok_or_else(|| {
-                anyhow::anyhow!("Failed to create image from frame".to_string())
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("Failed to create image from frame".to_string()))?;
         let dynamic_img = image::DynamicImage::ImageRgba8(img);
 
         let boxes = self.detect_text_boxes(&dynamic_img).map_err(|e| {
-            anyhow::anyhow!(format!(
-                "Manga109 OCR text box detection failed: {:?}",
-                e
-            ))
+            anyhow::anyhow!(format!("Manga109 OCR text box detection failed: {:?}", e))
         })?;
 
         if boxes.is_empty() {
@@ -388,10 +391,7 @@ impl OcrEngine for OnnxMangaRecognizer {
 
             let cropped = dynamic_img.crop_imm(x1, y1, x2 - x1, y2 - y1);
             let text = self.recognize_internal(&cropped).map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "Manga109 OCR box text recognize failed: {:?}",
-                    e
-                ))
+                anyhow::anyhow!(format!("Manga109 OCR box text recognize failed: {:?}", e))
             })?;
 
             let mut cleaned = text.trim().to_string();
@@ -447,7 +447,10 @@ mod model_path_tests {
 
     #[test]
     fn skips_empty_or_incomplete_directory_in_favor_of_complete_directory() {
-        let base = std::env::temp_dir().join(format!("ktranslator-model-path-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!(
+            "ktranslator-model-path-test-{}",
+            std::process::id()
+        ));
         let incomplete = base.join("cwd/models/manga-ocr");
         let complete = base.join("exe/models/manga-ocr");
         std::fs::create_dir_all(&incomplete).unwrap();
@@ -456,7 +459,10 @@ mod model_path_tests {
         for name in REQUIRED_MODELS {
             std::fs::write(complete.join(name), b"model").unwrap();
         }
-        assert_eq!(find_complete_model_dir(&[incomplete.clone(), complete.clone()]), Some(complete));
+        assert_eq!(
+            find_complete_model_dir(&[incomplete.clone(), complete.clone()]),
+            Some(complete)
+        );
         assert_eq!(find_complete_model_dir(&[incomplete]), None);
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -464,15 +470,29 @@ mod model_path_tests {
     #[test]
     #[ignore = "requires the installed MangaOCR models"]
     fn installed_manga_models_run_ocr() {
-        let models = resolve_models_dir_from(Path::new("models/manga-ocr"), Some(Path::new("target/release"))).unwrap();
+        let models = resolve_models_dir_from(
+            Path::new("models/manga-ocr"),
+            Some(Path::new("target/release")),
+        )
+        .unwrap();
         assert_eq!(models, Path::new("target/release/models/manga-ocr"));
         let engine = OnnxMangaRecognizer::new(models, GpuBackend::Cpu, 0, 2);
         engine.ensure_sessions().unwrap();
-        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png").unwrap().crop_imm(100, 900, 180, 200).to_rgba8();
-        let frame = FrameRgba { width: image.width(), height: image.height(), data: Arc::new(image.into_raw()) };
+        let image = image::open("tests/fixtures/ocr-bubbles-japanese.png")
+            .unwrap()
+            .crop_imm(100, 900, 180, 200)
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
         engine.recognize_lines(frame.clone(), None).unwrap();
-        let image = image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone()).unwrap();
-        let text = engine.recognize_internal(&image::DynamicImage::ImageRgba8(image)).unwrap();
+        let image =
+            image::RgbaImage::from_raw(frame.width, frame.height, (*frame.data).clone()).unwrap();
+        let text = engine
+            .recognize_internal(&image::DynamicImage::ImageRgba8(image))
+            .unwrap();
         assert!(!text.trim().is_empty());
     }
 }

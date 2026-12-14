@@ -1,5 +1,4 @@
 use anyhow::Context;
-use eframe::egui;
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -39,10 +38,9 @@ pub struct PipelineContext {
     pub capture: Arc<dyn FrameSource>,
     pub ocr_engine: Arc<dyn OcrEngine>,
     pub translator: Option<Arc<dyn Translator + Send + Sync>>,
-    pub platform: Arc<dyn crate::infrastructure::platform::PlatformServices>,
-    pub yolo_detector:
-        Option<Arc<crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector>>,
-    pub text_detector_mode: crate::infrastructure::settings::TextDetectorMode,
+    pub platform: Arc<dyn crate::core::ports::PlatformServices>,
+    pub yolo_detector: Option<Arc<dyn crate::core::ports::BubbleDetector>>,
+    pub text_detector_mode: crate::core::settings::TextDetectorMode,
 
     // --- Hash/stability state ---
     pub prev_hash: u64,
@@ -59,14 +57,16 @@ pub struct PipelineContext {
     pub smart_merge: bool,
     pub manga_layout: bool,
     pub debounce_timeout_ms: u64,
-    pub img_proc_cfg: crate::infrastructure::settings::ImageProcessingSettings,
-    pub txt_proc_cfg: crate::infrastructure::settings::TextProcessingSettings,
-    pub regex_rules: Vec<crate::infrastructure::settings::RegexRule>,
-    pub glossary_entries: Vec<crate::infrastructure::settings::GlossaryEntry>,
+    pub img_proc_cfg: crate::core::settings::ImageProcessingSettings,
+    pub txt_proc_cfg: crate::core::settings::TextProcessingSettings,
+    pub regex_rules: Vec<crate::core::settings::RegexRule>,
+    pub glossary_entries: Vec<crate::core::settings::GlossaryEntry>,
     pub jp_merge_vertical: bool,
-    pub th_segmentation: crate::infrastructure::settings::ThaiSegmentationMode,
+    pub th_segmentation: crate::core::settings::ThaiSegmentationMode,
     pub enable_batching: bool,
     pub enable_llm_ocr_correction: bool,
+    pub history: Arc<dyn crate::core::ports::TranslationHistory>,
+    pub history_recording_token: Option<u64>,
 
     // --- Context/history ---
     pub context_segments: Vec<String>,
@@ -76,7 +76,7 @@ pub struct PipelineContext {
     // --- UI handles ---
     pub last_frame_arc: Arc<Mutex<Option<crate::core::ports::FrameRgba>>>,
     pub status_tx: crate::core::pipeline_execution_result::WorkerSender,
-    pub ctx: egui::Context,
+    pub wake: crate::core::pipeline_execution_result::RepaintCallback,
 }
 
 impl TranslationPipeline {
@@ -114,25 +114,35 @@ impl TranslationPipeline {
             th_segmentation,
             enable_batching,
             enable_llm_ocr_correction,
+            history,
+            history_recording_token,
             context_segments,
             contextual_translation,
             context_window_size,
             last_frame_arc,
             status_tx,
-            ctx,
+            wake,
         } = p;
         let _span = tracing::info_span!("execute_slot", slot = slot_idx).entered();
         let capture_started = std::time::Instant::now();
         let frame = capture.capture_rect(rect, display_id)?;
-        tracing::debug!(slot = slot_idx, elapsed_ms = capture_started.elapsed().as_millis(), width = frame.width, height = frame.height, "Capture completed");
+        tracing::debug!(
+            slot = slot_idx,
+            elapsed_ms = capture_started.elapsed().as_millis(),
+            width = frame.width,
+            height = frame.height,
+            "Capture completed"
+        );
 
         {
             let mut last = last_frame_arc.lock();
-            if last.as_ref().is_none_or(|old| old.width != frame.width || old.height != frame.height || old.data != frame.data) {
+            if last.as_ref().is_none_or(|old| {
+                old.width != frame.width || old.height != frame.height || old.data != frame.data
+            }) {
                 *last = Some(frame.clone());
             }
         }
-        crate::core::pipeline_execution_result::wake_root(&ctx);
+        wake();
         let hash = smart_hash(&frame.data);
         let now = crate::core::utils::now_ms();
 
@@ -148,12 +158,35 @@ impl TranslationPipeline {
         );
 
         match (FrameStability {
-            hash, previous_hash: prev_hash, stable_hash, stable_since_ms,
-            first_unstable_at, now_ms: now, debounce_ms: debounce_timeout_ms,
-        }).decide() {
-            StabilityDecision::Unchanged => return Ok(BgResult::Unchanged { slot_idx, language_version }),
-            StabilityDecision::HashChanged => return Ok(BgResult::HashChanged { slot_idx, language_version, new_hash: hash }),
-            StabilityDecision::WaitingDebounce => return Ok(BgResult::WaitingDebounce { slot_idx, language_version }),
+            hash,
+            previous_hash: prev_hash,
+            stable_hash,
+            stable_since_ms,
+            first_unstable_at,
+            now_ms: now,
+            debounce_ms: debounce_timeout_ms,
+        })
+        .decide()
+        {
+            StabilityDecision::Unchanged => {
+                return Ok(BgResult::Unchanged {
+                    slot_idx,
+                    language_version,
+                });
+            }
+            StabilityDecision::HashChanged => {
+                return Ok(BgResult::HashChanged {
+                    slot_idx,
+                    language_version,
+                    new_hash: hash,
+                });
+            }
+            StabilityDecision::WaitingDebounce => {
+                return Ok(BgResult::WaitingDebounce {
+                    slot_idx,
+                    language_version,
+                });
+            }
             StabilityDecision::Ready => {}
         }
 
@@ -173,7 +206,7 @@ impl TranslationPipeline {
             language_version,
             phase: WorkerPhase::Scanning,
         });
-        crate::core::pipeline_execution_result::wake_root(&ctx);
+        wake();
 
         let ocr_started = std::time::Instant::now();
         let (grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
@@ -181,17 +214,30 @@ impl TranslationPipeline {
                 &frame,
                 &ocr_engine,
                 source_lang.as_ref(),
-                yolo_detector.as_ref(),
+                yolo_detector.as_deref(),
                 text_detector_mode,
                 &img_proc_cfg,
                 jp_merge_vertical,
             )?;
-        tracing::debug!(slot = slot_idx, elapsed_ms = ocr_started.elapsed().as_millis(), groups = grouped_ocr_lines.len(), bubbles = yolo_bubbles.len(), "Detection and OCR completed");
+        tracing::debug!(
+            slot = slot_idx,
+            elapsed_ms = ocr_started.elapsed().as_millis(),
+            groups = grouped_ocr_lines.len(),
+            bubbles = yolo_bubbles.len(),
+            "Detection and OCR completed"
+        );
 
         let crate::core::usecases::pipeline_ocr::PreparedOcr {
-            blocks, lines: ocr_lines, block_sizes, text: mut ocr_text_base,
+            blocks,
+            lines: ocr_lines,
+            block_sizes,
+            text: mut ocr_text_base,
         } = crate::core::usecases::pipeline_ocr::prepare_layout(
-            grouped_ocr_lines, manga_layout, smart_merge, jp_merge_vertical, &txt_proc_cfg,
+            grouped_ocr_lines,
+            manga_layout,
+            smart_merge,
+            jp_merge_vertical,
+            &txt_proc_cfg,
         );
 
         // Publish OCR immediately, independently of any cache lookup or network call.
@@ -200,7 +246,7 @@ impl TranslationPipeline {
             language_version,
             ocr_text: ocr_text_base.clone(),
         });
-        crate::core::pipeline_execution_result::wake_root(&ctx);
+        wake();
 
         // Detect actual source language from recognized text when slot is in Auto Detect mode (`source_lang == None`).
         let mut detected_source_tag = if source_lang.is_none() {
@@ -264,7 +310,6 @@ impl TranslationPipeline {
             }
         }
 
-
         // Optional: LLM OCR Correction (only runs when no early cache hit above)
         if enable_llm_ocr_correction {
             if let Some(translator_arc) = &translator {
@@ -306,7 +351,6 @@ impl TranslationPipeline {
                 }
             }
         }
-
 
         // Helper check: Perfect Translation Memory Hit
         if let Some(memory_trans) =
@@ -430,7 +474,8 @@ impl TranslationPipeline {
             };
 
             if let Some(cached_entry) = cached {
-                let final_detected = detected_source_str.or(cached_entry.detected_source_lang.clone());
+                let final_detected =
+                    detected_source_str.or(cached_entry.detected_source_lang.clone());
                 let trans_lines =
                     align_blocks_to_lines(&cached_entry.block_translations, &block_sizes);
                 let translated = build_joined_translation(&cached_entry.block_translations);
@@ -552,7 +597,10 @@ impl TranslationPipeline {
         }
 
         // --- Per-Block Cache Lookup (reuses previously translated blocks at new OCR positions) ---
-        let machine_ocr_text = if translator.as_ref().is_some_and(|provider| !provider.supports_glossary_guidance()) {
+        let machine_ocr_text = if translator
+            .as_ref()
+            .is_some_and(|provider| !provider.supports_glossary_guidance())
+        {
             crate::core::usecases::glossary_replacement_engine::GlossaryEngine::apply_machine_glossary(&ocr_text, &glossary_entries)
         } else {
             ocr_text.clone()
@@ -561,25 +609,29 @@ impl TranslationPipeline {
         let provider_block_lines: Vec<&str> = machine_ocr_text.lines().collect();
         // Use the cleaned original text as the history key, before glossary placeholders.
         let history_source_lines: Vec<&str> = ocr_text_base.lines().collect();
-        let history_lang = effective_source_lang.map(|lang| lang.as_str()).unwrap_or("und");
+        let history_lang = effective_source_lang
+            .map(|lang| lang.as_str())
+            .unwrap_or("und");
         let history_aligned = history_source_lines.len() == blocks.len();
-        let can_use_block_cache = !contextual_translation
-            && pre_block_lines.len() == blocks.len()
-            && !blocks.is_empty();
+        let can_use_block_cache =
+            !contextual_translation && pre_block_lines.len() == blocks.len() && !blocks.is_empty();
 
         let mut resolved_blocks: Vec<Option<String>> = vec![None; blocks.len()];
         let mut missing_indices: Vec<usize> = Vec::new();
         if can_use_block_cache {
             // Do not hold the block-cache lock while waiting for a history write.
             let approved = if history_aligned {
-                crate::infrastructure::translation_history::shared().ok().map(|history| {
-                    let history = history.lock();
-                    history_source_lines.iter().map(|line| history.approved(history_lang, target_lang.as_str(), line)).collect::<Vec<_>>()
-                })
-            } else { None };
+                history.approved(history_lang, target_lang.as_str(), &history_source_lines)
+            } else {
+                None
+            };
             let bc = block_cache_arc.lock();
             for (b_idx, line) in pre_block_lines.iter().enumerate() {
-                if let Some(hit) = approved.as_ref().and_then(|entries| entries[b_idx].as_ref()) {
+                if let Some(hit) = approved
+                    .as_ref()
+                    .and_then(|entries| entries.get(b_idx))
+                    .and_then(Option::as_ref)
+                {
                     resolved_blocks[b_idx] = Some(hit.clone());
                     continue;
                 }
@@ -617,7 +669,7 @@ impl TranslationPipeline {
                 language_version,
                 phase: WorkerPhase::Translating,
             });
-            crate::core::pipeline_execution_result::wake_root(&ctx);
+            wake();
 
             let subset_text = missing_indices
                 .iter()
@@ -633,20 +685,31 @@ impl TranslationPipeline {
                 crate::core::usecases::glossary_replacement_engine::GlossaryEngine::build_glossary_guidance(
                     &subset_glossary,
                 );
-            let subset_segments: Vec<&str> = missing_indices.iter().map(|&idx| provider_block_lines[idx]).collect();
-            let translator_output = crate::core::usecases::translation_runner_usecase::translate_segments(
-                translator
-                    .as_deref()
-                    .context("No translator provider selected")?,
-                &subset_segments,
-                &subset_guidance,
-                effective_source_lang,
-                &target_lang,
-                enable_batching,
-                None,
-            )?;
-            let subset_translated: Vec<String> = translator_output.iter().zip(&missing_indices)
-                .map(|(text, &idx)| post_process_blocks(text, &[idx]).into_iter().next().unwrap_or_default())
+            let subset_segments: Vec<&str> = missing_indices
+                .iter()
+                .map(|&idx| provider_block_lines[idx])
+                .collect();
+            let translator_output =
+                crate::core::usecases::translation_runner_usecase::translate_segments(
+                    translator
+                        .as_deref()
+                        .context("No translator provider selected")?,
+                    &subset_segments,
+                    &subset_guidance,
+                    effective_source_lang,
+                    &target_lang,
+                    enable_batching,
+                    None,
+                )?;
+            let subset_translated: Vec<String> = translator_output
+                .iter()
+                .zip(&missing_indices)
+                .map(|(text, &idx)| {
+                    post_process_blocks(text, &[idx])
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default()
+                })
                 .collect();
             for (pos, &b_idx) in missing_indices.iter().enumerate() {
                 let translated_block = subset_translated[pos].clone();
@@ -676,7 +739,7 @@ impl TranslationPipeline {
                 language_version,
                 phase: WorkerPhase::Translating,
             });
-            crate::core::pipeline_execution_result::wake_root(&ctx);
+            wake();
 
             let active_glossary_entries =
                 crate::core::usecases::glossary_replacement_engine::GlossaryEngine::filter_active_entries(
@@ -695,21 +758,41 @@ impl TranslationPipeline {
             } else {
                 None
             };
-            let translator = translator.as_deref().context("No translator provider selected")?;
+            let translator = translator
+                .as_deref()
+                .context("No translator provider selected")?;
             let translated_blocks = if pre_block_lines.len() == blocks.len() {
-                let outputs = crate::core::usecases::translation_runner_usecase::translate_segments(
-                    translator, &provider_block_lines, &glossary_guidance_str,
-                    effective_source_lang, &target_lang, enable_batching, context_hint.as_deref(),
-                )?;
-                outputs.iter().enumerate()
-                    .map(|(idx, text)| post_process_blocks(text, &[idx]).into_iter().next().unwrap_or_default())
+                let outputs =
+                    crate::core::usecases::translation_runner_usecase::translate_segments(
+                        translator,
+                        &provider_block_lines,
+                        &glossary_guidance_str,
+                        effective_source_lang,
+                        &target_lang,
+                        enable_batching,
+                        context_hint.as_deref(),
+                    )?;
+                outputs
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, text)| {
+                        post_process_blocks(text, &[idx])
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default()
+                    })
                     .collect()
             } else {
                 // A user-defined regex may intentionally alter block boundaries.
                 // Keep its existing behavior rather than guessing a new mapping.
                 let output = crate::core::usecases::translation_runner_usecase::translate_text(
-                    translator, &machine_ocr_text, effective_source_lang, &target_lang,
-                    enable_batching, context_hint.as_deref(), &glossary_guidance_str,
+                    translator,
+                    &machine_ocr_text,
+                    effective_source_lang,
+                    &target_lang,
+                    enable_batching,
+                    context_hint.as_deref(),
+                    &glossary_guidance_str,
                 )?;
                 post_process_blocks(&output, &all_indices)
             };
@@ -736,11 +819,18 @@ impl TranslationPipeline {
         };
 
         if history_aligned && block_translations.len() == history_source_lines.len() {
-            let pairs: Vec<_> = history_source_lines.iter().copied().zip(block_translations.iter().map(String::as_str)).collect();
-            let repaint_ctx = ctx.clone();
-            if let Err(error) = crate::infrastructure::history_recorder::record(
-                history_lang, target_lang.as_str(), &pairs,
-                Box::new(move || crate::core::pipeline_execution_result::wake_root(&repaint_ctx)),
+            let pairs: Vec<_> = history_source_lines
+                .iter()
+                .copied()
+                .zip(block_translations.iter().map(String::as_str))
+                .collect();
+            let repaint = wake.clone();
+            if let Err(error) = history.record(
+                history_recording_token,
+                history_lang,
+                target_lang.as_str(),
+                &pairs,
+                Box::new(move || repaint()),
             ) {
                 tracing::warn!("Failed to queue translation history: {error:#}");
             }
@@ -796,7 +886,7 @@ impl TranslationPipeline {
     fn parse_numbered_lines(
         raw: &str,
         ocr_count: usize,
-        config: &crate::infrastructure::settings::TextProcessingSettings,
+        config: &crate::core::settings::TextProcessingSettings,
     ) -> Vec<String> {
         let mut result =
             crate::core::llm_prompt_builder::parse_translation_response(raw, ocr_count);
@@ -808,560 +898,5 @@ impl TranslationPipeline {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::ports::{FrameRgba, OcrTextLine};
-    use crate::infrastructure::platform::PlatformServices;
-    use crate::infrastructure::settings::{
-        ImageProcessingSettings, TextDetectorMode, TextProcessingSettings, ThaiSegmentationMode,
-    };
-    use indexmap::IndexMap;
-    use parking_lot::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{mpsc, Arc};
-    use crate::core::pipeline_execution_result::WorkerSender;
-
-    struct MockCapture(Mutex<Vec<FrameRgba>>);
-    impl FrameSource for MockCapture {
-        fn capture_rect(&self, _rect: Rect, _display_id: u32) -> anyhow::Result<FrameRgba> {
-            let mut q = self.0.lock();
-            if q.len() > 1 {
-                Ok(q.remove(0))
-            } else {
-                Ok(q[0].clone())
-            }
-        }
-    }
-
-    struct MockOcr(Mutex<Vec<Vec<OcrTextLine>>>);
-    impl OcrEngine for MockOcr {
-        fn recognize_lines(
-            &self,
-            _frame: FrameRgba,
-            _lang_hint: Option<&LanguageTag>,
-        ) -> anyhow::Result<Vec<OcrTextLine>> {
-            let mut q = self.0.lock();
-            if q.len() > 1 {
-                Ok(q.remove(0))
-            } else {
-                Ok(q[0].clone())
-            }
-        }
-    }
-
-    struct MockTranslator {
-        calls: AtomicUsize,
-        seen_inputs: Mutex<Vec<String>>,
-        seen_sources: Mutex<Vec<Option<String>>>,
-        responses: Mutex<Vec<String>>,
-    }
-    impl Translator for MockTranslator {
-        fn translate(
-            &self,
-            text: &str,
-            source: Option<&LanguageTag>,
-            _target: &LanguageTag,
-            _context_hint: Option<&str>,
-        ) -> anyhow::Result<String> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            self.seen_inputs.lock().push(text.to_string());
-            self.seen_sources
-                .lock()
-                .push(source.map(|s| s.0.clone()));
-            let mut resps = self.responses.lock();
-            if resps.len() > 1 {
-                Ok(resps.remove(0))
-            } else {
-                Ok(resps[0].clone())
-            }
-        }
-    }
-
-    struct MockPlatform;
-    impl PlatformServices for MockPlatform {
-        fn find_window_by_title(&self, _title: &str) -> Option<isize> {
-            None
-        }
-        fn boost_process_priority(&self) {}
-        fn segment_thai(&self, text: &str, _mode: ThaiSegmentationMode) -> String {
-            text.to_string()
-        }
-        fn set_window_capture_exclusion(&self, _hwnd: isize, _hide: bool) {}
-    }
-
-    fn mk_frame(seed: u8) -> FrameRgba {
-        FrameRgba {
-            width: 500,
-            height: 600,
-            data: Arc::new(vec![seed; 500 * 600 * 4]),
-        }
-    }
-
-    fn mk_line(text: &str, x: f32, y: f32, w: f32, h: f32) -> OcrTextLine {
-        OcrTextLine {
-            text: text.to_string(),
-            x,
-            y,
-            w,
-            h,
-            quad: None,
-            bubble_idx: None,
-        }
-    }
-
-    #[test]
-    fn reviewed_history_replaces_matching_block_without_calling_translator() {
-        let source_text = "Reviewed memory pipeline unique sample";
-        let frame = mk_frame(67);
-        let translator = Arc::new(MockTranslator {
-            calls: AtomicUsize::new(0), seen_inputs: Mutex::new(Vec::new()),
-            seen_sources: Mutex::new(Vec::new()), responses: Mutex::new(vec!["machine result".into()]),
-        });
-        let build_context = || PipelineContext {
-            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
-            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 0,
-            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))),
-            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line(source_text, 10.0, 10.0, 250.0, 20.0)]]))),
-            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
-            smart_merge: false, manga_layout: false, debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
-            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
-        };
-        assert!(matches!(TranslationPipeline::execute_slot(build_context()).unwrap(), BgResult::Done { .. }));
-        crate::infrastructure::history_recorder::flush_pending().unwrap();
-        let history = crate::infrastructure::translation_history::shared().unwrap();
-        let entry = history.lock().recent(source_text, 1).pop().unwrap();
-        assert!(!entry.approved);
-        history.lock().review(&entry, "reviewed translation", true).unwrap();
-        let result = TranslationPipeline::execute_slot(build_context()).unwrap();
-        assert!(matches!(result, BgResult::Done { translated, .. } if translated == "reviewed translation"));
-        assert_eq!(translator.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn rate_limited_ocr_correction_does_not_send_a_second_request() {
-        struct LimitedTranslator(AtomicUsize);
-        impl Translator for LimitedTranslator {
-            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                Ok("translated".into())
-            }
-            fn correct_text(&self, _: &str, _: Option<&LanguageTag>) -> anyhow::Result<String> {
-                anyhow::bail!(r#"OpenAI API error 429: {{"error":{{"code":"insufficient_quota"}}}}"#)
-            }
-        }
-        let translator = Arc::new(LimitedTranslator(AtomicUsize::new(0)));
-        let frame = mk_frame(42);
-        let ctx = PipelineContext {
-            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
-            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 0,
-            capture: Arc::new(MockCapture(Mutex::new(vec![frame]))),
-            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line("Hello", 10.0, 10.0, 100.0, 20.0)]]))),
-            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
-            smart_merge: false, manga_layout: false, debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: true, context_segments: vec![], contextual_translation: false,
-            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
-        };
-        let error = TranslationPipeline::execute_slot(ctx).unwrap_err();
-        assert!(format!("{error:#}").contains("insufficient_quota"));
-        assert_eq!(translator.0.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn zero_delay_publishes_ocr_before_the_translation_finishes() {
-        struct BlockingTranslator {
-            started: mpsc::Sender<()>,
-            release: Mutex<mpsc::Receiver<()>>,
-        }
-        impl Translator for BlockingTranslator {
-            fn translate(&self, _: &str, _: Option<&LanguageTag>, _: &LanguageTag, _: Option<&str>) -> anyhow::Result<String> {
-                self.started.send(()).unwrap();
-                self.release.lock().recv_timeout(std::time::Duration::from_secs(5))?;
-                Ok("แปลแล้ว".into())
-            }
-        }
-        let frame = mk_frame(19);
-        let (progress_tx, progress_rx) = mpsc::channel();
-        let (started_tx, started_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let translator = Arc::new(BlockingTranslator { started: started_tx, release: Mutex::new(release_rx) });
-        let build_context = |debounce_timeout_ms| PipelineContext {
-            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
-            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 1,
-            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))),
-            ocr_engine: Arc::new(MockOcr(Mutex::new(vec![vec![mk_line("Hello", 10.0, 10.0, 100.0, 20.0)]]))),
-            translator: Some(translator.clone()),
-            platform: Arc::new(MockPlatform), yolo_detector: None, text_detector_mode: TextDetectorMode::None,
-            prev_hash: 0, stable_hash: 0, stable_since_ms: 0, first_unstable_at: 0,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
-            smart_merge: false, manga_layout: false, debounce_timeout_ms,
-            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
-            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(progress_tx.clone(), 1), ctx: egui::Context::default(),
-        };
-        assert!(matches!(TranslationPipeline::execute_slot(build_context(150)).unwrap(), BgResult::HashChanged { .. }));
-        assert!(progress_rx.try_recv().is_err(), "nonzero delay should wait before OCR");
-        let ctx = build_context(0);
-        let worker = std::thread::spawn(move || TranslationPipeline::execute_slot(ctx));
-        let mut saw_preview = false;
-        while !saw_preview {
-            let event = progress_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-            if let BgResult::OcrPreview { ocr_text, .. } = event.result {
-                assert_eq!(ocr_text, "Hello");
-                saw_preview = true;
-            }
-        }
-        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        assert!(!worker.is_finished(), "OCR must be published before translation completes");
-        release_tx.send(()).unwrap();
-        assert!(matches!(worker.join().unwrap().unwrap(), BgResult::Done { .. }));
-    }
-
-    #[test]
-    fn manga_pipeline_translates_dialogue_as_separate_blocks_with_smart_merge_on() {
-        let frame = mk_frame(19);
-        let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![vec![
-            mk_line("これ", 100.0, 10.0, 20.0, 80.0),
-            mk_line("です", 76.0, 12.0, 20.0, 78.0),
-            mk_line("別です", 300.0, 10.0, 20.0, 90.0),
-        ]])));
-        let translator = Arc::new(MockTranslator {
-            calls: AtomicUsize::new(0), seen_inputs: Mutex::new(Vec::new()),
-            seen_sources: Mutex::new(Vec::new()), responses: Mutex::new(vec!["merged".into(), "first".into(), "second".into()]),
-        });
-        let ctx = PipelineContext {
-            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
-            source_lang: Some(LanguageTag("ja".into())), target_lang: LanguageTag("en".into()), language_version: 0,
-            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))), ocr_engine: ocr,
-            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: smart_hash(&frame.data),
-            stable_since_ms: 1, first_unstable_at: 1,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
-            smart_merge: true, manga_layout: true, debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![], glossary_entries: vec![crate::infrastructure::settings::GlossaryEntry {
-                enabled: true, source: "別です".into(), target: "OTHER".into(),
-                entry_type: crate::infrastructure::settings::GlossaryType::CharacterName, priority: 0,
-            }], jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
-            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
-        };
-        let result = TranslationPipeline::execute_slot(ctx).unwrap();
-        let input = translator.seen_inputs.lock()[0].clone();
-        assert_eq!(input.lines().count(), 2);
-        assert_eq!(translator.calls.load(Ordering::SeqCst), 3);
-        assert!(input.lines().any(|line| line == "これです"));
-        assert!(input.lines().any(|line| line == "OTHER"));
-        assert!(!input.contains("GLOSSARY"));
-        match result {
-            BgResult::Done { ocr_lines, trans_lines, .. } => {
-                assert_eq!(ocr_lines.len(), 3);
-                assert_eq!(trans_lines.iter().filter(|line| !line.is_empty()).count(), 2);
-                assert_eq!(trans_lines[0], "first");
-                assert_eq!(trans_lines.iter().filter(|line| line.as_str() == "second").count(), 1);
-            }
-            _ => panic!("expected a completed translation"),
-        }
-    }
-
-    #[test]
-    fn manga_pipeline_with_merge_off_sends_each_ocr_line_separately() {
-        let frame = mk_frame(19);
-        let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![vec![
-            mk_line("Hello", 10.0, 10.0, 100.0, 20.0),
-            mk_line("world", 10.0, 31.0, 100.0, 20.0),
-        ]])));
-        let translator = Arc::new(MockTranslator {
-            calls: AtomicUsize::new(0), seen_inputs: Mutex::new(Vec::new()),
-            seen_sources: Mutex::new(Vec::new()), responses: Mutex::new(vec!["first|||second".into()]),
-        });
-        let ctx = PipelineContext {
-            slot_idx: 0, rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }, display_id: 0,
-            source_lang: Some(LanguageTag("en".into())), target_lang: LanguageTag("th".into()), language_version: 0,
-            capture: Arc::new(MockCapture(Mutex::new(vec![frame.clone()]))), ocr_engine: ocr,
-            translator: Some(translator.clone()), platform: Arc::new(MockPlatform), yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None, prev_hash: 0, stable_hash: smart_hash(&frame.data),
-            stable_since_ms: 1, first_unstable_at: 1,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())), max_cache_entries: 100,
-            smart_merge: false, manga_layout: true, debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(), txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![], glossary_entries: vec![], jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard, enable_batching: true,
-            enable_llm_ocr_correction: false, context_segments: vec![], contextual_translation: false,
-            context_window_size: 0, last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(mpsc::channel().0, 1), ctx: egui::Context::default(),
-        };
-        match TranslationPipeline::execute_slot(ctx).unwrap() {
-            BgResult::Done { ocr_lines, trans_lines, .. } => {
-                assert_eq!(ocr_lines.len(), 2);
-                assert_eq!(trans_lines, ["first", "second"]);
-            }
-            _ => panic!("expected a completed translation"),
-        }
-        assert_eq!(translator.seen_inputs.lock()[0], "Hello\nworld");
-    }
-
-    #[test]
-    fn text_cache_and_block_cache_preserve_exact_new_ocr_positions() {
-        let capture: Arc<dyn FrameSource> = Arc::new(MockCapture(Mutex::new(vec![
-            mk_frame(0),
-            mk_frame(96),
-            mk_frame(192),
-        ])));
-        // Frame 1: Block 0 = two close lines ("Hello" + "world"), Block 1 = distant line ("Defense")
-        // Frame 2: Same words shifted down (new frame hash & new Y coordinates!)
-        // Frame 3: Block 0 moved to (300, 450) + brand new Block 1 ("Magic")
-        let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![
-            vec![
-                mk_line("Hello", 10.0, 10.0, 120.0, 20.0),
-                mk_line("world", 10.0, 32.0, 120.0, 20.0),
-                mk_line("Defense", 10.0, 200.0, 120.0, 20.0),
-            ],
-            vec![
-                mk_line("Hello", 10.0, 300.0, 120.0, 20.0),
-                mk_line("world", 10.0, 322.0, 120.0, 20.0),
-                mk_line("Defense", 10.0, 500.0, 120.0, 20.0),
-            ],
-            vec![
-                mk_line("Hello", 300.0, 450.0, 120.0, 20.0),
-                mk_line("world", 300.0, 472.0, 120.0, 20.0),
-                mk_line("Magic", 50.0, 60.0, 120.0, 20.0),
-            ],
-        ])));
-
-        let translator_impl = Arc::new(MockTranslator {
-            calls: AtomicUsize::new(0),
-            seen_inputs: Mutex::new(Vec::new()),
-            seen_sources: Mutex::new(Vec::new()),
-            responses: Mutex::new(vec![
-                "สวัสดี\nชาวโลก|||ป้องกัน".to_string(),
-                "เวทมนตร์".to_string(),
-            ]),
-        });
-        let translator: Option<Arc<dyn Translator + Send + Sync>> = Some(translator_impl.clone());
-        let platform: Arc<dyn PlatformServices> = Arc::new(MockPlatform);
-        let cache_arc = Arc::new(Mutex::new(TranslationCache::new()));
-        let text_cache_arc = Arc::new(Mutex::new(TextTranslationCache::new()));
-        let block_cache_arc = Arc::new(Mutex::new(BlockTranslationCache::new()));
-        let last_frame_arc = Arc::new(Mutex::new(None));
-        let (tx, _rx) = mpsc::channel();
-        let ctx = egui::Context::default();
-
-        let make_ctx = |prev_hash: u64, stable_hash: u64| PipelineContext {
-            slot_idx: 0,
-            rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 },
-            display_id: 0,
-            source_lang: Some(LanguageTag("en".to_string())),
-            target_lang: LanguageTag("th".to_string()),
-            language_version: 0,
-            capture: capture.clone(),
-            ocr_engine: ocr.clone(),
-            translator: translator.clone(),
-            platform: platform.clone(),
-            yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None,
-            prev_hash,
-            stable_hash,
-            stable_since_ms: 1,
-            first_unstable_at: 1,
-            cache_arc: cache_arc.clone(),
-            text_cache_arc: text_cache_arc.clone(),
-            block_cache_arc: block_cache_arc.clone(),
-            max_cache_entries: 1000,
-            smart_merge: true,
-            manga_layout: false,
-            debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(),
-            txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![],
-            glossary_entries: vec![],
-            jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard,
-            enable_batching: true,
-            enable_llm_ocr_correction: false,
-            context_segments: vec![],
-            contextual_translation: false,
-            context_window_size: 2,
-            last_frame_arc: last_frame_arc.clone(),
-            status_tx: WorkerSender::new(tx.clone(), 1),
-            ctx: ctx.clone(),
-        };
-
-        // Run Frame 1 (fresh API call)
-        let res1 = TranslationPipeline::execute_slot(make_ctx(0, smart_hash(&mk_frame(0).data))).unwrap();
-        let h1 = match res1 {
-            BgResult::Done { frame_hash, ocr_lines, trans_lines, .. } => {
-                assert_eq!(ocr_lines[0].y, 10.0);
-                assert_eq!(trans_lines, vec!["สวัสดี\nชาวโลก", "", "ป้องกัน"]);
-                frame_hash
-            }
-            _ => panic!("expected BgResult::Done on frame 1"),
-        };
-        assert_eq!(translator_impl.calls.load(Ordering::SeqCst), 1);
-
-        // Run Frame 2 (same text moved down; hits full-text cache without API call & preserves new boxes!)
-        let res2 = TranslationPipeline::execute_slot(make_ctx(h1, smart_hash(&mk_frame(96).data))).unwrap();
-        let h2 = match res2 {
-            BgResult::Done { frame_hash, ocr_lines, trans_lines, .. } => {
-                assert_eq!(ocr_lines[0].y, 300.0);
-                assert_eq!(ocr_lines[1].y, 322.0);
-                assert_eq!(ocr_lines[2].y, 500.0);
-                assert_eq!(trans_lines, vec!["สวัสดี\nชาวโลก", "", "ป้องกัน"]);
-                frame_hash
-            }
-            _ => panic!("expected BgResult::Done on frame 2"),
-        };
-        assert_eq!(translator_impl.calls.load(Ordering::SeqCst), 1);
-
-        // Run Frame 3 ("Magic" at top (50, 60) + "Hello world" moved to bottom (300, 450))
-        // `build_blocks` sorts top-to-bottom: Block 0 = "Magic", Block 1 = "Hello world" (reused from block cache!).
-        let res3 = TranslationPipeline::execute_slot(make_ctx(h2, smart_hash(&mk_frame(192).data))).unwrap();
-        match res3 {
-            BgResult::Done { ocr_lines, trans_lines, .. } => {
-                assert_eq!(ocr_lines[0].x, 50.0);
-                assert_eq!(ocr_lines[0].y, 60.0);
-                assert_eq!(ocr_lines[1].x, 300.0);
-                assert_eq!(ocr_lines[1].y, 450.0);
-                assert_eq!(ocr_lines[2].y, 472.0);
-                // Reused block is placed on lines 1..2 ("Hello world" -> (300, 450)), "เวทมนตร์" on line 0!
-                assert_eq!(trans_lines, vec!["เวทมนตร์", "สวัสดี\nชาวโลก", ""]);
-            }
-            _ => panic!("expected BgResult::Done on frame 3"),
-        }
-        assert_eq!(translator_impl.calls.load(Ordering::SeqCst), 2);
-        assert_eq!(translator_impl.seen_inputs.lock()[1], "Magic");
-    }
-
-    #[test]
-    fn auto_detect_source_language_forwards_detected_lang_to_translator_and_result() {
-        let capture: Arc<dyn FrameSource> = Arc::new(MockCapture(Mutex::new(vec![mk_frame(9)])));
-        let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![vec![
-            mk_line("こんにちは世界", 10.0, 10.0, 150.0, 30.0),
-        ]])));
-        let translator_impl = Arc::new(MockTranslator {
-            calls: AtomicUsize::new(0),
-            seen_inputs: Mutex::new(Vec::new()),
-            seen_sources: Mutex::new(Vec::new()),
-            responses: Mutex::new(vec!["สวัสดีโลก".to_string()]),
-        });
-        let ctx = PipelineContext {
-            slot_idx: 0,
-            rect: Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 },
-            display_id: 0,
-            source_lang: None, // Auto Detect!
-            target_lang: LanguageTag("th".to_string()),
-            language_version: 0,
-            capture,
-            ocr_engine: ocr,
-            translator: Some(translator_impl.clone()),
-            platform: Arc::new(MockPlatform),
-            yolo_detector: None,
-            text_detector_mode: TextDetectorMode::None,
-            prev_hash: 0,
-            stable_hash: smart_hash(&mk_frame(9).data),
-            stable_since_ms: 1,
-            first_unstable_at: 1,
-            cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
-            text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
-            block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
-            max_cache_entries: 1000,
-            smart_merge: true,
-            manga_layout: false,
-            debounce_timeout_ms: 0,
-            img_proc_cfg: ImageProcessingSettings::default(),
-            txt_proc_cfg: TextProcessingSettings::default(),
-            regex_rules: vec![],
-            glossary_entries: vec![],
-            jp_merge_vertical: false,
-            th_segmentation: ThaiSegmentationMode::Standard,
-            enable_batching: true,
-            enable_llm_ocr_correction: false,
-            context_segments: vec![],
-            contextual_translation: false,
-            context_window_size: 2,
-            last_frame_arc: Arc::new(Mutex::new(None)),
-            status_tx: WorkerSender::new(mpsc::channel().0, 1),
-            ctx: egui::Context::default(),
-        };
-
-        let res = TranslationPipeline::execute_slot(ctx).unwrap();
-        match res {
-            BgResult::Done { detected_source_lang, .. } => {
-                assert_eq!(detected_source_lang.as_deref(), Some("ja"));
-            }
-            _ => panic!("expected BgResult::Done"),
-        }
-        assert_eq!(translator_impl.seen_sources.lock()[0].as_deref(), Some("ja"));
-    }
-
-    #[test]
-    fn test_enforce_cache_limit_under_limit() {
-        let cache = Arc::new(Mutex::new(IndexMap::new()));
-        {
-            let mut guard = cache.lock();
-            guard.insert("key1", "val1");
-            guard.insert("key2", "val2");
-            crate::core::utils::enforce_cache_limit(&mut guard, 5);
-        }
-        let guard = cache.lock();
-        assert_eq!(guard.len(), 2);
-        assert_eq!(guard.get("key1"), Some(&"val1"));
-        assert_eq!(guard.get("key2"), Some(&"val2"));
-    }
-
-    #[test]
-    fn test_enforce_cache_limit_fifo_eviction() {
-        let cache = Arc::new(Mutex::new(IndexMap::new()));
-        {
-            let mut guard = cache.lock();
-            // Insert 5 elements
-            guard.insert("key1", "val1"); // Oldest
-            guard.insert("key2", "val2");
-            guard.insert("key3", "val3");
-            guard.insert("key4", "val4");
-            guard.insert("key5", "val5"); // Newest
-
-            // Enforce limit of 3. It should evict 5 - 3 + 1 = 3 entries (key1, key2, key3).
-            crate::core::utils::enforce_cache_limit(&mut guard, 3);
-        }
-
-        let guard = cache.lock();
-        assert_eq!(guard.len(), 2); // 3 entries evicted, leaving 2
-
-        // key1, key2, key3 should be evicted
-        assert_eq!(guard.get("key1"), None);
-        assert_eq!(guard.get("key2"), None);
-        assert_eq!(guard.get("key3"), None);
-
-        // key4, key5 should remain
-        assert_eq!(guard.get("key4"), Some(&"val4"));
-        assert_eq!(guard.get("key5"), Some(&"val5"));
-    }
-}
+#[path = "pipeline_tests.rs"]
+mod tests;

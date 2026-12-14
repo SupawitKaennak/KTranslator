@@ -1,10 +1,10 @@
 //! Windows Graphics Capture. Frames remain on the GPU until a region is read.
-use super::windows_capture_common::{validate_crop, Display, DisplayCache, GpuFrame, Rotation};
+use super::windows_capture_common::{Display, DisplayCache, GpuFrame, Rotation, validate_crop};
 use crate::core::{
     ports::{FrameRgba, FrameSource},
     types::Rect,
 };
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::HashMap,
@@ -111,7 +111,7 @@ impl WgcSession {
                         .context("Could not start Windows Graphics Capture")?
                 }
                 Err(error) => {
-                    return Err(error).context("Could not start Windows Graphics Capture")
+                    return Err(error).context("Could not start Windows Graphics Capture");
                 }
             };
         let display_id = display.id;

@@ -1,11 +1,11 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::core::{ports::Translator, types::LanguageTag};
 use crate::infrastructure::settings::TranslationBehaviorSettings;
 
-use super::llm_shared_utilities;
+use super::{http_safety, llm_shared_utilities};
 
 #[derive(Clone)]
 pub struct GroqTranslator {
@@ -43,19 +43,23 @@ impl GroqTranslator {
             .build()
             .context("build http client")?;
 
-        let resp = client
-            .get(format!("{}/models", base_url))
-            .header("Authorization", format!("Bearer {}", api_key))
+        let resp = http_safety::bearer(client.get(format!("{}/models", base_url)), api_key)?
             .send()
+            .map_err(reqwest::Error::without_url)
             .context("send groq listModels request")?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            bail!("Groq listModels error: {status} {body}");
+            bail!(
+                "Groq listModels error: {status}{}",
+                http_safety::error_fields(&body, api_key)
+            );
         }
 
-        let data: serde_json::Value = resp.json().context("parse groq models response")?;
+        let data: serde_json::Value = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse groq models response"))?;
         let mut out = Vec::new();
         if let Some(list) = data.get("data").and_then(|v| v.as_array()) {
             for item in list {
@@ -80,7 +84,9 @@ impl Translator for GroqTranslator {
         self.translate_with_guidance(text, source, target, context_hint, "")
     }
 
-    fn supports_glossary_guidance(&self) -> bool { true }
+    fn supports_glossary_guidance(&self) -> bool {
+        true
+    }
 
     fn translate_with_guidance(
         &self,
@@ -123,27 +129,27 @@ impl Translator for GroqTranslator {
             max_tokens,
         };
 
-        let resp = self
-            .client
-            .post(format!("{}/chat/completions", self.base_url))
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&req)
-            .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!("send groq request: {:?}", e))
-            })?;
+        let resp = http_safety::bearer(
+            self.client
+                .post(format!("{}/chat/completions", self.base_url)),
+            &self.api_key,
+        )?
+        .json(&req)
+        .send()
+        .map_err(|e| anyhow::anyhow!(format!("send groq request: {:?}", e.without_url())))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
             return Err(anyhow::anyhow!(format!(
-                "Groq error: {status} {body}"
+                "Groq error: {status}{}",
+                http_safety::error_fields(&body, &self.api_key)
             )));
         }
 
-        let data: GroqChatResponse = resp.json().map_err(|e| {
-            anyhow::anyhow!(format!("parse groq response: {:?}", e))
-        })?;
+        let data: GroqChatResponse = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse groq response"))?;
         let out = data
             .choices
             .into_iter()
@@ -154,15 +160,9 @@ impl Translator for GroqTranslator {
         Ok(out.trim().to_string())
     }
 
-    fn correct_text(
-        &self,
-        text: &str,
-        _lang_hint: Option<&LanguageTag>,
-    ) -> anyhow::Result<String> {
+    fn correct_text(&self, text: &str, _lang_hint: Option<&LanguageTag>) -> anyhow::Result<String> {
         if self.api_key.trim().is_empty() {
-            return Err(anyhow::anyhow!(
-                "Groq API key is empty".to_string(),
-            ));
+            return Err(anyhow::anyhow!("Groq API key is empty".to_string(),));
         }
 
         let system = "You are an OCR error correction engine. Fix typos and garbled text in the following input. Return ONLY the corrected text. Do NOT translate it. Preserve the original formatting.";
@@ -184,33 +184,34 @@ impl Translator for GroqTranslator {
             max_tokens,
         };
 
-        let resp = self
-            .client
-            .post("https://api.groq.com/openai/v1/chat/completions")
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&req)
-            .send()
-            .map_err(|e| {
-                anyhow::anyhow!(format!(
-                    "send groq correction request: {:?}",
-                    e
-                ))
-            })?;
+        let resp = http_safety::bearer(
+            self.client.post(format!(
+                "{}/chat/completions",
+                self.base_url.trim_end_matches('/')
+            )),
+            &self.api_key,
+        )?
+        .json(&req)
+        .send()
+        .map_err(|e| {
+            anyhow::anyhow!(format!(
+                "send groq correction request: {:?}",
+                e.without_url()
+            ))
+        })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
             return Err(anyhow::anyhow!(format!(
-                "Groq error during OCR correction: {status} {body}"
+                "Groq error during OCR correction: {status}{}",
+                http_safety::error_fields(&body, &self.api_key)
             )));
         }
 
-        let data: GroqChatResponse = resp.json().map_err(|e| {
-            anyhow::anyhow!(format!(
-                "parse groq correction response: {:?}",
-                e
-            ))
-        })?;
+        let data: GroqChatResponse = resp
+            .json()
+            .map_err(|_| anyhow::anyhow!("parse groq correction response"))?;
         let out = data
             .choices
             .into_iter()

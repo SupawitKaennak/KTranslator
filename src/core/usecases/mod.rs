@@ -1,5 +1,5 @@
-pub mod error_handler;
 pub mod adaptive_inpaint;
+pub mod error_handler;
 pub mod glossary_replacement_engine;
 pub mod image_processing_usecase;
 pub mod inpainting;

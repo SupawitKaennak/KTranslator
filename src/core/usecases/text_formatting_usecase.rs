@@ -20,7 +20,8 @@ impl TextFormatter {
                 let next = chars[i + 1];
 
                 if !('\u{0E00}'..='\u{0E7F}').contains(&c)
-                    || !('\u{0E00}'..='\u{0E7F}').contains(&next) {
+                    || !('\u{0E00}'..='\u{0E7F}').contains(&next)
+                {
                     continue;
                 }
 
@@ -46,7 +47,6 @@ impl TextFormatter {
         }
         out
     }
-
 }
 
 #[cfg(test)]

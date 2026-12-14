@@ -1,7 +1,7 @@
 ﻿use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::infrastructure::settings::ChineseConversionMode;
+use crate::core::settings::ChineseConversionMode;
 
 static S2T: LazyLock<HashMap<char, char>> = LazyLock::new(|| build_map(true));
 static T2S: LazyLock<HashMap<char, char>> = LazyLock::new(|| build_map(false));

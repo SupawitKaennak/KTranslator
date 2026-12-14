@@ -1,6 +1,6 @@
 use eframe::egui;
 use parking_lot::Mutex;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 use crate::{
     adapters::{
@@ -22,9 +22,15 @@ use crate::{
 };
 
 pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
+    crate::infrastructure::history_recorder::set_recording_enabled(
+        settings.history_recording_enabled,
+    );
     #[cfg(target_os = "windows")]
     if let Some(render_state) = &cc.wgpu_render_state {
-        crate::user_interface::alpha_overlay_presenter::install_gpu_poller(&cc.egui_ctx, render_state.device.clone());
+        crate::user_interface::alpha_overlay_presenter::install_gpu_poller(
+            &cc.egui_ctx,
+            render_state.device.clone(),
+        );
     }
     // ── Font setup: multi-script support ─────────────────────────────
     // egui's default fonts cover Latin, Cyrillic, and Greek.
@@ -35,8 +41,14 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
     //   • Devanagari    → Nirmala UI / Mangal (Windows system)
     font_loader_setup::setup_fonts(&cc.egui_ctx);
 
-    let graphics_runtime = crate::user_interface::graphics_backend::GraphicsRuntimeInfo::from_context(cc, settings.perf.graphics_backend);
-    if let (Some(backend), Some(adapter)) = (graphics_runtime.actual, &graphics_runtime.adapter_name) {
+    let graphics_runtime =
+        crate::user_interface::graphics_backend::GraphicsRuntimeInfo::from_context(
+            cc,
+            settings.perf.graphics_backend,
+        );
+    if let (Some(backend), Some(adapter)) =
+        (graphics_runtime.actual, &graphics_runtime.adapter_name)
+    {
         tracing::info!(?backend, %adapter, "Graphics renderer initialized");
     }
     let platform: Arc<dyn PlatformServices> = Arc::from(platform::create_platform());
@@ -66,7 +78,18 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
         cc.egui_ctx.set_visuals(visuals);
     }
 
-    let coordinator = BackgroundCoordinator::new();
+    let coordinator = BackgroundCoordinator::new(
+        Arc::new(|perf| {
+            Arc::new(
+                crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector::new(
+                    perf.gpu_backend,
+                    perf.vram_limit_mb,
+                    perf.worker_threads,
+                ),
+            )
+        }),
+        Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+    );
 
     let err_handler = crate::core::usecases::error_handler::ErrorHandler::new();
     let (ocr_engine, _) =
@@ -100,7 +123,10 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
         tray: match crate::user_interface::tray::Tray::new(cc) {
             Ok(tray) => Some(tray),
             Err(error) => {
-                tracing::warn!(?error, "System tray unavailable; normal minimization remains enabled");
+                tracing::warn!(
+                    ?error,
+                    "System tray unavailable; normal minimization remains enabled"
+                );
                 None
             }
         },
@@ -117,6 +143,7 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
         region_finish: Arc::new(Mutex::new(None)),
         services,
         coordinator,
+        wake: crate::user_interface::repaint::callback(cc.egui_ctx.clone()),
         slots_runtime: vec![SlotRuntimeState::new()],
         available_screens: screenshots::Screen::all()
             .unwrap_or_default()
@@ -138,7 +165,9 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
         downloads,
         settings_sync_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         settings_save_pending: false,
-        settings_save_state: Arc::new(crate::user_interface::application_services::SettingsSaveState::default()),
+        settings_save_state: Arc::new(
+            crate::user_interface::application_services::SettingsSaveState::default(),
+        ),
         last_settings_update_ms: 0,
         reprocess_pending: false,
         last_reprocess_update_ms: 0,

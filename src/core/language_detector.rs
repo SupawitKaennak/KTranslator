@@ -313,7 +313,10 @@ pub fn detect_language(text: &str, engine_hint: Option<&str>) -> Option<Language
             cyrillic += 1;
             if matches!(c, 'і' | 'ї' | 'є' | 'ґ' | 'І' | 'Ї' | 'Є' | 'Ґ') {
                 has_ukrainian = true;
-            } else if matches!(c, 'ђ' | 'ј' | 'љ' | 'њ' | 'ћ' | 'џ' | 'Ђ' | 'Ј' | 'Љ' | 'Њ' | 'Ћ' | 'Џ') {
+            } else if matches!(
+                c,
+                'ђ' | 'ј' | 'љ' | 'њ' | 'ћ' | 'џ' | 'Ђ' | 'Ј' | 'Љ' | 'Њ' | 'Ћ' | 'Џ'
+            ) {
                 has_serbian = true;
             }
         } else if is_arabic(c) {
@@ -363,7 +366,8 @@ pub fn detect_language(text: &str, engine_hint: Option<&str>) -> Option<Language
         if hint_base.as_deref() == Some("ja") && simp_han == 0 {
             return Some(LanguageTag("ja".to_string()));
         }
-        if trad_han > simp_han || (trad_han == simp_han && hint_base.as_deref() == Some("zh-Hant")) {
+        if trad_han > simp_han || (trad_han == simp_han && hint_base.as_deref() == Some("zh-Hant"))
+        {
             return Some(LanguageTag("zh-Hant".to_string()));
         }
         return Some(LanguageTag("zh-Hans".to_string()));
@@ -420,7 +424,9 @@ pub fn score_ocr_quality(lines: &[OcrTextLine], engine_tag: &str) -> OcrQuality 
             if is_latin_letter(c) {
                 in_word_len += 1;
                 let lc = c.to_ascii_lowercase();
-                if matches!(lc, 'a' | 'e' | 'i' | 'o' | 'u' | 'y') || ('\u{00C0}'..='\u{024F}').contains(&c) {
+                if matches!(lc, 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+                    || ('\u{00C0}'..='\u{024F}').contains(&c)
+                {
                     word_has_vowel = true;
                 }
                 prev_thai_base = false;
@@ -460,7 +466,12 @@ pub fn score_ocr_quality(lines: &[OcrTextLine], engine_tag: &str) -> OcrQuality 
             } else if c.is_ascii_digit() {
                 ascii_digits += 1;
                 prev_thai_base = false;
-            } else if !c.is_whitespace() && !matches!(c, '.' | ',' | '!' | '?' | '。' | '、' | '！' | '？' | ':' | '-' | '…') {
+            } else if !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '.' | ',' | '!' | '?' | '。' | '、' | '！' | '？' | ':' | '-' | '…'
+                )
+            {
                 symbol_noise += 1;
                 prev_thai_base = false;
             } else {
@@ -618,7 +629,10 @@ mod tests {
     #[test]
     fn detects_latin_languages_without_forcing_short_ambiguous_words() {
         assert_eq!(
-            detect_language("You can press the button and continue the game", Some("en-us")),
+            detect_language(
+                "You can press the button and continue the game",
+                Some("en-us")
+            ),
             Some(LanguageTag("en".to_string()))
         );
         assert_eq!(
