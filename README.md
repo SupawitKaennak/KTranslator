@@ -191,9 +191,9 @@ The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<versio
 
 ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `-Version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน และรัน `cargo fetch --locked` ก่อนหากยังไม่ได้ดาวน์โหลด dependencies แม้จะใช้ `-SkipBuild` ก็ตาม
 
-`-Version` changes the ZIP filename only; it does not change the version embedded in an existing executable. The beta release workflow sets both to the same version.
+`-Version` changes the ZIP filename only; it does not change the version embedded in the executable.
 
-`-Version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้ ส่วน workflow ออก beta จะตั้งทั้งสองค่าให้ตรงกัน
+`-Version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้
 
 ~~~powershell
 pwsh -File scripts/package-windows.ps1 -Version "0.1.0-test"
@@ -215,11 +215,7 @@ pwsh -File scripts/package-windows.ps1 -SkipBuild -SourceDirectory "target/relea
 
 The ZIP in `dist/` contains the executable, runtime DLLs, fonts, dependency inventory and checksums. Models, personal settings, translation history, logs and API keys are excluded. It may require the Microsoft Visual C++ Redistributable and compatible GPU drivers on the target PC. The script refuses to replace an existing ZIP.
 
-GitHub Actions uploads this ZIP directly as the workflow artifact. Its artifact name is the versioned ZIP filename, and extracting it once opens the `KTranslator` folder.
-
 ไฟล์ ZIP ใน `dist/` ประกอบด้วยโปรแกรม DLL ฟอนต์ รายการ dependencies และ checksum โดยไม่รวมโมเดล การตั้งค่า ประวัติ log หรือ API key เครื่องปลายทางอาจต้องติดตั้ง Microsoft Visual C++ Redistributable และไดรเวอร์ GPU ที่รองรับ สคริปต์จะไม่เขียนทับ ZIP ที่มีอยู่
-
-GitHub Actions อัปโหลด ZIP นี้เป็น artifact โดยตรง ชื่อ artifact จะตรงกับชื่อไฟล์ ZIP ที่มีเวอร์ชัน และแตกไฟล์ครั้งเดียวจะได้โฟลเดอร์ `KTranslator`
 
 When settings cannot be read, the application preserves the damaged file and attempts to restore the previous backup, notifying the user. A preserved legacy file may contain sensitive information; keep it private. See the [release review checklist](docs/release-readiness.md) before distribution.
 
@@ -235,20 +231,6 @@ pwsh -File tests/package_windows.ps1
 Additional ignored tests have individual requirements such as local models, an interactive Windows desktop, DirectML, or network access.
 
 การทดสอบที่กำหนดเป็น ignored มีข้อกำหนดแตกต่างกัน เช่น โมเดลในเครื่อง หน้าจอ Windows ที่ใช้งานอยู่ DirectML หรือเครือข่าย
-
-### Manual beta release / ออกรุ่น beta
-
-After pushing the workflow, open **GitHub → Actions → Create beta release → Run workflow** and choose the branch. The workflow checks existing Git tags and releases, runs tests, builds a versioned ZIP, creates an annotated tag, and prepares a **draft prerelease**. Review and publish the draft from GitHub Releases when ready. The selected version appears in **Settings → General**, Windows executable properties, and the ZIP filename.
-
-หลัง push workflow แล้ว ให้เปิด **GitHub → Actions → Create beta release → Run workflow** และเลือก branch ระบบจะตรวจ tag และ release เดิม รันทดสอบ สร้าง ZIP พร้อมเวอร์ชัน สร้าง tag และเตรียม **draft prerelease** จากนั้นตรวจและกดเผยแพร่เองใน GitHub Releases เวอร์ชันจะแสดงใน **Settings → General**, properties ของไฟล์โปรแกรม และชื่อ ZIP
-
-With no matching beta tags or releases, the first version is `v0.1.0-beta`; subsequent runs increment the patch number (`v0.1.1-beta`, `v0.1.2-beta`, and so on). Existing versions are never overwritten: for example, if `v0.2.9-beta` remains, the next version will be `v0.2.10-beta`. Remove old tags **and releases yourself** before running if you intend to restart at `v0.1.0-beta`.
-
-เมื่อไม่มี beta tag หรือ release ที่ตรงรูปแบบ รุ่นแรกจะเป็น `v0.1.0-beta` และครั้งถัดไปเพิ่มเลข patch เป็น `v0.1.1-beta`, `v0.1.2-beta` ตามลำดับ ระบบจะไม่เขียนทับรุ่นเดิม เช่น หากยังมี `v0.2.9-beta` รุ่นถัดไปจะเป็น `v0.2.10-beta` หากต้องการเริ่ม `v0.1.0-beta` ใหม่ ให้ลบ tag **และ release** เก่าด้วยตัวเองก่อนรัน workflow
-
-The workflow requires permission to write repository contents. It records the release version in the executable at build time using `KTRANSLATOR_BUILD_VERSION`; it does not modify or commit `Cargo.toml`. A normal local build uses the version in `Cargo.toml`. If draft creation fails after the tag was pushed, the tag and workflow artifact may already exist; inspect them before retrying.
-
-workflow ต้องมีสิทธิ์เขียน repository โดยส่งเวอร์ชันเข้า build ผ่าน `KTRANSLATOR_BUILD_VERSION` และไม่แก้หรือ commit `Cargo.toml` การ build ในเครื่องตามปกติใช้เวอร์ชันจาก `Cargo.toml` หากสร้าง draft ไม่สำเร็จหลัง push tag อาจมี tag และ artifact อยู่แล้ว ควรตรวจก่อนรันซ้ำ
 
 ## Screenshots / ภาพตัวอย่าง
 
