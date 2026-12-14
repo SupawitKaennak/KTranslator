@@ -5,6 +5,7 @@ pub mod application;
 pub mod application_initializer;
 mod application_runtime;
 pub mod application_services;
+mod blur_background;
 pub mod components;
 mod font_loader_setup;
 pub(crate) mod graphics_backend;

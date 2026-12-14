@@ -112,6 +112,8 @@ pub enum InpaintMode {
     AutoSample,
     /// Color-based text masking followed by Hayai inpainting.
     Adaptive,
+    /// Blur the captured background behind the translated text.
+    Blur,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

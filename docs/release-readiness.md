@@ -43,7 +43,7 @@ and the exact binary/model versions before publishing a release.
 - [ ] Complete the missing crate, font, native binary, model, and service terms review.
 - [ ] Verify the exact SCOWL constituents and required notices for the bundled English dictionary.
 - [ ] Verify the Word Ninja model's data and upstream code provenance and terms.
-- [ ] Provide corresponding source and build instructions for the exact GPL release; the workflow sets `KTRANSLATOR_BUILD_VERSION` during the build.
+- [ ] Provide corresponding source and build instructions for the exact GPL release, including any `KTRANSLATOR_BUILD_VERSION` override used during the build.
 - [ ] Record authoritative model download hashes and verify the exact files before release.
 - [ ] Test the portable ZIP on a clean Windows installation without Rust or the
       developer's model/config folders. Install the applicable

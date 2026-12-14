@@ -1,4 +1,4 @@
-name: KTranslator Windows CI
+name: KTranslator Windows Version.
 
 on:
   push:
@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   windows:
-    name: Build and test KTranslator
+    name: Build and test
     runs-on: windows-2025
     env:
       CARGO_INCREMENTAL: 0
@@ -22,24 +26,17 @@ jobs:
         run: rustc --version
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Check beta version selection
-        shell: pwsh
-        run: ./tests/beta_version.ps1
       - name: Fetch locked dependencies
         run: cargo fetch --locked
+      - name: Test packaging
+        run: cargo test --locked -p xtask
       - name: Run automated tests
         run: cargo test --locked -- --quiet
-      - name: Check portable packaging
-        shell: pwsh
-        run: ./tests/package_windows.ps1
       - name: Remove debug build before release build
         run: cargo clean
-      - name: Build release
-        run: cargo build --release --locked
       - name: Create portable package
-        shell: pwsh
-        run: ./scripts/package-windows.ps1 -SkipBuild
-      - name: Upload test artifact
+        run: cargo dist
+      - name: Upload Windows build artifact
         uses: actions/upload-artifact@v7
         with:
           path: dist/KTranslator-*-win-x64.zip

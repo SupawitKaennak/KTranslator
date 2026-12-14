@@ -1,7 +1,12 @@
 [package]
 name = "ktranslator"
-version = "0.1.0"
+version = "0.1.0-beta"
 edition = "2024"
+
+[workspace]
+members = ["xtask"]
+default-members = ["."]
+resolver = "2"
 
 [dependencies]
 anyhow = "1"

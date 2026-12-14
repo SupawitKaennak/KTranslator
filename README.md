@@ -18,7 +18,7 @@ A Windows screen translator that captures a selected region, recognizes text wit
 - **แปลพื้นที่บนหน้าจอ:** เลือกพื้นที่จากเกม มังงะ เอกสาร หรือโปรแกรมอื่น แล้วแสดงคำแปลทับภาพหรืออ่านใน Popup
 - **เลือก OCR ตามการใช้งาน:** รองรับ Windows OCR, Built-in PaddleOCR และ MangaOCR โดยตั้งค่าแยกสำหรับโหมด Game, Manga และ Document
 - **ปรับแต่ง overlay:** ตั้งค่าขนาด สี ขอบตัวอักษร การจัดแนว และตำแหน่งคำแปล พร้อมการจัดรูปภาษาไทย
-- **ลบข้อความต้นฉบับ:** เลือกสีพื้นเอง ใช้สีจากภาพ หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
+- **พื้นหลังคำแปล:** เลือกสีพื้นเอง ใช้สีจากภาพ เบลอพื้นหลัง หรือใช้ Adaptive Inpaint ร่วมกับ Hayai และ Classic
 - **เลือกบริการแปล:** รองรับ Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, OpenAI-compatible API, Ollama และ LM Studio
 - **ปรับประสิทธิภาพ:** เลือกวิธีจับภาพ GDI, DXGI หรือ Windows Graphics Capture และเลือก CPU, DirectML, CUDA หรือ TensorRT ตามอุปกรณ์ที่รองรับ
 - **กราฟิกหน้าต่างและ overlay:** เลือก Auto, Vulkan, DirectX 12 หรือ OpenGL ใน Performance Tuning และเปิดโปรแกรมใหม่เพื่อใช้ค่า หากไม่พบอุปกรณ์ที่รองรับตัวเลือก โปรแกรมจะเลือก backend ที่รองรับแทน
@@ -57,6 +57,8 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 
 ### Adaptive Inpaint
 
+ใน **Display Settings** เลือก **Blur Background** เพื่อเบลอภาพล่าสุดบริเวณคำแปลโดยไม่ต้องดาวน์โหลดโมเดล ข้อความเดิมอาจยังเห็นเป็นเงาจาง ๆ หากยังไม่มีภาพ พื้นจะโปร่งใสชั่วคราว
+
 เลือก **Adaptive Inpaint (Hayai + Classic)** ใน **Display Settings** และกด **Download Hayai** หากยังไม่มีโมเดล โปรแกรมใช้ mask จากสีของข้อความ แสดงผลซ่อมแบบเร็วเมื่อพื้นเหมาะสม และใช้ Hayai ซ่อมพื้นที่ที่รองรับ
 
 คุณภาพขึ้นอยู่กับ OCR, mask และภาพต้นฉบับ โดยข้อความอาจเหลือบางส่วนหรือเส้นภาพใกล้เคียงอาจได้รับผลกระทบได้ หน้า Display Settings แสดงสถานะ ข้อผิดพลาด และปุ่ม **Retry inpainting**
@@ -76,7 +78,7 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 - **Screen regions:** Capture text from games, manga, documents, and other applications; read translations in an overlay or popup.
 - **OCR engines:** Choose Windows OCR, Built-in PaddleOCR, or MangaOCR independently for Game, Manga, and Document modes.
 - **Customizable overlay:** Adjust text size, color, outline, alignment, and placement, with Thai text layout support.
-- **Text removal:** Choose a manual background color, sample the surrounding image, or use Adaptive Inpaint with Hayai and Classic.
+- **Translation backgrounds:** Choose a manual color, sample the image, blur the background, or use Adaptive Inpaint with Hayai and Classic.
 - **Translation providers:** Use Google Translate, Gemini, Groq, Claude, DeepSeek, DeepL, Azure OpenAI, an OpenAI-compatible API, Ollama, or LM Studio.
 - **Capture and acceleration:** Select GDI, DXGI, or Windows Graphics Capture, and use CPU, DirectML, CUDA, or TensorRT when supported by your system.
 - **Window and overlay graphics:** Choose Auto, Vulkan, DirectX 12, or OpenGL in Performance Tuning and restart the app. If the selected backend has no compatible adapter, a compatible backend is selected instead.
@@ -115,6 +117,8 @@ Use **Delete** or select multiple entries and choose **Delete selected** to disc
 
 ### Adaptive Inpaint
 
+In **Display Settings**, select **Blur Background** to blur the latest captured image behind translations without downloading a model. Original text may remain faintly visible; the background remains transparent until a frame is available.
+
 Select **Adaptive Inpaint (Hayai + Classic)** in **Display Settings**, then use **Download Hayai** if the model is missing. The application builds a color-based text mask, provides a fast repair on suitable backgrounds, and uses Hayai for supported regions.
 
 Results depend on OCR, masks, and the source image. Some original text may remain, or nearby artwork may be affected. Display Settings shows progress and errors and provides **Retry inpainting**.
@@ -149,16 +153,16 @@ The Hayai model file is `models/hayai/hayai-inpaint-nano.onnx`.
 - `src/adapters/`: capture, OCR, translation provider, and inpainting implementations.
 - `src/infrastructure/`: settings and history persistence, model downloads, and OS services.
 - `src/user_interface/`: application windows, overlay rendering, and user controls.
-- `tests/`, `scripts/`, and `docs/`: test fixtures, build tooling, and release review notes.
+- `tests/`, `xtask/`, and `docs/`: test fixtures, build tooling, and release review notes.
 
 The application connects these pieces at startup; the core workflow receives services through interfaces. การเชื่อมต่อส่วนต่าง ๆ ทำที่จุดเริ่มต้นโปรแกรม โดย workflow ใน core รับบริการผ่าน interface
 
 <a id="build"></a>
 ## Build from source / สร้างจากซอร์ส
 
-Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. Packaging also requires PowerShell 7 (`pwsh`). Run the commands below from the repository root. The first build may require internet access to download dependencies and ONNX Runtime.
+Install Rust with the Windows MSVC toolchain and the MSVC C++ build tools. Run the commands below from the repository root. The first build may require internet access to download dependencies and ONNX Runtime.
 
-ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools สำหรับสร้าง ZIP ต้องมี PowerShell 7 (`pwsh`) รันคำสั่งต่อไปนี้จากโฟลเดอร์โปรเจกต์ การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
+ติดตั้ง Rust พร้อม Windows MSVC toolchain และ MSVC C++ build tools แล้วรันคำสั่งต่อไปนี้จากโฟลเดอร์โปรเจกต์ การ build ครั้งแรกอาจต้องใช้อินเทอร์เน็ตเพื่อดาวน์โหลด dependencies และ ONNX Runtime
 
 Build a debug executable / สร้างโปรแกรมสำหรับพัฒนา:
 
@@ -179,43 +183,38 @@ Executable / ไฟล์โปรแกรม: `target/release/ktranslator.exe`
 Create a portable Windows package (builds release first) / สร้าง ZIP แบบ portable (build release ให้อัตโนมัติ):
 
 ~~~powershell
-cargo fetch --locked
-pwsh -File scripts/package-windows.ps1
+cargo dist
 ~~~
 
-The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `-Version` for each package. Run `cargo fetch --locked` first if the locked dependencies have not been fetched, including when using `-SkipBuild`.
+The default ZIP name uses the version in `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip`. The examples below are alternatives; choose an unused `--version` for each package. Missing locked dependencies are fetched if needed.
 
-ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `-Version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน และรัน `cargo fetch --locked` ก่อนหากยังไม่ได้ดาวน์โหลด dependencies แม้จะใช้ `-SkipBuild` ก็ตาม
+ชื่อ ZIP เริ่มต้นใช้เวอร์ชันจาก `Cargo.toml`: `dist/KTranslator-<version>-win-x64.zip` ตัวอย่างต่อไปนี้เป็นทางเลือก ให้เลือก `--version` ที่ยังไม่มีไฟล์ ZIP ชื่อเดียวกัน ระบบจะดาวน์โหลด dependencies ที่ขาดเมื่อจำเป็น
 
-`-Version` changes the ZIP filename only; it does not change the version embedded in an existing executable. The beta release workflow sets both to the same version.
+`--version` changes the ZIP filename only; it does not change the version embedded in the executable.
 
-`-Version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้ ส่วน workflow ออก beta จะตั้งทั้งสองค่าให้ตรงกัน
+`--version` เปลี่ยนเฉพาะชื่อไฟล์ ZIP ไม่ได้เปลี่ยนเวอร์ชันใน executable ที่ build ไว้
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -Version "0.1.0-test"
+cargo dist --version "0.1.0-test"
 ~~~
 
-To package an existing release build without rebuilding, use `-SkipBuild`. Rebuild first if the code has changed; otherwise the ZIP contains the old executable:
+To package an existing release build without rebuilding, use `--skip-build`. Rebuild first if the code has changed; otherwise the ZIP contains the old executable:
 
-ถ้า build release ไว้แล้วและต้องการแพ็กอย่างเดียว ใช้ `-SkipBuild` หากแก้โค้ดหลัง build ต้อง build ใหม่ก่อน ไม่เช่นนั้น ZIP จะมีโปรแกรมเวอร์ชันเก่า:
+ถ้า build release ไว้แล้วและต้องการแพ็กอย่างเดียว ใช้ `--skip-build` หากแก้โค้ดหลัง build ต้อง build ใหม่ก่อน ไม่เช่นนั้น ZIP จะมีโปรแกรมเวอร์ชันเก่า:
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -SkipBuild -Version "0.1.0-test"
+cargo dist --skip-build --version "0.1.0-test"
 ~~~
 
-`-SourceDirectory` and `-OutputDirectory` can override the defaults `target/release` and `dist` / สามารถใช้ `-SourceDirectory` และ `-OutputDirectory` เพื่อเปลี่ยนโฟลเดอร์ต้นทางและปลายทางได้:
+`--source-directory` and `--output-directory` can override the defaults `target/release` and `dist` / สามารถใช้ `--source-directory` และ `--output-directory` เพื่อเปลี่ยนโฟลเดอร์ต้นทางและปลายทางได้:
 
 ~~~powershell
-pwsh -File scripts/package-windows.ps1 -SkipBuild -SourceDirectory "target/release" -OutputDirectory "dist-test" -Version "0.1.0-test"
+cargo dist --skip-build --source-directory "target/release" --output-directory "dist-test" --version "0.1.0-test"
 ~~~
 
 The ZIP in `dist/` contains the executable, runtime DLLs, fonts, dependency inventory and checksums. Models, personal settings, translation history, logs and API keys are excluded. It may require the Microsoft Visual C++ Redistributable and compatible GPU drivers on the target PC. The script refuses to replace an existing ZIP.
 
-GitHub Actions uploads this ZIP directly as the workflow artifact. Its artifact name is the versioned ZIP filename, and extracting it once opens the `KTranslator` folder.
-
 ไฟล์ ZIP ใน `dist/` ประกอบด้วยโปรแกรม DLL ฟอนต์ รายการ dependencies และ checksum โดยไม่รวมโมเดล การตั้งค่า ประวัติ log หรือ API key เครื่องปลายทางอาจต้องติดตั้ง Microsoft Visual C++ Redistributable และไดรเวอร์ GPU ที่รองรับ สคริปต์จะไม่เขียนทับ ZIP ที่มีอยู่
-
-GitHub Actions อัปโหลด ZIP นี้เป็น artifact โดยตรง ชื่อ artifact จะตรงกับชื่อไฟล์ ZIP ที่มีเวอร์ชัน และแตกไฟล์ครั้งเดียวจะได้โฟลเดอร์ `KTranslator`
 
 When settings cannot be read, the application preserves the damaged file and attempts to restore the previous backup, notifying the user. A preserved legacy file may contain sensitive information; keep it private. See the [release review checklist](docs/release-readiness.md) before distribution.
 
@@ -225,26 +224,12 @@ Run the regular tests / รันชุดทดสอบทั่วไป:
 
 ~~~powershell
 cargo test --locked
-pwsh -File tests/package_windows.ps1
+cargo test --locked -p xtask
 ~~~
 
 Additional ignored tests have individual requirements such as local models, an interactive Windows desktop, DirectML, or network access.
 
 การทดสอบที่กำหนดเป็น ignored มีข้อกำหนดแตกต่างกัน เช่น โมเดลในเครื่อง หน้าจอ Windows ที่ใช้งานอยู่ DirectML หรือเครือข่าย
-
-### Manual beta release / ออกรุ่น beta
-
-After pushing the workflow, open **GitHub → Actions → Create beta release → Run workflow** and choose the branch. The workflow checks existing Git tags and releases, runs tests, builds a versioned ZIP, creates an annotated tag, and prepares a **draft prerelease**. Review and publish the draft from GitHub Releases when ready. The selected version appears in **Settings → General**, Windows executable properties, and the ZIP filename.
-
-หลัง push workflow แล้ว ให้เปิด **GitHub → Actions → Create beta release → Run workflow** และเลือก branch ระบบจะตรวจ tag และ release เดิม รันทดสอบ สร้าง ZIP พร้อมเวอร์ชัน สร้าง tag และเตรียม **draft prerelease** จากนั้นตรวจและกดเผยแพร่เองใน GitHub Releases เวอร์ชันจะแสดงใน **Settings → General**, properties ของไฟล์โปรแกรม และชื่อ ZIP
-
-With no matching beta tags or releases, the first version is `v0.1.0-beta`; subsequent runs increment the patch number (`v0.1.1-beta`, `v0.1.2-beta`, and so on). Existing versions are never overwritten: for example, if `v0.2.9-beta` remains, the next version will be `v0.2.10-beta`. Remove old tags **and releases yourself** before running if you intend to restart at `v0.1.0-beta`.
-
-เมื่อไม่มี beta tag หรือ release ที่ตรงรูปแบบ รุ่นแรกจะเป็น `v0.1.0-beta` และครั้งถัดไปเพิ่มเลข patch เป็น `v0.1.1-beta`, `v0.1.2-beta` ตามลำดับ ระบบจะไม่เขียนทับรุ่นเดิม เช่น หากยังมี `v0.2.9-beta` รุ่นถัดไปจะเป็น `v0.2.10-beta` หากต้องการเริ่ม `v0.1.0-beta` ใหม่ ให้ลบ tag **และ release** เก่าด้วยตัวเองก่อนรัน workflow
-
-The workflow requires permission to write repository contents. It records the release version in the executable at build time using `KTRANSLATOR_BUILD_VERSION`; it does not modify or commit `Cargo.toml`. A normal local build uses the version in `Cargo.toml`. If draft creation fails after the tag was pushed, the tag and workflow artifact may already exist; inspect them before retrying.
-
-workflow ต้องมีสิทธิ์เขียน repository โดยส่งเวอร์ชันเข้า build ผ่าน `KTRANSLATOR_BUILD_VERSION` และไม่แก้หรือ commit `Cargo.toml` การ build ในเครื่องตามปกติใช้เวอร์ชันจาก `Cargo.toml` หากสร้าง draft ไม่สำเร็จหลัง push tag อาจมี tag และ artifact อยู่แล้ว ควรตรวจก่อนรันซ้ำ
 
 ## Screenshots / ภาพตัวอย่าง
 
