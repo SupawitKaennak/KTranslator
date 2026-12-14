@@ -1,6 +1,5 @@
 mod licenses;
 mod package;
-mod version;
 
 use anyhow::{Context, Result, bail};
 use flate2 as _; // Select the pure-Rust compression backend used by zip.
@@ -44,25 +43,7 @@ fn run() -> Result<()> {
             }
             package::create(&root(), &options)?;
         }
-        Some("release-version") => {
-            if args.next().is_some() {
-                bail!("release-version does not accept arguments");
-            }
-            let tags = command_output(Command::new("git").args(["tag", "--list", "v*-beta"]))?;
-            let repo = env::var("GITHUB_REPOSITORY").context("GITHUB_REPOSITORY is required")?;
-            let releases = command_output(Command::new("gh").args([
-                "api",
-                "--paginate",
-                &format!("repos/{repo}/releases?per_page=100"),
-                "--jq",
-                ".[].tag_name",
-            ]))?;
-            println!(
-                "{}",
-                version::next_beta(tags.lines().chain(releases.lines()))?
-            );
-        }
-        _ => bail!("Usage: cargo dist [options] or cargo release-version"),
+        _ => bail!("Usage: cargo dist [options]"),
     }
     Ok(())
 }

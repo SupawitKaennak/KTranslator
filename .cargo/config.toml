@@ -4,4 +4,3 @@ rustflags = ["-C", "target-feature=-crt-static"]
 
 [alias]
 dist = "run --locked --package xtask -- dist"
-release-version = "run --locked --package xtask -- release-version"

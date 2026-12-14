@@ -1,4 +1,4 @@
-name: KTranslator Windows CI
+name: KTranslator Windows Version.
 
 on:
   push:
@@ -14,7 +14,7 @@ defaults:
 
 jobs:
   windows:
-    name: Build and test KTranslator
+    name: Build and test
     runs-on: windows-2025
     env:
       CARGO_INCREMENTAL: 0
@@ -28,7 +28,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Fetch locked dependencies
         run: cargo fetch --locked
-      - name: Test packaging and beta version selection
+      - name: Test packaging
         run: cargo test --locked -p xtask
       - name: Run automated tests
         run: cargo test --locked -- --quiet
@@ -36,7 +36,7 @@ jobs:
         run: cargo clean
       - name: Create portable package
         run: cargo dist
-      - name: Upload test artifact
+      - name: Upload Windows build artifact
         uses: actions/upload-artifact@v7
         with:
           path: dist/KTranslator-*-win-x64.zip
