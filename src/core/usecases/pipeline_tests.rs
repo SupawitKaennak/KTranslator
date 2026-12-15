@@ -138,6 +138,7 @@ fn reviewed_history_replaces_matching_block_without_calling_translator() {
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 100,
+        force_retranslate: false,
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms: 0,
@@ -170,11 +171,30 @@ fn reviewed_history_replaces_matching_block_without_calling_translator() {
         .lock()
         .review(&entry, "reviewed translation", true)
         .unwrap();
-    let result = TranslationPipeline::execute_slot(build_context()).unwrap();
+    let cached_context = build_context();
+    let frame_cache = cached_context.cache_arc.clone();
+    let text_cache = cached_context.text_cache_arc.clone();
+    let block_cache = cached_context.block_cache_arc.clone();
+    let result = TranslationPipeline::execute_slot(cached_context).unwrap();
     assert!(
         matches!(result, BgResult::Done { translated, .. } if translated == "reviewed translation")
     );
     assert_eq!(translator.calls.load(Ordering::SeqCst), 1);
+
+    // A cache clear must force a new provider call, even when another region
+    // has repopulated the caches and an approved history entry still exists.
+    let mut forced_context = build_context();
+    forced_context.cache_arc = frame_cache;
+    forced_context.text_cache_arc = text_cache;
+    forced_context.block_cache_arc = block_cache;
+    forced_context.force_retranslate = true;
+    let result = TranslationPipeline::execute_slot(forced_context).unwrap();
+    assert!(matches!(result, BgResult::Done { translated, .. } if translated == "machine result"));
+    assert_eq!(translator.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        history.lock().approved("en", "th", source_text).as_deref(),
+        Some("reviewed translation")
+    );
 }
 
 #[test]
@@ -225,6 +245,7 @@ fn rate_limited_ocr_correction_does_not_send_a_second_request() {
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 100,
+        force_retranslate: false,
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms: 0,
@@ -307,6 +328,7 @@ fn zero_delay_publishes_ocr_before_the_translation_finishes() {
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 100,
+        force_retranslate: false,
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms,
@@ -401,6 +423,7 @@ fn manga_pipeline_translates_dialogue_as_separate_blocks_with_smart_merge_on() {
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 100,
+        force_retranslate: false,
         smart_merge: true,
         manga_layout: true,
         debounce_timeout_ms: 0,
@@ -497,6 +520,7 @@ fn manga_pipeline_with_merge_off_sends_each_ocr_line_separately() {
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 100,
+        force_retranslate: false,
         smart_merge: false,
         manga_layout: true,
         debounce_timeout_ms: 0,
@@ -602,6 +626,7 @@ fn text_cache_and_block_cache_preserve_exact_new_ocr_positions() {
         text_cache_arc: text_cache_arc.clone(),
         block_cache_arc: block_cache_arc.clone(),
         max_cache_entries: 1000,
+        force_retranslate: false,
         smart_merge: true,
         manga_layout: false,
         debounce_timeout_ms: 0,
@@ -727,6 +752,7 @@ fn auto_detect_source_language_forwards_detected_lang_to_translator_and_result()
         text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
         block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
         max_cache_entries: 1000,
+        force_retranslate: false,
         smart_merge: true,
         manga_layout: false,
         debounce_timeout_ms: 0,

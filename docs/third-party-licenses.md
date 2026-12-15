@@ -98,7 +98,7 @@ Repositories using `main` can change independently of KTranslator.
 | Component | Source and current evidence | Status |
 | --- | --- | --- |
 | Hayai Inpaint Nano | [Pinned model repository](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/tree/85164ed9a23febf7d17ac8a303b89acf78262764) | Model card declares Apache-2.0. Review its cited components and datasets independently. |
-| Manga Bubble YOLO | [Model repository](https://huggingface.co/Kiuyha/Manga-Bubble-YOLO) | Model card declares Apache-2.0; download uses `main`. Review the exact revision and cited datasets. |
+| Manga Bubble YOLO (YOLO26n / YOLO26s) | [Model repository](https://huggingface.co/Kiuyha/Manga-Bubble-YOLO) | Model card declares Apache-2.0; Nano download uses `main`, while Small is pinned to `fb64650`. Review the exact revisions and cited datasets. |
 | Manga-OCR ONNX, tokenizer and configuration | [ONNX conversion](https://huggingface.co/l0wgear/manga-ocr-2025-onnx) | Conversion page did not declare a license at review. Its upstream [Manga-OCR](https://huggingface.co/kha-white/manga-ocr-base) and [2025 model](https://huggingface.co/jzhang533/manga-ocr-base-2025) list Apache-2.0, but that does not establish terms for every conversion artifact. |
 | Manga109 YOLO | [Model repository](https://huggingface.co/deepghs/manga109_yolo) | No model license declaration was identified; exact model rights remain unresolved. |
 | PP-OCRv6 detection, recognition and dictionary | [oar-ocr v0.7.0 release](https://github.com/GreatV/oar-ocr/releases/tag/v0.7.0) | The [model documentation](https://github.com/GreatV/oar-ocr/blob/main/docs/models.md) identifies PaddleOCR upstream models. Confirm the license and provenance of each distributed ONNX conversion and dictionary. |

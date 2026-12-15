@@ -34,6 +34,7 @@ impl OcrAdapterFactory {
                         settings.perf.vram_limit_mb,
                         settings.perf.worker_threads,
                     )
+                    .with_page_tiling(settings.paddle_page_tiling)
                 }) {
                     Ok(engine) => (Arc::new(engine), None),
                     Err(_) => {

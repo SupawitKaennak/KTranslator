@@ -235,6 +235,18 @@ impl App {
         caches.block_translation = Arc::new(Mutex::new(indexmap::IndexMap::new()));
     }
 
+    fn clear_cache_and_force_retranslate(
+        model: &mut AppModel,
+        slots_runtime: &mut [SlotRuntimeState],
+        caches: &mut crate::user_interface::application_services::AppCaches,
+    ) {
+        Self::reset_slots_and_caches(model, slots_runtime, caches);
+        for runtime in slots_runtime {
+            runtime.force_retranslate = true;
+            runtime.retranslation_started = false;
+        }
+    }
+
     pub(super) fn force_reprocess_all_slots(&mut self) {
         let mut model = self.model.lock();
         Self::reset_slots_and_caches(&mut model, &mut self.slots_runtime, &mut self.caches);
@@ -254,7 +266,8 @@ impl App {
             || updated.perf.worker_threads != self.settings.perf.worker_threads;
         let rebuild_ocr = current_engine_type != old_engine_type
             || onnx_config_changed
-            || updated.ppocr_model != self.settings.ppocr_model;
+            || updated.ppocr_model != self.settings.ppocr_model
+            || updated.paddle_page_tiling != self.settings.paddle_page_tiling;
         let rebuild_capture = updated.capture_method != self.settings.capture_method;
         let capture_visibility_changed =
             updated.hide_from_capture != self.settings.hide_from_capture;
@@ -269,7 +282,8 @@ impl App {
         let realtime_changed = updated.realtime != self.settings.realtime;
         let txt_proc_changed = updated.txt_proc != self.settings.txt_proc;
         let img_proc_changed = updated.img_proc != self.settings.img_proc;
-        let text_detector_changed = updated.text_detector != self.settings.text_detector;
+        let text_detector_changed = updated.text_detector != self.settings.text_detector
+            || updated.bubble_yolo_model != self.settings.bubble_yolo_model;
         let ocr_mode_changed = updated.ocr_mode != self.settings.ocr_mode;
         let smart_merge_changed = updated.smart_merge != self.settings.smart_merge
             || updated.manga_smart_merge != self.settings.manga_smart_merge;
@@ -877,7 +891,7 @@ impl eframe::App for App {
                             .on_hover_text(i18n.clear_cache_desc)
                             .clicked()
                         {
-                            Self::reset_slots_and_caches(
+                            Self::clear_cache_and_force_retranslate(
                                 &mut model,
                                 &mut self.slots_runtime,
                                 &mut self.caches,
@@ -1195,10 +1209,11 @@ mod tests {
             block_translation: Arc::new(Mutex::new(indexmap::IndexMap::new())),
         };
         let old_cache = caches.block_translation.clone();
-        App::reset_slots_and_caches(&mut model, &mut runtime, &mut caches);
+        App::clear_cache_and_force_retranslate(&mut model, &mut runtime, &mut caches);
         assert_eq!(model.slots[0].language_version, 1);
         assert!(model.slots[0].last_translation.is_empty());
         assert!(runtime[0].busy);
+        assert!(runtime[0].force_retranslate);
         old_cache
             .lock()
             .insert((42, None, "en".into()), "old".into());

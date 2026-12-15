@@ -79,12 +79,13 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
     }
 
     let coordinator = BackgroundCoordinator::new(
-        Arc::new(|perf| {
+        Arc::new(|settings| {
             Arc::new(
                 crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector::new(
-                    perf.gpu_backend,
-                    perf.vram_limit_mb,
-                    perf.worker_threads,
+                    settings.perf.gpu_backend,
+                    settings.perf.vram_limit_mb,
+                    settings.perf.worker_threads,
+                    settings.bubble_yolo_model,
                 ),
             )
         }),

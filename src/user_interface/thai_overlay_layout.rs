@@ -32,17 +32,28 @@ fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e)
 }
 
-/// Expand SARA AM for egui's one-character-per-glyph layout. This is used
+/// Normalize SARA AM for egui's one-character-per-glyph layout. This is used
 /// only for display; the stored translation is not modified.
 pub(super) fn display_text(text: &str) -> String {
     let mut out = Vec::with_capacity(text.chars().count());
-    for ch in text.chars() {
-        if ch == '\u{0e33}' {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let decomposed = ch == '\u{0e4d}' && chars.peek() == Some(&'\u{0e32}');
+        if ch == '\u{0e33}' || decomposed {
+            if decomposed {
+                chars.next();
+            }
             let mut insert = out.len();
             while insert > 0 && matches!(out[insert - 1] as u32, 0x0e48..=0x0e4c) {
                 insert -= 1;
             }
             out.insert(insert, '\u{0e4d}');
+            while chars
+                .peek()
+                .is_some_and(|ch| matches!(*ch as u32, 0x0e48..=0x0e4c))
+            {
+                out.push(chars.next().unwrap());
+            }
             out.push('\u{0e32}');
         } else {
             out.push(ch);
@@ -241,6 +252,19 @@ mod tests {
     #[test]
     fn sara_am_reorders_only_the_display_copy() {
         assert_eq!(display_text("น้ำ กำ"), "น\u{0e4d}้\u{0e32} ก\u{0e4d}\u{0e32}");
+    }
+
+    #[test]
+    fn sara_am_encodings_and_misordered_tone_render_identically() {
+        let expected = display_text("น้ำมัน");
+        for input in [
+            "น\u{0e49}\u{0e4d}\u{0e32}มัน",
+            "นำ\u{0e49}มัน",
+            "น\u{0e4d}\u{0e32}\u{0e49}มัน",
+        ] {
+            assert_eq!(display_text(input), expected, "input: {input:?}");
+        }
+        assert_eq!(display_text("น\u{0e49}\u{0e4d}"), "น\u{0e49}\u{0e4d}");
     }
 
     #[test]

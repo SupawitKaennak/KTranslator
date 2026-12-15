@@ -92,6 +92,6 @@ pub struct DownloadManager {
 pub enum ModelDownloadRequest {
     MangaOcr,
     Paddle(PpocrModelSuite),
-    BubbleYolo,
+    BubbleYolo(crate::core::settings::BubbleYoloModel),
     Inpaint,
 }

@@ -152,6 +152,22 @@ pub enum TextDetectorMode {
     YoloBubble,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BubbleYoloModel {
+    #[default]
+    Nano,
+    Small,
+}
+
+impl BubbleYoloModel {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::Nano => "yolo26n.onnx",
+            Self::Small => "yolo26s.onnx",
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for TextDetectorMode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
@@ -168,7 +184,7 @@ impl<'de> Deserialize<'de> for TextDetectorMode {
 
 #[cfg(test)]
 mod detector_mode_tests {
-    use super::TextDetectorMode;
+    use super::{BubbleYoloModel, TextDetectorMode};
 
     #[test]
     fn old_detector_settings_migrate_without_losing_other_settings() {
@@ -176,8 +192,20 @@ mod detector_mode_tests {
             serde_json::from_str(r#"{"text_detector":"CraftRegion","dark_mode":false}"#).unwrap();
         assert_eq!(craft.text_detector, TextDetectorMode::None);
         assert!(!craft.dark_mode);
+        assert_eq!(craft.bubble_yolo_model, BubbleYoloModel::Nano);
         let hybrid: TextDetectorMode = serde_json::from_str(r#""YoloFullPageHybrid""#).unwrap();
         assert_eq!(hybrid, TextDetectorMode::YoloBubble);
+    }
+
+    #[test]
+    fn yolo_model_selection_round_trips() {
+        let settings = crate::core::settings::Settings {
+            bubble_yolo_model: BubbleYoloModel::Small,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let decoded: crate::core::settings::Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.bubble_yolo_model, BubbleYoloModel::Small);
     }
 }
 

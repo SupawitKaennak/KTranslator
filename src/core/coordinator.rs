@@ -20,20 +20,15 @@ pub struct BackgroundCoordinator {
     in_flight: Arc<std::sync::atomic::AtomicUsize>,
     pool: Mutex<threadpool::ThreadPool>,
     yolo_bubble: Arc<Mutex<Option<Arc<dyn BubbleDetector>>>>,
-    detector_factory: Arc<
-        dyn Fn(&crate::core::settings::PerformanceSettings) -> Arc<dyn BubbleDetector>
-            + Send
-            + Sync,
-    >,
+    detector_factory:
+        Arc<dyn Fn(&crate::core::settings::Settings) -> Arc<dyn BubbleDetector> + Send + Sync>,
     history: Arc<dyn TranslationHistory>,
 }
 
 impl BackgroundCoordinator {
     pub fn new(
         detector_factory: Arc<
-            dyn Fn(&crate::core::settings::PerformanceSettings) -> Arc<dyn BubbleDetector>
-                + Send
-                + Sync,
+            dyn Fn(&crate::core::settings::Settings) -> Arc<dyn BubbleDetector> + Send + Sync,
         >,
         history: Arc<dyn TranslationHistory>,
     ) -> Self {
@@ -93,7 +88,7 @@ impl BackgroundCoordinator {
             if settings.text_detector == crate::core::settings::TextDetectorMode::YoloBubble {
                 let mut guard = self.yolo_bubble.lock();
                 if guard.is_none() {
-                    *guard = Some((self.detector_factory)(&settings.perf));
+                    *guard = Some((self.detector_factory)(settings));
                 }
                 guard.clone()
             } else {
@@ -195,6 +190,7 @@ impl BackgroundCoordinator {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             slots_runtime[i].active_task = Some(task_id);
             slots_runtime[i].processing = false;
+            slots_runtime[i].retranslation_started = false;
             {
                 let mut m = model_arc.lock();
                 if let Some(s) = m.slots.get_mut(i) {
@@ -224,6 +220,7 @@ impl BackgroundCoordinator {
                     text_cache_arc: text_translation_cache.clone(),
                     block_cache_arc: block_translation_cache.clone(),
                     max_cache_entries: settings.perf.max_cache_entries,
+                    force_retranslate: slots_runtime[i].force_retranslate,
                     smart_merge: settings.smart_merge_enabled(),
                     manga_layout: settings.ocr_mode == crate::core::settings::OcrMode::Manga,
                     debounce_timeout_ms: settings.realtime.debounce_timeout_ms,

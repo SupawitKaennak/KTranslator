@@ -415,6 +415,9 @@ impl ResultDispatcher {
                     runtime.persistent_trans_lines.lock().clear();
                 }
             } else {
+                if runtime.retranslation_started && !translated.trim().is_empty() {
+                    runtime.force_retranslate = false;
+                }
                 // ── Debounce Check (Typewriter effect) ──
                 if new_ocr == runtime.last_stable_ocr_text.trim() {
                     runtime.identical_frames_count =
@@ -648,6 +651,9 @@ impl ResultDispatcher {
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             runtime.status = phase.label().to_string();
+            if phase == WorkerPhase::Translating {
+                runtime.retranslation_started = true;
+            }
             if phase.shows_processing() {
                 runtime.processing = true;
             }
@@ -827,6 +833,7 @@ mod tests {
         runtime[0].busy = true;
         runtime[0].active_task = Some(7);
         runtime[0].active_version = Some(2);
+        runtime[0].force_retranslate = true;
         let (tx, rx) = mpsc::channel();
         let tx = WorkerSender::new(tx, 7);
         let errors = ErrorHandler::new();
@@ -859,6 +866,12 @@ mod tests {
         assert!(runtime[0].busy);
         assert_eq!(runtime[0].active_task, Some(7));
 
+        tx.send(BgResult::StatusUpdate {
+            slot_idx: 0,
+            language_version: 2,
+            phase: WorkerPhase::Translating,
+        })
+        .unwrap();
         tx.send(BgResult::Done {
             slot_idx: 0,
             language_version: 2,
@@ -878,6 +891,30 @@ mod tests {
         assert_eq!(m.slots[0].last_ocr_text, "new");
         assert_eq!(m.slots[0].last_translation, "new translation");
         assert!(!runtime[0].busy);
+        assert!(!runtime[0].force_retranslate);
+    }
+
+    #[test]
+    fn forced_retranslation_waits_for_a_provider_call() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].force_retranslate = true;
+        ResultDispatcher::handle_done(
+            &model,
+            &mut runtime,
+            &ErrorHandler::new(),
+            &Settings::default(),
+            0,
+            0,
+            "123".into(),
+            "123".into(),
+            42,
+            vec![],
+            vec![],
+            vec![],
+            None,
+        );
+        assert!(runtime[0].force_retranslate);
     }
 
     #[test]
@@ -888,6 +925,7 @@ mod tests {
         runtime[0].busy = true;
         runtime[0].active_version = Some(1);
         runtime[0].active_task = Some(1);
+        runtime[0].force_retranslate = true;
         runtime[0].status = "Scanning Text...".into();
         let (tx, rx) = mpsc::channel();
         let tx = WorkerSender::tracked(tx, 1, runtime[0].diagnostics.clone());
@@ -902,6 +940,7 @@ mod tests {
         .unwrap();
         ResultDispatcher::process_results(&rx, &model, &mut runtime, &errors, &Settings::default());
         assert!(!runtime[0].busy);
+        assert!(runtime[0].force_retranslate);
         assert_eq!(runtime[0].status, "Idle");
         assert_eq!(runtime[0].error_streak, 0);
         let diagnostic = runtime[0].diagnostics.lock().snapshot();

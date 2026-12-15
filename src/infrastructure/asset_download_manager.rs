@@ -89,6 +89,19 @@ pub const BUBBLE_YOLO_MODEL: ModelAsset<'static> = ModelAsset {
     path: "models/bubble-yolo/yolo26n.onnx",
 };
 
+pub const BUBBLE_YOLO_SMALL_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "YOLO Bubble Detector Small (Manga-Bubble-YOLO)",
+    url: "https://huggingface.co/Kiuyha/Manga-Bubble-YOLO/resolve/fb64650/onnx/yolo26s.onnx",
+    path: "models/bubble-yolo/yolo26s.onnx",
+};
+
+fn bubble_yolo_asset(model: crate::core::settings::BubbleYoloModel) -> ModelAsset<'static> {
+    match model {
+        crate::core::settings::BubbleYoloModel::Nano => BUBBLE_YOLO_MODEL,
+        crate::core::settings::BubbleYoloModel::Small => BUBBLE_YOLO_SMALL_MODEL,
+    }
+}
+
 pub const HAYAI_NANO_MODEL: ModelAsset<'static> = ModelAsset {
     name: "Hayai Inpaint Nano",
     url: "https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/resolve/85164ed9a23febf7d17ac8a303b89acf78262764/hayai_inpaint_nano_512.onnx",
@@ -205,8 +218,8 @@ pub fn check_model_exists(asset: &ModelAsset<'_>, min_bytes: u64) -> bool {
     false
 }
 
-pub fn check_bubble_yolo_exists() -> bool {
-    check_model_exists(&BUBBLE_YOLO_MODEL, 5 * 1024 * 1024)
+pub fn check_bubble_yolo_exists(model: crate::core::settings::BubbleYoloModel) -> bool {
+    check_model_exists(&bubble_yolo_asset(model), 5 * 1024 * 1024)
 }
 
 pub use crate::core::types::DownloadProgress;
@@ -432,8 +445,9 @@ async fn download_ppocr_models_at(
 pub async fn download_bubble_yolo_model(
     progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
     force: bool,
+    model: crate::core::settings::BubbleYoloModel,
 ) -> Result<()> {
-    download_asset_list(&[BUBBLE_YOLO_MODEL], &progress_tx, force, None).await?;
+    download_asset_list(&[bubble_yolo_asset(model)], &progress_tx, force, None).await?;
 
     let _ = progress_tx.send(DownloadProgress {
         current_file: "Bubble YOLO model downloaded successfully!".to_string(),
@@ -448,6 +462,19 @@ pub async fn download_bubble_yolo_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bubble_models_download_to_distinct_matching_paths() {
+        for model in [
+            crate::core::settings::BubbleYoloModel::Nano,
+            crate::core::settings::BubbleYoloModel::Small,
+        ] {
+            let asset = bubble_yolo_asset(model);
+            assert!(asset.path.ends_with(model.file_name()));
+            assert!(asset.url.ends_with(model.file_name()));
+        }
+        assert_ne!(BUBBLE_YOLO_MODEL.path, BUBBLE_YOLO_SMALL_MODEL.path);
+    }
 
     #[test]
     fn migrates_hayai_to_new_folder_without_removing_previous_file() {

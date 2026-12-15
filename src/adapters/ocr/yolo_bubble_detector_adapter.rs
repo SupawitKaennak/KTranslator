@@ -1,4 +1,4 @@
-use crate::infrastructure::settings::GpuBackend;
+use crate::infrastructure::settings::{BubbleYoloModel, GpuBackend};
 use anyhow::Result;
 use image::DynamicImage;
 use ndarray::Array4;
@@ -17,15 +17,22 @@ pub struct YoloBubbleDetector {
     gpu_backend: GpuBackend,
     vram_limit_mb: u32,
     worker_threads: usize,
+    model: BubbleYoloModel,
 }
 
 impl YoloBubbleDetector {
-    pub fn new(gpu_backend: GpuBackend, vram_limit_mb: u32, worker_threads: usize) -> Self {
+    pub fn new(
+        gpu_backend: GpuBackend,
+        vram_limit_mb: u32,
+        worker_threads: usize,
+        model: BubbleYoloModel,
+    ) -> Self {
         Self {
             session: Arc::new(Mutex::new(None)),
             gpu_backend,
             vram_limit_mb,
             worker_threads,
+            model,
         }
     }
 
@@ -35,11 +42,12 @@ impl YoloBubbleDetector {
             return Ok(());
         }
 
-        let mut resolved_path = PathBuf::from("models/bubble-yolo/yolo26n.onnx");
+        let relative_path = PathBuf::from("models/bubble-yolo").join(self.model.file_name());
+        let mut resolved_path = relative_path.clone();
         if !resolved_path.exists() {
             if let Ok(exe_path) = std::env::current_exe() {
                 if let Some(exe_dir) = exe_path.parent() {
-                    let exe_relative = exe_dir.join("models/bubble-yolo/yolo26n.onnx");
+                    let exe_relative = exe_dir.join(&relative_path);
                     if exe_relative.exists() {
                         resolved_path = exe_relative;
                     }
@@ -283,6 +291,158 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires KTRANSLATOR_OCR_FIXTURE and the Nano and Small ONNX models in target"]
+    fn compare_nano_and_small_on_reported_page() {
+        use crate::core::ports::{BubbleDetector, FrameRgba};
+        let path =
+            std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        let image = image::open(path).unwrap().to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let points = if frame.width == 825 && frame.height == 1311 {
+            [
+                (445.0, 375.0),
+                (610.0, 380.0),
+                (410.0, 645.0),
+                (690.0, 1005.0),
+                (285.0, 1240.0),
+                (465.0, 1240.0),
+            ]
+        } else {
+            [
+                (530.0, 413.0),
+                (155.0, 675.0),
+                (340.0, 952.0),
+                (220.0, 1054.0),
+                (835.0, 935.0),
+                (750.0, 1055.0),
+            ]
+        };
+        for (path, model) in [
+            ("target/yolo-validation.onnx", BubbleYoloModel::Nano),
+            ("target/yolo26s-validation.onnx", BubbleYoloModel::Small),
+        ] {
+            let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
+                path,
+                GpuBackend::Cpu,
+                0,
+                4,
+            )
+            .unwrap();
+            let detector = YoloBubbleDetector {
+                session: Arc::new(Mutex::new(Some(session))),
+                gpu_backend: GpuBackend::Cpu,
+                vram_limit_mb: 0,
+                worker_threads: 4,
+                model,
+            };
+            let _ = detector.detect(&frame).unwrap();
+            let mut elapsed = Vec::new();
+            let mut boxes = Vec::new();
+            for _ in 0..3 {
+                let start = std::time::Instant::now();
+                boxes = detector.detect(&frame).unwrap();
+                elapsed.push(start.elapsed());
+            }
+            elapsed.sort();
+            eprintln!("model={path} median={:?} boxes={}", elapsed[1], boxes.len());
+            for (index, &(x, y)) in points.iter().enumerate() {
+                eprintln!(
+                    "  region {index}: {}",
+                    boxes
+                        .iter()
+                        .any(|b| b.x1 <= x && b.x2 >= x && b.y1 <= y && b.y2 >= y)
+                );
+            }
+            for b in &boxes {
+                eprintln!("  [{:.0},{:.0},{:.0},{:.0}]", b.x1, b.y1, b.x2, b.y2);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires KTRANSLATOR_OCR_FIXTURE, YOLO models and local PaddleOCR models"]
+    fn compare_nano_and_small_page_ocr() {
+        use crate::core::ports::{FrameRgba, OcrEngine};
+        use crate::core::settings::{ImageProcessingSettings, PpocrModelSuite, TextDetectorMode};
+        let path =
+            std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        let image = image::open(path).unwrap().to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let engine: Arc<dyn OcrEngine> = Arc::new(
+            super::super::builtin_paddle_ocr_adapter::BuiltinPaddleOcr::new(
+                "target/ocr-model-check/models".into(),
+                PpocrModelSuite::CnEnMobile,
+                GpuBackend::Cpu,
+                0,
+                4,
+            ),
+        );
+        let settings = ImageProcessingSettings {
+            resize_scale: 2.0,
+            ..Default::default()
+        };
+        for (path, model) in [
+            ("target/yolo-validation.onnx", BubbleYoloModel::Nano),
+            ("target/yolo26s-validation.onnx", BubbleYoloModel::Small),
+        ] {
+            let session = super::super::onnx_inference_engine::OnnxEngine::create_session(
+                path,
+                GpuBackend::Cpu,
+                0,
+                4,
+            )
+            .unwrap();
+            let detector = YoloBubbleDetector {
+                session: Arc::new(Mutex::new(Some(session))),
+                gpu_backend: GpuBackend::Cpu,
+                vram_limit_mb: 0,
+                worker_threads: 4,
+                model,
+            };
+            let start = std::time::Instant::now();
+            let (groups, boxes, _) = crate::core::usecases::pipeline_ocr::perform_ocr(
+                &frame,
+                &engine,
+                None,
+                Some(&detector),
+                TextDetectorMode::YoloBubble,
+                &settings,
+                false,
+            )
+            .unwrap();
+            eprintln!(
+                "model={model:?} time={:?} boxes={} groups={}",
+                start.elapsed(),
+                boxes.len(),
+                groups.len()
+            );
+            for group in &groups {
+                eprintln!(
+                    "  {:?}",
+                    group
+                        .iter()
+                        .map(|line| line.text.as_str())
+                        .collect::<Vec<_>>()
+                );
+            }
+            assert!(
+                groups
+                    .iter()
+                    .flatten()
+                    .any(|line| line.text.to_uppercase().contains("PRINCE"))
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "requires synthetic page and installed YOLO/Paddle models"]
     fn synthetic_page_preserves_text_in_each_detected_region() {
         use crate::core::ports::{FrameRgba, OcrEngine};
@@ -301,6 +461,7 @@ mod tests {
             gpu_backend: GpuBackend::Cpu,
             vram_limit_mb: 0,
             worker_threads: 2,
+            model: BubbleYoloModel::Nano,
         });
         let image = image::open("tests/fixtures/ocr-layout-synthetic.png")
             .unwrap()
@@ -368,6 +529,7 @@ mod tests {
             gpu_backend: GpuBackend::Cpu,
             vram_limit_mb: 0,
             worker_threads: 2,
+            model: BubbleYoloModel::Nano,
         };
         let image = DynamicImage::new_rgb8(640, 360);
         assert!(detector.detect_bubbles(&image).is_ok());
@@ -401,6 +563,7 @@ mod tests {
             gpu_backend: GpuBackend::Cpu,
             vram_limit_mb: 0,
             worker_threads: 2,
+            model: BubbleYoloModel::Nano,
         });
         let image = image::open("tests/fixtures/ocr-bubbles-japanese.png")
             .unwrap()
