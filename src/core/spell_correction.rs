@@ -33,6 +33,68 @@ static SYMSPELL_ENGINE: LazyLock<SymSpell<AsciiStringStrategy>> = LazyLock::new(
     engine
 });
 
+type Engine = SymSpell<AsciiStringStrategy>;
+pub const KAGGLE_DICTIONARY: &str = "@builtin/kaggle-english";
+const KAGGLE_DATA: &str = include_str!("../../data/kaggle-english-word-frequency.csv");
+static KAGGLE_ENGINE: LazyLock<(Engine, usize)> = LazyLock::new(|| {
+    parse_frequency_dictionary(std::io::Cursor::new(KAGGLE_DATA))
+        .expect("embedded Kaggle frequency dictionary must be valid")
+});
+
+pub fn prepare_kaggle_dictionary() -> usize {
+    KAGGLE_ENGINE.1
+}
+fn parse_frequency_dictionary(reader: impl BufRead) -> anyhow::Result<(Engine, usize)> {
+    use anyhow::{Context, bail};
+    let mut engine = Engine::default();
+    let mut count = 0usize;
+    for (index, line) in reader.lines().enumerate() {
+        let line = line.context("Cannot read frequency dictionary as UTF-8")?;
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = if line.contains(',') {
+            line.split(',')
+                .map(|s| s.trim().trim_matches('"'))
+                .collect()
+        } else {
+            line.split_whitespace().collect()
+        };
+        if index == 0
+            && fields
+                .first()
+                .is_some_and(|s| s.eq_ignore_ascii_case("word"))
+        {
+            continue;
+        }
+        if fields.len() != 2 {
+            bail!("Invalid word/count at line {}", index + 1);
+        }
+        let word = fields[0];
+        let frequency = fields[1].parse::<i64>().context("Invalid word frequency")?;
+        // AsciiStringStrategy only supports ASCII. Ignore entries that cannot
+        // safely participate in English spell correction.
+        if frequency > 0
+            && word.len() <= 45
+            && word.bytes().all(|b| b.is_ascii_alphabetic())
+            && !word.is_empty()
+        {
+            engine.load_dictionary_line(
+                &format!("{} {}", word.to_ascii_lowercase(), frequency),
+                0,
+                1,
+                " ",
+            );
+            count += 1;
+        }
+    }
+    if count == 0 {
+        bail!("No usable English words found");
+    }
+    Ok((engine, count))
+}
+
 /// Returns `true` if the line is predominantly Latin-script (English).
 /// We skip spell correction for CJK, Thai, Arabic, and other non-Latin scripts.
 fn is_predominantly_latin(text: &str) -> bool {
@@ -65,7 +127,12 @@ fn is_predominantly_latin(text: &str) -> bool {
 /// - Missing spaces (`whatdoyouthink` → `what do you think`)
 ///
 /// For non-English text, returns the input unchanged.
+#[cfg(test)]
 pub fn correct_line(line: &str) -> String {
+    correct_line_with_dictionary(line, "")
+}
+
+pub fn correct_line_with_dictionary(line: &str, path: &str) -> String {
     let trimmed = line.trim();
     if trimmed.is_empty() || !is_predominantly_latin(trimmed) {
         return line.to_string();
@@ -80,7 +147,12 @@ pub fn correct_line(line: &str) -> String {
     // SymSpell works on lowercase; we lowercase the input for correction
     let lower_input = trimmed.to_lowercase();
 
-    let suggestions = SYMSPELL_ENGINE.lookup_compound(&lower_input, 2);
+    let engine = if path == KAGGLE_DICTIONARY {
+        &KAGGLE_ENGINE.0
+    } else {
+        &SYMSPELL_ENGINE
+    };
+    let suggestions = engine.lookup_compound(&lower_input, 2);
 
     if let Some(best) = suggestions.first() {
         let corrected = &best.term;
@@ -104,6 +176,32 @@ pub fn correct_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "initializing the full dictionary takes significant time"]
+    fn load_kaggle_dataset() {
+        let count = prepare_kaggle_dictionary();
+        assert!(count > 300_000, "loaded {count} words");
+        assert_eq!(
+            correct_line_with_dictionary("helllo world", KAGGLE_DICTIONARY),
+            "hello world"
+        );
+        eprintln!("loaded {count} English words");
+    }
+
+    #[test]
+    fn legacy_external_path_uses_builtin_dictionary() {
+        assert_eq!(
+            correct_line_with_dictionary("I am goig to schoool", "C:/old-dictionary.csv"),
+            correct_line("I am goig to schoool")
+        );
+    }
+
+    #[test]
+    fn reject_invalid_frequency_data() {
+        let data = b"word,count\nhello,not-a-number";
+        assert!(parse_frequency_dictionary(std::io::Cursor::new(data)).is_err());
+    }
 
     #[test]
     fn test_correct_simple_typo() {

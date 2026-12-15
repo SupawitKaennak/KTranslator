@@ -41,6 +41,8 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
+ใน **Text Cleaning** เลือกพจนานุกรมสำหรับ SymSpell ได้ทั้งชุดเดิมและชุด Kaggle การเลือกพจนานุกรม Kaggle อาจใช้เวลาโหลดครั้งแรก และการแก้คำผิดอาจเปลี่ยนชื่อเฉพาะหรือคำที่อ่านถูกแล้วได้ ปิด Spell Correction ได้เมื่อไม่ต้องการใช้งาน ส่วน Wordninja ใช้พจนานุกรมของตัวเอง
+
 หากเพิ่มค่า minimum text length โปรแกรมอาจกรองคำสั้นก่อนรวมบรรทัด เช่น `WHY` ตรวจคำเตือนในหน้า Text Cleaning และลดค่าเมื่อคำสั้นหาย
 
 ใน **Display Settings** เปิด **Auto-fit font size** และ **Keep source text position** เพื่อจัดคำแปลใกล้ตำแหน่งที่ OCR ตรวจพบ หากคำแปลยาวเกินพื้นที่ อาจแสดงไม่ครบใน overlay; สามารถดูคำแปลเต็มใน Popup ได้
@@ -100,6 +102,8 @@ Change the interface language in **Settings → General → UI Language**. Thai,
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
 
 Enable **Smart Text Grouping** in **Text Cleaning** to combine related OCR lines before translation, or disable it to translate lines individually. Text Layout Analysis Heuristics controls merging distances when grouping is enabled.
+
+In **Text Cleaning**, SymSpell can use the original dictionary or the Kaggle dictionary. The Kaggle dictionary takes time to load on first use. Corrections can alter proper names or correct words, so disable Spell Correction when it is unsuitable. Wordninja uses its own dictionary.
 
 A higher minimum text length can filter short OCR lines such as `WHY` before grouping. Check the warning in Text Cleaning and lower the value if short words disappear.
 

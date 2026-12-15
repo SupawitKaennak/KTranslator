@@ -36,6 +36,7 @@ pub struct TextProcessingSettings {
     pub enable_wordninja: bool,
     pub enable_ocr_merge: bool,
     pub enable_spell_correction: bool,
+    pub spell_dictionary_path: String,
 
     pub jp_merge_vertical: bool,
     pub jp_kana_normalization: bool,
@@ -68,6 +69,7 @@ impl Default for TextProcessingSettings {
             enable_wordninja: false,
             enable_ocr_merge: false,
             enable_spell_correction: false,
+            spell_dictionary_path: String::new(),
 
             jp_merge_vertical: false,
             jp_kana_normalization: false,
