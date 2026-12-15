@@ -1,6 +1,98 @@
 use crate::infrastructure::settings::{OcrMode, Settings, TextDetectorMode};
 use eframe::egui;
 
+#[derive(Default)]
+struct KaggleLoadState {
+    busy: bool,
+    loaded_count: Option<usize>,
+    message: Option<String>,
+}
+
+fn render_frequency_dictionary(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    i18n: &crate::user_interface::i18n::I18n,
+) {
+    use std::sync::Arc;
+    let id = egui::Id::new("kaggle_dictionary_load");
+    let state = ui.ctx().data_mut(|data| {
+        data.get_temp::<Arc<parking_lot::Mutex<KaggleLoadState>>>(id)
+            .unwrap_or_else(|| {
+                let state = Arc::new(parking_lot::Mutex::new(KaggleLoadState::default()));
+                data.insert_temp(id, state.clone());
+                state
+            })
+    });
+    {
+        let mut state = state.lock();
+        if let Some(count) = state.loaded_count.take() {
+            state.busy = false;
+            settings.txt_proc.spell_dictionary_path =
+                crate::core::spell_correction::KAGGLE_DICTIONARY.to_owned();
+            state.message = Some(format!(
+                "{} {count}",
+                i18n.tr("English entries loaded:", "จำนวนคำภาษาอังกฤษที่โหลด:")
+            ));
+        }
+    }
+    ui.indent("frequency_dictionary", |ui| {
+        let path = &settings.txt_proc.spell_dictionary_path;
+        let kaggle = crate::core::spell_correction::KAGGLE_DICTIONARY;
+        let selected = if path == kaggle { 1 } else { 0 };
+        let mut choice = selected;
+        ui.horizontal(|ui| {
+            ui.label(i18n.tr("Dictionary", "พจนานุกรม"));
+            ui.add_enabled_ui(!state.lock().busy, |ui| {
+                egui::ComboBox::from_id_salt("symspell_dictionary")
+                    .selected_text(match choice {
+                        0 => i18n.tr("Built-in English (82K)", "ภาษาอังกฤษในโปรแกรม (82K)"),
+                        1 => i18n.tr("Kaggle English (333K)", "ภาษาอังกฤษ Kaggle (333K)"),
+                        _ => unreachable!(),
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut choice,
+                            0,
+                            i18n.tr("Built-in English (82K)", "ภาษาอังกฤษในโปรแกรม (82K)"),
+                        );
+                        ui.selectable_value(
+                            &mut choice,
+                            1,
+                            i18n.tr("Kaggle English (333K)", "ภาษาอังกฤษ Kaggle (333K)"),
+                        );
+                    });
+            });
+        });
+        if choice == 0 && selected != 0 {
+            settings.txt_proc.spell_dictionary_path.clear();
+            state.lock().message = None;
+        }
+        if choice == 1 && selected != 1 {
+            let state = state.clone();
+            let ctx = ui.ctx().clone();
+            state.lock().busy = true;
+            std::thread::spawn(move || {
+                let count = crate::core::spell_correction::prepare_kaggle_dictionary();
+                state.lock().loaded_count = Some(count);
+                ctx.request_repaint();
+            });
+        }
+        ui.horizontal(|ui| {
+            let busy = state.lock().busy;
+            if busy {
+                ui.spinner();
+            }
+        });
+        if let Some(message) = &state.lock().message {
+            ui.label(message);
+        }
+        ui.small(i18n.tr(
+            "English SymSpell only. Wordninja uses its own dictionary.",
+            "ใช้กับ SymSpell ภาษาอังกฤษ ส่วน Wordninja ใช้พจนานุกรมของตัวเอง",
+        ));
+    });
+}
+
 fn render_layout_sliders(
     ui: &mut egui::Ui,
     layout: &mut crate::infrastructure::settings::TextLayoutSettings,
@@ -70,6 +162,7 @@ pub fn render_tab_text_processing(
         &mut settings.txt_proc.enable_spell_correction,
         i18n.txt_spell_correction,
     );
+    render_frequency_dictionary(ui, settings, i18n);
 
     ui.add_space(12.0);
     ui.separator();

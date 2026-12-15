@@ -54,6 +54,16 @@ not been established, so the complete upstream attribution and applicable
 terms **remain to be verified**; the SymSpell repository's MIT license alone
 must not be treated as resolving those data rights. See the linked SCOWL README.
 
+## Kaggle English word frequency data
+
+`data/kaggle-english-word-frequency.csv` is embedded in the executable. It is
+the `unigram_freq.csv` file from Rachel Tatman's [English Word Frequency dataset](https://www.kaggle.com/datasets/rtatman/english-word-frequency),
+which describes counts derived from the Google Web Trillion Word Corpus.
+Its SHA-256 is `91beb1a99fd8b0c38f0c4e6f6dd61219a8b8dd40806a73000a0219cdfc1811b1`.
+The dataset description identifies an MIT license for the generation code.
+The terms for redistribution of the frequency data itself have not been
+independently established and should be checked before distributing a build.
+
 ## Word Ninja embedded word list
 
 The `wordninja` 0.1.0 Rust crate embeds `wordninja_words.txt` in the binary and
