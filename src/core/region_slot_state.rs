@@ -139,6 +139,10 @@ pub struct SlotRuntimeState {
     pub active_task: Option<u64>,
     /// True if the slot is currently waiting for an AI response
     pub processing: bool,
+    /// Bypass cached and reviewed translations until this region has been translated again.
+    pub force_retranslate: bool,
+    /// Whether the current task reached the translation provider.
+    pub retranslation_started: bool,
     /// Human-readable status shown in the UI
     pub status: String,
     /// Last auto-detected source language tag when slot.source_lang is None
@@ -189,6 +193,8 @@ impl SlotRuntimeState {
             active_version: None,
             active_task: None,
             processing: false,
+            force_retranslate: false,
+            retranslation_started: false,
             status: "Idle".to_string(),
             last_detected_source_lang: None,
             last_hash: 0,

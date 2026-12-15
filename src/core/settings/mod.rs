@@ -26,6 +26,7 @@ pub struct Settings {
     // Legacy field — engine is now selected per-mode (game/manga/document_ocr_engine)
     pub ocr_engine: OcrEngineType,
     pub ppocr_model: PpocrModelSuite,
+    pub paddle_page_tiling: bool,
     #[serde(skip_serializing)]
     pub gemini_api_key: String,
     pub gemini_model: String,
@@ -81,6 +82,7 @@ pub struct Settings {
     pub use_yolo_bubble: bool,
     pub show_yolo_debug_borders: bool,
     pub text_detector: TextDetectorMode,
+    pub bubble_yolo_model: BubbleYoloModel,
 
     pub ui_language: UiLanguage,
     pub hide_from_capture: bool,
@@ -110,6 +112,7 @@ impl Default for Settings {
             document_ocr_engine: OcrEngineType::Windows,
             ocr_engine: OcrEngineType::Windows,
             ppocr_model: PpocrModelSuite::CnEnMobile,
+            paddle_page_tiling: false,
             gemini_api_key: String::new(),
             gemini_model: "gemini-2.0-flash".to_string(),
             groq_api_key: String::new(),
@@ -155,6 +158,7 @@ impl Default for Settings {
             use_yolo_bubble: false,
             show_yolo_debug_borders: false,
             text_detector: TextDetectorMode::None,
+            bubble_yolo_model: BubbleYoloModel::default(),
             ui_language: UiLanguage::System,
             hide_from_capture: true,
             capture_method: CaptureMethod::default(),

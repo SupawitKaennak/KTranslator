@@ -183,6 +183,13 @@ pub fn render_tab_ocr(
         });
 
         ui.label(egui::RichText::new(i18n.ppocr_suite_hint).small().weak());
+        ui.checkbox(
+            &mut settings.paddle_page_tiling,
+            i18n.tr("Detailed page OCR (slower)", "OCR หน้าภาพละเอียด (ช้าลง)"),
+        ).on_hover_text(i18n.tr(
+            "Split large upscaled images into overlapping parts for PaddleOCR. Uses more time and memory; small images stay unchanged.",
+            "แบ่งภาพขยายขนาดใหญ่เป็นส่วนซ้อนกันเพื่อให้ PaddleOCR ตรวจละเอียดขึ้น ใช้เวลาและหน่วยความจำเพิ่ม ภาพขนาดเล็กใช้วิธีเดิม",
+        ));
         ui.add_space(6.0);
 
         if download_progress.is_downloading && download_progress.current_file.contains("PP-OCR") {
@@ -309,13 +316,40 @@ pub fn render_tab_ocr(
     });
 
     if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
+        use crate::core::settings::BubbleYoloModel;
+        ui.horizontal(|ui| {
+            ui.label(i18n.tr("YOLO model:", "รุ่น YOLO:"));
+            egui::ComboBox::from_id_salt("bubble_yolo_model")
+                .selected_text(match settings.bubble_yolo_model {
+                    BubbleYoloModel::Nano => "YOLO26n (Nano)",
+                    BubbleYoloModel::Small => "YOLO26s (Small)",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut settings.bubble_yolo_model,
+                        BubbleYoloModel::Nano,
+                        "YOLO26n (Nano)",
+                    );
+                    ui.selectable_value(
+                        &mut settings.bubble_yolo_model,
+                        BubbleYoloModel::Small,
+                        "YOLO26s (Small)",
+                    );
+                });
+        });
+        ui.small(i18n.tr(
+            "Small may detect more text but uses more resources.",
+            "รุ่น Small อาจตรวจพบข้อความมากขึ้น แต่ใช้ทรัพยากรมากกว่า",
+        ));
         if let Some(error) = &download_progress.error {
             ui.colored_label(
                 egui::Color32::from_rgb(255, 100, 100),
                 format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(error)),
             );
         }
-        let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists();
+        let exists = crate::infrastructure::asset_download_manager::check_bubble_yolo_exists(
+            settings.bubble_yolo_model,
+        );
         if !exists {
             ui.add_space(8.0);
             if download_progress.is_downloading && download_progress.current_file.contains("Bubble")
@@ -333,19 +367,28 @@ pub fn render_tab_ocr(
                 ui.horizontal(|ui| {
                     ui.colored_label(
                         egui::Color32::from_rgb(235, 120, 0),
-                        i18n.tr(
-                            "⚠ YOLO Speech Bubble model (yolo26n.onnx) is not installed.",
-                            "⚠ ยังไม่ได้ติดตั้งโมเดล YOLO Speech Bubble (yolo26n.onnx)",
+                        format!(
+                            "{} ({})",
+                            i18n.tr("YOLO model is not installed", "ยังไม่ได้ติดตั้งโมเดล YOLO"),
+                            settings.bubble_yolo_model.file_name()
                         ),
                     );
                     if ui
                         .add_enabled(
                             !download_progress.is_downloading,
-                            egui::Button::new(i18n.tr("Download (6MB)", "ดาวน์โหลด (6 MB)")),
+                            egui::Button::new(match settings.bubble_yolo_model {
+                                BubbleYoloModel::Nano => {
+                                    i18n.tr("Download (6 MB)", "ดาวน์โหลด (6 MB)")
+                                }
+                                BubbleYoloModel::Small => {
+                                    i18n.tr("Download (20 MB)", "ดาวน์โหลด (20 MB)")
+                                }
+                            }),
                         )
                         .clicked()
                     {
-                        let _ = download_trigger_tx.send(ModelDownloadRequest::BubbleYolo);
+                        let _ = download_trigger_tx
+                            .send(ModelDownloadRequest::BubbleYolo(settings.bubble_yolo_model));
                         ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                     }
                 });

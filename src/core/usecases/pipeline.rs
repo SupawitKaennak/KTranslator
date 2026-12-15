@@ -53,6 +53,7 @@ pub struct PipelineContext {
     pub text_cache_arc: Arc<Mutex<TextTranslationCache>>,
     pub block_cache_arc: Arc<Mutex<BlockTranslationCache>>,
     pub max_cache_entries: usize,
+    pub force_retranslate: bool,
 
     pub smart_merge: bool,
     pub manga_layout: bool,
@@ -103,6 +104,7 @@ impl TranslationPipeline {
             text_cache_arc,
             block_cache_arc,
             max_cache_entries,
+            force_retranslate,
             smart_merge,
             manga_layout,
             debounce_timeout_ms,
@@ -202,13 +204,15 @@ impl TranslationPipeline {
             ));
         }
 
-        if let Some(cache_hit) = crate::core::usecases::pipeline_cache::check_cache(
-            &cache_arc,
-            &cache_key,
-            slot_idx,
-            language_version,
-            hash,
-        ) {
+        if !force_retranslate
+            && let Some(cache_hit) = crate::core::usecases::pipeline_cache::check_cache(
+                &cache_arc,
+                &cache_key,
+                slot_idx,
+                language_version,
+                hash,
+            )
+        {
             return Ok(cache_hit);
         }
 
@@ -281,7 +285,7 @@ impl TranslationPipeline {
         // Early text-cache check BEFORE LLM OCR correction.
         // Uses structured block translations mapped onto this frame's freshly detected `block_sizes`
         // so overlay boxes stay aligned with original source text positions.
-        {
+        if !force_retranslate {
             let tc_key = (
                 fnv_hash_str(&ocr_text_base),
                 blocks.len(),
@@ -475,7 +479,7 @@ impl TranslationPipeline {
         }
 
         // --- Second Text-Level Cache Check (Post-Regex / Post-Glossary) ---
-        {
+        if !force_retranslate {
             let text_hash = fnv_hash_str(&ocr_text);
             let tc_key = (
                 text_hash,
@@ -633,7 +637,7 @@ impl TranslationPipeline {
 
         let mut resolved_blocks: Vec<Option<String>> = vec![None; blocks.len()];
         let mut missing_indices: Vec<usize> = Vec::new();
-        if can_use_block_cache {
+        if can_use_block_cache && !force_retranslate {
             // Do not hold the block-cache lock while waiting for a history write.
             let approved = if history_aligned {
                 history.approved(history_lang, target_lang.as_str(), &history_source_lines)

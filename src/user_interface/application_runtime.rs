@@ -62,8 +62,8 @@ impl App {
                         crate::user_interface::application_services::ModelDownloadRequest::Paddle(ppocr_suite) => {
                             crate::infrastructure::asset_download_manager::download_ppocr_models(proxy_tx.clone(), true, ppocr_suite).await
                         }
-                        crate::user_interface::application_services::ModelDownloadRequest::BubbleYolo => {
-                            crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true).await
+                        crate::user_interface::application_services::ModelDownloadRequest::BubbleYolo(model) => {
+                            crate::infrastructure::asset_download_manager::download_bubble_yolo_model(proxy_tx.clone(), true, model).await
                         }
                         crate::user_interface::application_services::ModelDownloadRequest::Inpaint => {
                             crate::infrastructure::asset_download_manager::download_inpaint_model(proxy_tx.clone()).await

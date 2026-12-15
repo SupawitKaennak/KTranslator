@@ -104,40 +104,6 @@ pub fn render_tab_general(
     ui.separator();
     ui.add_space(8.0);
 
-    // ── Realtime Stability ──
-    super::section_header(ui, i18n.beh_stability);
-    ui.label(
-        egui::RichText::new(i18n.realtime_stability_desc)
-            .small()
-            .color(egui::Color32::GRAY),
-    );
-    ui.add_space(6.0);
-
-    let real = &mut settings.realtime;
-    egui::Grid::new("realtime_stability_grid")
-        .num_columns(2)
-        .spacing([20.0, 12.0])
-        .show(ui, |ui| {
-            ui.label(i18n.subtitle_persistence);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut real.subtitle_persistence_ms, 0..=10000)
-                        .step_by(500.0)
-                        .text("ms"),
-                );
-                ui.label(
-                    egui::RichText::new(i18n.subtitle_persistence_hint)
-                        .small()
-                        .color(egui::Color32::GRAY),
-                );
-            });
-            ui.end_row();
-        });
-
-    ui.add_space(16.0);
-    ui.separator();
-    ui.add_space(8.0);
-
     super::section_header(ui, i18n.reset_settings);
     let confirm_id = egui::Id::new("confirm_reset_defaults");
     let mut confirm = ui

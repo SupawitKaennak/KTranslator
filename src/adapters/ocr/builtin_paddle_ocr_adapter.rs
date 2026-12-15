@@ -19,6 +19,7 @@ pub struct BuiltinPaddleOcr {
     gpu_backend: crate::infrastructure::settings::GpuBackend,
     vram_limit_mb: u32,
     worker_threads: usize,
+    page_tiling: bool,
 }
 
 impl BuiltinPaddleOcr {
@@ -37,7 +38,13 @@ impl BuiltinPaddleOcr {
             gpu_backend,
             vram_limit_mb,
             worker_threads,
+            page_tiling: false,
         }
+    }
+
+    pub fn with_page_tiling(mut self, enabled: bool) -> Self {
+        self.page_tiling = enabled;
+        self
     }
 
     fn ensure_pipeline(&self) -> anyhow::Result<()> {
@@ -152,12 +159,12 @@ impl BuiltinPaddleOcr {
             .with_intra_threads(self.worker_threads.max(1))
             .with_execution_providers(execution_providers);
 
-        // PP-OCRv6's recommended thresholds are less aggressive than the
-        // generic OCR defaults. A bounded 1600px detector input also preserves
-        // more small page text than the generic 960px limit.
+        // A lower box threshold retains faint or closely spaced dialogue that
+        // otherwise disappears at page scale. Keep the detector input bounded
+        // so larger captures do not cause unbounded inference cost.
         let detector_config = oar_ocr::domain::tasks::TextDetectionConfig {
             score_threshold: 0.2,
-            box_threshold: 0.45,
+            box_threshold: 0.35,
             unclip_ratio: 1.4,
             max_candidates: 3000,
             limit_side_len: Some(1600),
@@ -197,6 +204,25 @@ impl OcrEngine for BuiltinPaddleOcr {
         frame: FrameRgba,
         _lang_hint: Option<&LanguageTag>,
     ) -> anyhow::Result<Vec<OcrTextLine>> {
+        self.recognize_frame(frame, 1.0)
+    }
+
+    fn recognize_lines_with_scale(
+        &self,
+        frame: FrameRgba,
+        _lang_hint: Option<&LanguageTag>,
+        input_scale: f32,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        Ok((self.recognize_frame(frame, input_scale)?, None))
+    }
+}
+
+impl BuiltinPaddleOcr {
+    fn recognize_frame(
+        &self,
+        frame: FrameRgba,
+        input_scale: f32,
+    ) -> anyhow::Result<Vec<OcrTextLine>> {
         self.ensure_pipeline()?;
 
         let start_time = std::time::Instant::now();
@@ -229,50 +255,90 @@ impl OcrEngine for BuiltinPaddleOcr {
             anyhow::anyhow!("BuiltinPaddleOcr pipeline not initialized".to_string())
         })?;
         let infer_start = std::time::Instant::now();
-        let results = pipeline
-            .predict(vec![rgb_img])
-            .map_err(|e| anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e)))?;
+        let tiles = if self.page_tiling {
+            super::paddle_tiling::plan(frame.width, frame.height, input_scale)
+        } else {
+            super::paddle_tiling::plan(frame.width, frame.height, 1.0)
+        };
+        let mut candidates = Vec::new();
+        let mut rgb_img = Some(rgb_img);
+        for (tile_index, tile) in tiles.iter().copied().enumerate() {
+            let tile_image = if tiles.len() == 1 {
+                rgb_img.take().expect("single OCR tile is read once")
+            } else {
+                image::imageops::crop_imm(
+                    rgb_img.as_ref().expect("OCR page remains available"),
+                    tile.x,
+                    tile.y,
+                    tile.width,
+                    tile.height,
+                )
+                .to_image()
+            };
+            let results = pipeline.predict(vec![tile_image]).map_err(|e| {
+                anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e))
+            })?;
+            for page_result in &results {
+                for region in &page_result.text_regions {
+                    // text is Option<Arc<str>>
+                    let text = match &region.text {
+                        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+                        _ => continue,
+                    };
 
-        let infer_duration = infer_start.elapsed();
-        // Post-processing does not use the model. Let the next region start
-        // inference without waiting for this region's result conversion.
-        drop(guard);
+                    // Preserve the detector's four corners for angled overlay layout.
+                    let bbox = &region.bounding_box;
+                    let min_x = bbox.x_min();
+                    let min_y = bbox.y_min();
+                    let max_x = bbox.x_max();
+                    let max_y = bbox.y_max();
+                    let quad = ordered_text_quad(
+                        &bbox.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+                    );
 
-        let mut out = Vec::new();
-
-        for page_result in &results {
-            for region in &page_result.text_regions {
-                // text is Option<Arc<str>>
-                let text = match &region.text {
-                    Some(t) if !t.trim().is_empty() => t.trim().to_string(),
-                    _ => continue,
-                };
-
-                // Preserve the detector's four corners for angled overlay layout.
-                let bbox = &region.bounding_box;
-                let min_x = bbox.x_min();
-                let min_y = bbox.y_min();
-                let max_x = bbox.x_max();
-                let max_y = bbox.y_max();
-                let quad =
-                    ordered_text_quad(&bbox.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
-
-                out.push(OcrTextLine {
-                    text,
-                    x: min_x,
-                    y: min_y,
-                    w: (max_x - min_x).max(1.0),
-                    h: (max_y - min_y).max(1.0),
-                    quad,
-                    bubble_idx: None,
-                });
+                    let mut line = OcrTextLine {
+                        text,
+                        x: min_x,
+                        y: min_y,
+                        w: (max_x - min_x).max(1.0),
+                        h: (max_y - min_y).max(1.0),
+                        quad,
+                        bubble_idx: None,
+                    };
+                    let edge_margin =
+                        super::paddle_tiling::edge_margin(&line, tile, frame.width, frame.height);
+                    line.remap(1.0, 1.0, tile.x as f32, tile.y as f32);
+                    #[cfg(test)]
+                    if std::env::var_os("KTRANSLATOR_TEST_TILES_DIAG").is_some() {
+                        eprintln!(
+                            "tile={tile_index} x={:.0} y={:.0} w={:.0} h={:.0} margin={edge_margin:.1} score={:?} text={:?}",
+                            line.x / input_scale,
+                            line.y / input_scale,
+                            line.w / input_scale,
+                            line.h / input_scale,
+                            region.confidence,
+                            line.text
+                        );
+                    }
+                    candidates.push(super::paddle_tiling::Candidate {
+                        line,
+                        tile: tile_index,
+                        edge_margin,
+                        confidence: region.confidence.unwrap_or(0.0),
+                    });
+                }
             }
         }
 
+        let infer_duration = infer_start.elapsed();
+        drop(guard);
+        let out = super::paddle_tiling::merge(candidates);
+
         let total_duration = start_time.elapsed();
         tracing::info!(
-            "Built-in PaddleOCR processed frame: {} lines found. [Prep: {:.1}ms, Queue: {:.1}ms, Inference: {:.1}ms, Total: {:.1}ms]",
+            "Built-in PaddleOCR processed frame: {} lines in {} tile(s). [Prep: {:.1}ms, Queue: {:.1}ms, Inference: {:.1}ms, Total: {:.1}ms]",
             out.len(),
+            tiles.len(),
             prep_duration.as_secs_f64() * 1000.0,
             queue_duration.as_secs_f64() * 1000.0,
             infer_duration.as_secs_f64() * 1000.0,
@@ -301,6 +367,151 @@ fn ordered_text_quad(points: &[[f32; 2]]) -> Option<[[f32; 2]; 4]> {
 #[cfg(test)]
 mod model_validation_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]
+    fn compare_tiled_reported_page() {
+        use crate::core::usecases::pipeline_ocr::perform_ocr;
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
+        let path =
+            std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        let image = image::open(path).unwrap().to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        for tiled in [false, true] {
+            let engine: Arc<dyn OcrEngine> = Arc::new(
+                BuiltinPaddleOcr::new(
+                    "target/ocr-model-check/models".into(),
+                    PpocrModelSuite::CnEnMobile,
+                    crate::infrastructure::settings::GpuBackend::Cpu,
+                    0,
+                    4,
+                )
+                .with_page_tiling(tiled),
+            );
+            let settings = ImageProcessingSettings {
+                resize_scale: 4.0,
+                ..Default::default()
+            };
+            let start = std::time::Instant::now();
+            let (groups, _, _) = perform_ocr(
+                &frame,
+                &engine,
+                None,
+                None,
+                TextDetectorMode::None,
+                &settings,
+                false,
+            )
+            .unwrap();
+            let lines: Vec<_> = groups.into_iter().flatten().collect();
+            eprintln!(
+                "tiled={tiled} time={:?} lines={}",
+                start.elapsed(),
+                lines.len()
+            );
+            for line in &lines {
+                eprintln!(
+                    "  x={:.0} y={:.0} w={:.0} h={:.0}: {}",
+                    line.x, line.y, line.w, line.h, line.text
+                );
+            }
+            let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
+                lines,
+                true,
+                false,
+                &Default::default(),
+            );
+            eprintln!(
+                "blocks: {:?}",
+                blocks
+                    .iter()
+                    .map(|b| b.source_text.as_str())
+                    .collect::<Vec<_>>()
+            );
+            assert!(blocks.iter().any(|b| {
+                b.source_text
+                    .to_uppercase()
+                    .contains("YOUR HIGHNESS, CROWN PRINCE ERNEST")
+            }));
+            if tiled {
+                assert!(
+                    !blocks.iter().any(|b| b.source_text.contains("WAT WAT")),
+                    "overlap duplicated text"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]
+    fn reported_page_retains_closely_spaced_dialogue() {
+        use crate::core::usecases::pipeline_ocr::perform_ocr;
+        use crate::infrastructure::settings::{ImageProcessingSettings, TextDetectorMode};
+        let path =
+            std::env::var_os("KTRANSLATOR_OCR_FIXTURE").expect("set KTRANSLATOR_OCR_FIXTURE");
+        let image = image::open(path).unwrap().to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
+            "target/ocr-model-check/models".into(),
+            PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cpu,
+            0,
+            4,
+        ));
+        for scale in [1.0, 4.0] {
+            let settings = ImageProcessingSettings {
+                resize_scale: scale,
+                ..Default::default()
+            };
+            let (groups, _, _) = perform_ocr(
+                &frame,
+                &engine,
+                None,
+                None,
+                TextDetectorMode::None,
+                &settings,
+                false,
+            )
+            .unwrap();
+            let lines: Vec<_> = groups.into_iter().flatten().collect();
+            for expected in ["YOUR", "HIGHNESS", "CROWN", "PRINCE", "ERNEST"] {
+                assert!(
+                    lines.iter().any(|line| line.x < 250.0
+                        && (600.0..750.0).contains(&line.y)
+                        && line.text.to_uppercase().contains(expected)),
+                    "missing {expected} at scale {scale}: {lines:?}"
+                );
+            }
+            let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
+                lines,
+                true,
+                false,
+                &Default::default(),
+            );
+            assert!(
+                blocks.iter().any(|block| block
+                    .source_text
+                    .to_uppercase()
+                    .contains("YOUR HIGHNESS, CROWN PRINCE ERNEST")),
+                "dialogue was split or reordered at scale {scale}: {blocks:?}"
+            );
+            eprintln!(
+                "scale={scale} blocks: {:?}",
+                blocks
+                    .iter()
+                    .map(|b| b.source_text.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
 
     #[test]
     #[ignore = "requires the reported screenshot in KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]
@@ -621,13 +832,16 @@ mod model_validation_tests {
         } else {
             crate::infrastructure::settings::GpuBackend::Cpu
         };
-        let engine: Arc<dyn OcrEngine> = Arc::new(BuiltinPaddleOcr::new(
-            "target/ocr-model-check/models".into(),
-            PpocrModelSuite::CnEnMobile,
-            backend,
-            0,
-            2,
-        ));
+        let engine: Arc<dyn OcrEngine> = Arc::new(
+            BuiltinPaddleOcr::new(
+                "target/ocr-model-check/models".into(),
+                PpocrModelSuite::CnEnMobile,
+                backend,
+                0,
+                2,
+            )
+            .with_page_tiling(true),
+        );
         for scale in [1.0, 4.0] {
             let config = ImageProcessingSettings {
                 grayscale: true,
@@ -660,7 +874,7 @@ mod model_validation_tests {
             assert!(
                 lines
                     .iter()
-                    .any(|line| line.text.to_uppercase().contains("CHANNEL"))
+                    .any(|line| line.text.to_uppercase().contains("OUR CHANNEL"))
             );
             let blocks = crate::core::text_layout_analyzer::build_manga_blocks(
                 lines.into_iter().cloned().collect(),

@@ -363,6 +363,25 @@ pub(crate) fn render_tab_performance(
             });
             ui.end_row();
 
+            ui.label(i18n.beh_stability)
+                .on_hover_text(i18n.realtime_stability_desc);
+            ui.vertical(|ui| {
+                ui.label(i18n.subtitle_persistence);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut settings.realtime.subtitle_persistence_ms, 0..=10000)
+                            .step_by(500.0)
+                            .text("ms"),
+                    );
+                    ui.label(
+                        egui::RichText::new(i18n.subtitle_persistence_hint)
+                            .small()
+                            .color(egui::Color32::GRAY),
+                    );
+                });
+            });
+            ui.end_row();
+
             // ── Cache Management ──
             ui.label(format!("{}:", i18n.perf_cache));
             ui.horizontal(|ui| {
