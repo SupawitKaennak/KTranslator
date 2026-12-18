@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 use crate::core::ports::FrameRgba;
 use crate::infrastructure::settings::ImageProcessingSettings;
 
+const PREVIEW_HEIGHT: f32 = 160.0;
+const PREVIEW_STATUS_HEIGHT: f32 = 20.0;
+
 #[derive(Default)]
 struct PreviewState {
     last_frame: Option<FrameRgba>,
@@ -65,6 +68,16 @@ fn preview_image(frame: FrameRgba, settings: &ImageProcessingSettings) -> Option
     ))
 }
 
+fn preview_image_rect(area: egui::Rect, dimensions: [usize; 2]) -> Option<egui::Rect> {
+    let [w, h] = dimensions;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let source = egui::vec2(w as f32, h as f32);
+    let scale = (area.width() / source.x).min(area.height() / source.y);
+    Some(egui::Rect::from_center_size(area.center(), source * scale))
+}
+
 fn show_preview(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -72,14 +85,12 @@ fn show_preview(
     settings: &ImageProcessingSettings,
     i18n: &crate::user_interface::i18n::I18n,
 ) {
-    if let Err(message) = crate::core::usecases::image_processing_usecase::validate_output_size(
+    let validation_error = crate::core::usecases::image_processing_usecase::validate_output_size(
         frame.width,
         frame.height,
         settings,
-    ) {
-        ui.colored_label(egui::Color32::LIGHT_RED, i18n.error(&message));
-        return;
-    }
+    )
+    .err();
     let id = egui::Id::new("image_processing_preview_state");
     let state = ctx.data_mut(|data| {
         data.get_temp::<Arc<Mutex<PreviewState>>>(id)
@@ -96,7 +107,7 @@ fn show_preview(
             || old.height != frame.height
             || !Arc::ptr_eq(&old.data, &frame.data)
     });
-    if settings_changed || frame_changed {
+    if validation_error.is_none() && (settings_changed || frame_changed) {
         preview.last_frame = Some(frame);
         preview.last_settings = Some(settings.clone());
         preview.pending = true;
@@ -105,7 +116,7 @@ fn show_preview(
         }
     }
     if let Some((completed_settings, image)) = preview.completed.take() {
-        if completed_settings == *settings {
+        if validation_error.is_none() && completed_settings == *settings {
             preview.texture =
                 Some(ctx.load_texture("img_proc_preview", image, egui::TextureOptions::LINEAR));
         }
@@ -114,7 +125,12 @@ fn show_preview(
         .settings_changed
         .map(|at| Duration::from_millis(120).saturating_sub(at.elapsed()))
         .unwrap_or_default();
-    if preview.pending && !preview.running && wait.is_zero() {
+    if validation_error.is_some() {
+        // Re-evaluate the latest frame/settings if the user corrects an invalid size.
+        preview.pending = false;
+        preview.last_frame = None;
+        preview.last_settings = None;
+    } else if preview.pending && !preview.running && wait.is_zero() {
         preview.pending = false;
         preview.running = true;
         let frame = preview.last_frame.as_ref().unwrap().clone();
@@ -136,13 +152,58 @@ fn show_preview(
     } else if preview.pending && !preview.running {
         ctx.request_repaint_after(wait);
     }
-    if let Some(handle) = &preview.texture {
-        ui.add(
-            egui::Image::new(handle).max_width(ui.available_width().min(handle.size()[0] as f32)),
-        );
+    if validation_error.is_none() && preview.running {
+        // The worker wakes the root; this bounded repaint also wakes the open
+        // settings viewport without reopening it after it has been closed.
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
-    if preview.running || preview.pending {
-        ui.label(egui::RichText::new(i18n.tr("Updating preview…", "กำลังอัปเดตภาพตัวอย่าง…")).weak());
+
+    // Keep both the image and status rows the same size while the image,
+    // processing state, or validation result changes.
+    let width = ui.available_width().max(1.0);
+    let (area, _) = ui.allocate_exact_size(egui::vec2(width, PREVIEW_HEIGHT), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(area, 4.0, ui.visuals().faint_bg_color);
+    if validation_error.is_none() {
+        if let Some(handle) = &preview.texture {
+            if let Some(image_rect) = preview_image_rect(area, handle.size()) {
+                ui.painter().image(
+                    handle.id(),
+                    image_rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+    }
+    let (status_area, status_response) = ui.allocate_exact_size(
+        egui::vec2(width, PREVIEW_STATUS_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let status = if let Some(message) = validation_error {
+        Some((i18n.error(&message), egui::Color32::LIGHT_RED, true))
+    } else if preview.running || preview.pending {
+        Some((
+            i18n.tr("Updating preview…", "กำลังอัปเดตภาพตัวอย่าง…")
+                .to_owned(),
+            ui.visuals().weak_text_color(),
+            false,
+        ))
+    } else {
+        None
+    };
+    if let Some((message, color, is_error)) = status {
+        // Drawing does not allocate a conditional widget ID before the controls.
+        ui.painter().with_clip_rect(status_area).text(
+            status_area.left_center(),
+            egui::Align2::LEFT_CENTER,
+            &message,
+            egui::TextStyle::Body.resolve(ui.style()),
+            color,
+        );
+        if is_error {
+            status_response.on_hover_text(message);
+        }
     }
 }
 
@@ -169,32 +230,35 @@ pub fn render_tab_image_processing(
     ));
     ui.add_space(4.0);
 
-    let frame = if let Some(frame) = captured_frame {
-        if frame.width > 0 {
-            ui.label(
-                egui::RichText::new(format!(
+    let (frame, source_label, source_color) =
+        if let Some(frame) = captured_frame.filter(|frame| frame.width > 0 && frame.height > 0) {
+            (
+                frame.clone(),
+                format!(
                     "{} ({}x{})",
                     i18n.tr("Using live captured frame", "ใช้ภาพที่จับจากหน้าจอ"),
                     frame.width,
                     frame.height
-                ))
-                .color(egui::Color32::LIGHT_GREEN),
-            );
-        }
-        frame.clone()
-    } else {
-        ui.label(
-            egui::RichText::new(i18n.tr(
-                "Using placeholder sample text (capture screen to view live frame)",
-                "ใช้ภาพตัวอย่างชั่วคราว (จับภาพหน้าจอเพื่อดูภาพจริง)",
-            ))
-            .color(egui::Color32::LIGHT_YELLOW),
-        );
-        placeholder_frame()
-    };
+                ),
+                egui::Color32::LIGHT_GREEN,
+            )
+        } else {
+            (
+                placeholder_frame(),
+                i18n.tr(
+                    "Using placeholder sample text (capture screen to view live frame)",
+                    "ใช้ภาพตัวอย่างชั่วคราว (จับภาพหน้าจอเพื่อดูภาพจริง)",
+                )
+                .to_owned(),
+                egui::Color32::LIGHT_YELLOW,
+            )
+        };
+    ui.add(egui::Label::new(egui::RichText::new(source_label).color(source_color)).truncate());
     ui.add_space(4.0);
 
-    show_preview(ui, ctx, frame, img_proc, i18n);
+    ui.push_id("image_processing_preview", |ui| {
+        show_preview(ui, ctx, frame, img_proc, i18n);
+    });
     ui.add_space(12.0);
     ui.separator();
     ui.add_space(8.0);
@@ -322,5 +386,154 @@ mod tests {
         )
         .unwrap();
         assert_eq!(image.size, [800, 160]);
+    }
+
+    #[test]
+    fn changing_preview_image_and_status_does_not_move_controls() {
+        let ctx = egui::Context::default();
+        let settings = ImageProcessingSettings::default();
+        let frame = placeholder_frame();
+        let i18n =
+            crate::user_interface::i18n::get_i18n(crate::core::settings::UiLanguage::English);
+        let mut bottoms = Vec::new();
+        for (size, running, invalid) in [
+            (None, true, false),
+            (Some([500, 40]), false, false),
+            (Some([80, 500]), true, false),
+            (Some([500, 40]), false, true),
+        ] {
+            let texture = size.map(|size| {
+                ctx.load_texture(
+                    "test-preview",
+                    egui::ColorImage::new(size, egui::Color32::WHITE),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            let current_frame = if invalid {
+                FrameRgba {
+                    width: 0,
+                    ..frame.clone()
+                }
+            } else {
+                frame.clone()
+            };
+            let state = Arc::new(Mutex::new(PreviewState {
+                last_frame: Some(current_frame.clone()),
+                last_settings: Some(settings.clone()),
+                running,
+                texture,
+                ..Default::default()
+            }));
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::new("image_processing_preview_state"), state)
+            });
+            let mut bottom = 0.0;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_preview(ui, ctx, current_frame.clone(), &settings, i18n);
+                    bottom = ui.next_widget_position().y;
+                });
+            });
+            bottoms.push(bottom);
+        }
+        assert!(
+            bottoms
+                .iter()
+                .all(|bottom| (*bottom - bottoms[0]).abs() < 0.1),
+            "{bottoms:?}"
+        );
+    }
+
+    #[test]
+    fn preview_fits_images_without_changing_their_aspect_ratio() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, PREVIEW_HEIGHT));
+        for size in [[800, 160], [200, 800]] {
+            let image_rect = preview_image_rect(area, size).unwrap();
+            assert!(area.contains_rect(image_rect));
+            let image_ratio = image_rect.width() / image_rect.height();
+            let expected_ratio = size[0] as f32 / size[1] as f32;
+            assert!((image_ratio - expected_ratio).abs() < 0.001);
+        }
+        assert!(preview_image_rect(area, [0, 10]).is_none());
+    }
+
+    #[test]
+    fn controls_remain_clickable_when_preview_status_changes() {
+        let ctx = egui::Context::default();
+        let settings = ImageProcessingSettings::default();
+        let frame = placeholder_frame();
+        let state = Arc::new(Mutex::new(PreviewState {
+            last_frame: Some(frame.clone()),
+            last_settings: Some(settings.clone()),
+            ..Default::default()
+        }));
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("image_processing_preview_state"),
+                state.clone(),
+            )
+        });
+        let i18n =
+            crate::user_interface::i18n::get_i18n(crate::core::settings::UiLanguage::English);
+        let mut checked = false;
+        let mut slider_value = 0.1_f32;
+        let mut frame_ui = |running: bool, events: Vec<egui::Event>| {
+            state.lock().unwrap().running = running;
+            let mut controls = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_preview(ui, ctx, frame.clone(), &settings, i18n);
+                    let checkbox = ui.checkbox(&mut checked, "Grayscale");
+                    let slider =
+                        ui.add(egui::Slider::new(&mut slider_value, 0.0..=1.0).show_value(false));
+                    controls = Some((checkbox, slider));
+                });
+            });
+            controls.unwrap()
+        };
+        let (initial_check, _) = frame_ui(false, vec![]);
+        frame_ui(false, vec![]);
+        let click = initial_check.rect.center();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (pressed_check, _) = frame_ui(
+            true,
+            vec![egui::Event::PointerMoved(click), button(click, true)],
+        );
+        let (released_check, slider) = frame_ui(false, vec![button(click, false)]);
+        assert_eq!(initial_check.id, pressed_check.id);
+        assert_eq!(initial_check.id, released_check.id);
+        let start = egui::pos2(slider.rect.left() + 10.0, slider.rect.center().y);
+        let end = egui::pos2(slider.rect.right() - 4.0, slider.rect.center().y);
+        let (_, pressed_slider) = frame_ui(
+            true,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        let (_, moved_slider) = frame_ui(false, vec![egui::Event::PointerMoved(end)]);
+        let (_, released_slider) = frame_ui(true, vec![button(end, false)]);
+        assert_eq!(slider.id, pressed_slider.id);
+        assert_eq!(slider.id, moved_slider.id);
+        assert_eq!(slider.id, released_slider.id);
+        drop(frame_ui);
+        assert!(
+            checked,
+            "checkbox should accept a click across a preview update"
+        );
+        assert!(
+            slider_value > 0.7,
+            "slider did not follow the drag: {slider_value}"
+        );
     }
 }
