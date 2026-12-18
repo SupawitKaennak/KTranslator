@@ -181,10 +181,7 @@ impl BuiltinPaddleOcr {
         .text_detection_config(detector_config)
         .build()
         .map_err(|e| {
-            anyhow::anyhow!(format!(
-                "Failed to initialize Built-in PaddleOCR pipeline: {}",
-                e
-            ))
+            anyhow::Error::new(e).context("Failed to initialize Built-in PaddleOCR pipeline")
         })?;
 
         *guard = Some(pipeline);
@@ -276,7 +273,7 @@ impl BuiltinPaddleOcr {
                 .to_image()
             };
             let results = pipeline.predict(vec![tile_image]).map_err(|e| {
-                anyhow::anyhow!(format!("Built-in PaddleOCR inference failed: {}", e))
+                anyhow::Error::new(e).context("Built-in PaddleOCR inference failed")
             })?;
             for page_result in &results {
                 for region in &page_result.text_regions {
@@ -367,6 +364,56 @@ fn ordered_text_quad(points: &[[f32; 2]]) -> Option<[[f32; 2]; 4]> {
 #[cfg(test)]
 mod model_validation_tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires installed CUDA, cuDNN, CUDA execution provider, and PaddleOCR models"]
+    fn cuda_provider_runs_paddle_on_text_and_blank_images() {
+        crate::infrastructure::cuda_runtime::prepare_dll_search_path();
+        let models = "target/ocr-model-check/models";
+        let model = format!("{models}/cn_en_mobile/det.onnx");
+        let env = oar_ocr::core::inference::initialize_ort_environment().unwrap();
+        let _strict_session = ort::session::Session::builder(&env)
+            .unwrap()
+            .with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()])
+            .unwrap()
+            .commit_from_file(model)
+            .expect("CUDA execution provider failed to register");
+
+        let engine = BuiltinPaddleOcr::new(
+            models.into(),
+            PpocrModelSuite::CnEnMobile,
+            crate::infrastructure::settings::GpuBackend::Cuda,
+            0,
+            2,
+        );
+        let image = image::open("tests/fixtures/ocr-layout-synthetic.png")
+            .unwrap()
+            .to_rgba8();
+        let frame = FrameRgba {
+            width: image.width(),
+            height: image.height(),
+            data: Arc::new(image.into_raw()),
+        };
+        let lines = engine
+            .recognize_lines(frame, None)
+            .unwrap_or_else(|e| panic!("CUDA OCR failed: {e:#}"));
+        assert!(
+            !lines.is_empty(),
+            "CUDA OCR returned no text for the test image"
+        );
+        let blank = FrameRgba {
+            width: 256,
+            height: 128,
+            data: Arc::new(vec![255; 256 * 128 * 4]),
+        };
+        assert!(
+            engine
+                .recognize_lines(blank, None)
+                .unwrap_or_else(|e| panic!("CUDA OCR failed on blank image: {e:#}"))
+                .is_empty()
+        );
+    }
 
     #[test]
     #[ignore = "requires KTRANSLATOR_OCR_FIXTURE and local PaddleOCR models"]

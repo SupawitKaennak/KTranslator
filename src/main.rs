@@ -13,6 +13,8 @@ fn main() -> eframe::Result<()> {
 
     tracing::info!("KTranslator starting up...");
     #[cfg(windows)]
+    infrastructure::cuda_runtime::prepare_dll_search_path();
+    #[cfg(windows)]
     {
         use windows::Win32::UI::HiDpi::*;
         use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;

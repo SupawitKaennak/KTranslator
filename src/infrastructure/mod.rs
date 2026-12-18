@@ -1,4 +1,6 @@
 pub mod asset_download_manager;
+#[cfg(windows)]
+pub mod cuda_runtime;
 pub mod hardware_detector;
 pub mod history_recorder;
 pub mod history_service;
