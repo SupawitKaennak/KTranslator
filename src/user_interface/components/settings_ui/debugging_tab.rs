@@ -144,6 +144,7 @@ pub fn render_tab_debugging(
                 Some("unchanged") => i18n.tr("Frame unchanged", "ภาพไม่เปลี่ยน"),
                 Some("changing") => i18n.tr("Frame changing", "ภาพกำลังเปลี่ยน"),
                 Some("debounce") => i18n.tr("Waiting for stability", "รอภาพนิ่ง"),
+                Some("text_stability") => i18n.tr("Waiting for text stability", "รอข้อความนิ่ง"),
                 Some("cached") => i18n.tr("Frame cache hit", "ใช้แคชภาพ"),
                 Some("completed") => i18n.tr("Completed", "เสร็จแล้ว"),
                 Some("error") => i18n.tr("Error", "เกิดข้อผิดพลาด"),

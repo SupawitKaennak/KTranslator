@@ -7,24 +7,14 @@ use crate::core::{
 use parking_lot::Mutex;
 use std::sync::{Arc, mpsc};
 
-/// Tick interval for animation frames (e.g. scrolling text).
-const TICK_ANIMATION_MS: u64 = 50;
-/// Tick interval for hash-change follow-up.
-const TICK_HASH_FOLLOWUP_MS: u64 = 30;
-/// Tick interval for debounce polling (~60fps).
-const TICK_DEBOUNCE_POLL_MS: u64 = 16;
-/// Rate limit exponential backoff base (seconds).
-const RATE_LIMIT_BASE_SECS: u64 = 30;
-/// Server/network error base retry delay (milliseconds).
-const SERVER_ERROR_BASE_MS: u64 = 5_000;
-/// Default error base retry delay (milliseconds).
-const DEFAULT_ERROR_BASE_MS: u64 = 3_000;
-/// Maximum retry delay cap (milliseconds) — 2 minutes.
-const MAX_RETRY_DELAY_MS: u64 = 120_000;
-/// Bad request retry delay (milliseconds) — fixed, no backoff.
-const BAD_REQUEST_RETRY_MS: u64 = 10_000;
-
 pub struct ResultDispatcher;
+
+fn capture_interval(slot: &RegionSlot, settings: &crate::core::settings::Settings) -> u64 {
+    settings
+        .realtime
+        .capture_interval_override_ms
+        .unwrap_or(slot.refresh_ms)
+}
 
 impl ResultDispatcher {
     pub fn process_results(
@@ -64,6 +54,11 @@ impl ResultDispatcher {
                     slot_idx,
                     language_version,
                 }
+                | BgResult::WaitingTextStable {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
                 | BgResult::CacheHit {
                     slot_idx,
                     language_version,
@@ -80,6 +75,11 @@ impl ResultDispatcher {
                     ..
                 }
                 | BgResult::OcrPreview {
+                    slot_idx,
+                    language_version,
+                    ..
+                }
+                | BgResult::CachedBlocksPreview {
                     slot_idx,
                     language_version,
                     ..
@@ -102,6 +102,9 @@ impl ResultDispatcher {
                             runtime.busy_since_ms = 0;
                             runtime.processing = false;
                             runtime.status = "Idle".to_owned();
+                            runtime.first_unstable_at = 0;
+                            runtime.pending_result = None;
+                            runtime.text_stability = None;
                             runtime.active_version = None;
                             runtime.active_task = None;
                         }
@@ -118,6 +121,9 @@ impl ResultDispatcher {
             if !is_status {
                 slots_runtime[index].active_task = None;
                 slots_runtime[index].active_version = None;
+            }
+            if matches!(&result, BgResult::Done { .. } | BgResult::CacheHit { .. }) {
+                slots_runtime[index].text_stability = None;
             }
             match result {
                 BgResult::Done {
@@ -151,10 +157,27 @@ impl ResultDispatcher {
                 BgResult::HashChanged {
                     slot_idx, new_hash, ..
                 } => {
-                    Self::handle_hash_changed(model_arc, slots_runtime, slot_idx, new_hash);
+                    Self::handle_hash_changed(
+                        model_arc,
+                        slots_runtime,
+                        settings,
+                        slot_idx,
+                        new_hash,
+                    );
                 }
                 BgResult::WaitingDebounce { slot_idx, .. } => {
-                    Self::handle_waiting_debounce(model_arc, slots_runtime, slot_idx);
+                    Self::handle_waiting_debounce(model_arc, slots_runtime, settings, slot_idx);
+                }
+                BgResult::WaitingTextStable {
+                    slot_idx, snapshot, ..
+                } => {
+                    Self::handle_waiting_text(
+                        model_arc,
+                        slots_runtime,
+                        settings,
+                        slot_idx,
+                        snapshot,
+                    );
                 }
                 BgResult::CacheHit {
                     slot_idx,
@@ -194,6 +217,25 @@ impl ResultDispatcher {
                         slot.pending_text = ocr_text;
                     }
                 }
+                BgResult::CachedBlocksPreview {
+                    slot_idx,
+                    frame_hash,
+                    ocr_text,
+                    translated,
+                    ocr_lines,
+                    trans_lines,
+                    yolo_bubbles,
+                    ..
+                } => {
+                    if let Some(slot) = model_arc.lock().slots.get_mut(slot_idx) {
+                        slot.last_ocr_text = ocr_text;
+                        slot.last_translation = translated;
+                        slot.last_ocr_lines = ocr_lines;
+                        slot.last_trans_lines = trans_lines;
+                        slot.last_yolo_bubbles = yolo_bubbles;
+                        slot.displayed_frame_hash = frame_hash;
+                    }
+                }
                 BgResult::Error {
                     slot_idx,
                     language_version,
@@ -202,6 +244,7 @@ impl ResultDispatcher {
                     model_arc,
                     slots_runtime,
                     err_handler,
+                    settings,
                     slot_idx,
                     language_version,
                     err,
@@ -377,8 +420,7 @@ impl ResultDispatcher {
             runtime.last_hash = frame_hash;
 
             let now = crate::core::utils::now_ms();
-            // FIX #3: Lowered hardcoded cap from 500ms → 100ms so user settings ≤100ms are respected.
-            slot.next_tick_at_ms = now.saturating_add(slot.refresh_ms.max(100));
+            slot.next_tick_at_ms = now.saturating_add(capture_interval(slot, settings));
 
             let new_ocr = ocr_text.trim();
             let realtime = &settings.realtime;
@@ -463,7 +505,8 @@ impl ResultDispatcher {
                         slot.last_ocr_lines = pers_ocr;
                         slot.last_trans_lines = pers_trans_lines;
                     }
-                    slot.next_tick_at_ms = now.saturating_add(TICK_ANIMATION_MS);
+                    slot.next_tick_at_ms =
+                        now.saturating_add(settings.realtime.recheck_interval_ms);
                 }
             }
         }
@@ -518,7 +561,7 @@ impl ResultDispatcher {
                         }
                     }
 
-                    slot.next_tick_at_ms = now.saturating_add(slot.refresh_ms.max(30));
+                    slot.next_tick_at_ms = now.saturating_add(capture_interval(slot, settings));
                     runtime.status = Self::format_ready_status(
                         "Ready",
                         slot.source_lang.as_ref(),
@@ -537,6 +580,7 @@ impl ResultDispatcher {
     fn handle_hash_changed(
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
         new_hash: u64,
     ) {
@@ -545,7 +589,7 @@ impl ResultDispatcher {
         if let Some(slot) = model.slots.get_mut(slot_idx) {
             slot.stable_hash = new_hash;
             slot.stable_since_ms = now;
-            slot.next_tick_at_ms = now.saturating_add(TICK_HASH_FOLLOWUP_MS);
+            slot.next_tick_at_ms = now.saturating_add(settings.realtime.recheck_interval_ms);
         }
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
             runtime.busy = false;
@@ -559,6 +603,7 @@ impl ResultDispatcher {
     fn handle_waiting_debounce(
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
     ) {
         if let Some(runtime) = slots_runtime.get_mut(slot_idx) {
@@ -567,7 +612,47 @@ impl ResultDispatcher {
         }
         let mut model = model_arc.lock();
         if let Some(slot) = model.slots.get_mut(slot_idx) {
-            slot.next_tick_at_ms = crate::core::utils::now_ms() + TICK_DEBOUNCE_POLL_MS;
+            slot.next_tick_at_ms =
+                crate::core::utils::now_ms().saturating_add(settings.realtime.recheck_interval_ms);
+        }
+    }
+
+    fn handle_waiting_text(
+        model_arc: &Arc<Mutex<AppModel>>,
+        slots_runtime: &mut [SlotRuntimeState],
+        settings: &crate::core::settings::Settings,
+        slot_idx: usize,
+        snapshot: crate::core::text_stability::TextWaitSnapshot,
+    ) {
+        let mut model = model_arc.lock();
+        let running = model.running;
+        if let (Some(slot), Some(runtime)) = (
+            model.slots.get_mut(slot_idx),
+            slots_runtime.get_mut(slot_idx),
+        ) {
+            runtime.busy = false;
+            runtime.busy_since_ms = 0;
+            runtime.processing = false;
+            let scope = &snapshot.scope;
+            let still_current = running
+                && slot.enabled
+                && settings.realtime.wait_for_stable_text
+                && slot.rect == Some(scope.rect)
+                && slot.display_id == scope.display_id
+                && slot.language_version == scope.language_version
+                && settings.realtime.text_stability_delay_ms == scope.delay_ms
+                && settings.realtime.text_stability_max_wait_ms == scope.max_wait_ms;
+            if still_current {
+                runtime.text_stability = Some(snapshot);
+                runtime.status = "Waiting for stable text...".to_string();
+                slot.next_tick_at_ms = crate::core::utils::now_ms()
+                    .saturating_add(settings.realtime.recheck_interval_ms);
+            } else {
+                runtime.text_stability = None;
+                slot.pending_text.clear();
+                slot.pending_translation = false;
+                slot.next_tick_at_ms = 0;
+            }
         }
     }
 
@@ -640,7 +725,7 @@ impl ResultDispatcher {
                 *runtime.persistent_trans_lines.lock() = trans_lines;
             }
 
-            slot.next_tick_at_ms = now + slot.refresh_ms.max(200);
+            slot.next_tick_at_ms = now.saturating_add(capture_interval(slot, settings));
         }
     }
 
@@ -664,6 +749,7 @@ impl ResultDispatcher {
         model_arc: &Arc<Mutex<AppModel>>,
         slots_runtime: &mut [SlotRuntimeState],
         err_handler: &crate::core::usecases::error_handler::ErrorHandler,
+        settings: &crate::core::settings::Settings,
         slot_idx: usize,
         language_version: u32,
         err: ProviderError,
@@ -695,42 +781,35 @@ impl ResultDispatcher {
                     ),
                 )
             } else if err.kind == ProviderErrorKind::RateLimited {
-                let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
-                let delay_ms = (RATE_LIMIT_BASE_SECS * multiplier * 1000).min(MAX_RETRY_DELAY_MS);
-                let secs = delay_ms / 1000;
+                let delay_ms = settings.realtime.retry_delay_ms;
                 (
                     delay_ms,
                     format!(
-                        "Region {}: API rate limit hit{} — retrying in {secs}s",
+                        "Region {}: API rate limit hit{} — retrying in {delay_ms} ms",
                         slot_idx + 1,
                         code.as_ref().map(|c| format!(" ({c})")).unwrap_or_default()
                     ),
                 )
             } else if err.kind == ProviderErrorKind::BadRequest {
                 (
-                    BAD_REQUEST_RETRY_MS,
+                    settings.realtime.retry_delay_ms,
                     format!(
-                        "Region {}: Data format error — retrying in {}s",
+                        "Region {}: Data format error — retrying in {} ms",
                         slot_idx + 1,
-                        BAD_REQUEST_RETRY_MS / 1000
+                        settings.realtime.retry_delay_ms
                     ),
                 )
             } else if err.kind == ProviderErrorKind::ServerOrNetwork {
-                // Exponential backoff: 5s → 10s → 20s → 40s → 80s → 120s (cap)
-                let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
-                let delay_ms = (SERVER_ERROR_BASE_MS * multiplier).min(MAX_RETRY_DELAY_MS);
-                let delay_secs = delay_ms / 1000;
+                let delay_ms = settings.realtime.retry_delay_ms;
                 (
                     delay_ms,
                     format!(
-                        "Region {}: Server/Network error — retrying in {delay_secs}s",
+                        "Region {}: Server/Network error — retrying in {delay_ms} ms",
                         slot_idx + 1
                     ),
                 )
             } else {
-                // Exponential backoff for unknown errors: 3s → 6s → 12s → … → 120s (cap)
-                let multiplier = 2u64.pow(runtime.error_streak.saturating_sub(1).min(5));
-                let delay_ms = (DEFAULT_ERROR_BASE_MS * multiplier).min(MAX_RETRY_DELAY_MS);
+                let delay_ms = settings.realtime.retry_delay_ms;
                 let first_line = err
                     .detail
                     .lines()
@@ -771,12 +850,69 @@ mod tests {
     };
 
     #[test]
+    fn waiting_for_text_preserves_previous_overlay_and_rejects_changed_region() {
+        use crate::core::text_stability::{TextStability, TextStabilityScope, TextWaitSnapshot};
+        use crate::core::types::Rect;
+        let rect = Rect {
+            x: 1.0,
+            y: 2.0,
+            w: 100.0,
+            h: 80.0,
+        };
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        {
+            let mut m = model.lock();
+            m.running = true;
+            m.slots[0].enabled = true;
+            m.slots[0].rect = Some(rect);
+            m.slots[0].last_translation = "previous".into();
+        }
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        let mut settings = Settings::default();
+        settings.realtime.wait_for_stable_text = true;
+        settings.realtime.text_stability_delay_ms = 500;
+        settings.realtime.text_stability_max_wait_ms = 3000;
+        let snapshot = TextWaitSnapshot {
+            scope: TextStabilityScope {
+                rect,
+                display_id: 0,
+                language_version: 0,
+                delay_ms: 500,
+                max_wait_ms: 3000,
+            },
+            state: TextStability::default(),
+            frame_hash: None,
+            ocr: None,
+        };
+        // Use the region's real display identifier to avoid assuming the default.
+        let mut snapshot = snapshot;
+        snapshot.scope.display_id = model.lock().slots[0].display_id;
+        ResultDispatcher::handle_waiting_text(&model, &mut runtime, &settings, 0, snapshot.clone());
+        assert_eq!(model.lock().slots[0].last_translation, "previous");
+        assert!(runtime[0].text_stability.is_some());
+        assert!(!runtime[0].busy);
+        model.lock().slots[0].rect = Some(Rect { x: 99.0, ..rect });
+        ResultDispatcher::handle_waiting_text(&model, &mut runtime, &settings, 0, snapshot);
+        assert!(runtime[0].text_stability.is_none());
+        assert_eq!(model.lock().slots[0].last_translation, "previous");
+    }
+
+    #[test]
     fn openai_quota_errors_are_not_misreported_as_temporary_rate_limits() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         let mut runtime = vec![SlotRuntimeState::new()];
         let errors = ErrorHandler::new();
         let err = r#"OpenAI API error 429 Too Many Requests: {"error":{"message":"Check your quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
-        ResultDispatcher::handle_error(&model, &mut runtime, &errors, 0, 0, err.into());
+        ResultDispatcher::handle_error(
+            &model,
+            &mut runtime,
+            &errors,
+            &Settings::default(),
+            0,
+            0,
+            err.into(),
+        );
         let message = &errors.get_all_errors()[0].message;
         assert!(message.contains("insufficient_quota"));
         assert!(message.contains("billing"));
@@ -786,17 +922,19 @@ mod tests {
     }
 
     #[test]
-    fn rate_limit_errors_keep_a_bounded_retry_and_show_the_actual_delay() {
+    fn rate_limit_errors_use_the_configured_retry_delay() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         let mut runtime = vec![SlotRuntimeState::new()];
         runtime[0].error_streak = 8;
         let errors = ErrorHandler::new();
         let err = r#"OpenAI API error 429 Too Many Requests: {"error":{"type":"requests","code":"rate_limit_exceeded"}}"#;
         let before = crate::core::utils::now_ms();
-        ResultDispatcher::handle_error(&model, &mut runtime, &errors, 0, 0, err.into());
+        let mut settings = Settings::default();
+        settings.realtime.retry_delay_ms = 120_000;
+        ResultDispatcher::handle_error(&model, &mut runtime, &errors, &settings, 0, 0, err.into());
         let message = &errors.get_all_errors()[0].message;
         assert!(message.contains("rate_limit_exceeded"));
-        assert!(message.contains("120s"));
+        assert!(message.contains("120000 ms"));
         assert!(model.lock().slots[0].next_tick_at_ms >= before + 120_000);
         assert_ne!(model.lock().slots[0].next_tick_at_ms, u64::MAX);
     }
@@ -837,7 +975,8 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let tx = WorkerSender::new(tx, 7);
         let errors = ErrorHandler::new();
-        let settings = Settings::default();
+        let mut settings = Settings::default();
+        settings.realtime.capture_interval_override_ms = None;
 
         tx.send(BgResult::OcrPreview {
             slot_idx: 0,
@@ -895,6 +1034,51 @@ mod tests {
     }
 
     #[test]
+    fn cached_block_preview_uses_new_positions_without_finishing_task() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        model.lock().slots[0].language_version = 2;
+        let mut runtime = vec![SlotRuntimeState::new()];
+        runtime[0].busy = true;
+        runtime[0].active_task = Some(7);
+        runtime[0].active_version = Some(2);
+        let (tx, rx) = mpsc::channel();
+        let tx = WorkerSender::new(tx, 7);
+        let line = OcrTextLine {
+            text: "old words".into(),
+            x: 50.0,
+            y: 120.0,
+            w: 80.0,
+            h: 20.0,
+            quad: None,
+            bubble_idx: None,
+        };
+        tx.send(BgResult::CachedBlocksPreview {
+            slot_idx: 0,
+            language_version: 2,
+            frame_hash: 123,
+            ocr_text: "old words".into(),
+            translated: "คำแปลเดิม".into(),
+            ocr_lines: vec![line],
+            trans_lines: vec!["คำแปลเดิม".into()],
+            yolo_bubbles: vec![],
+        })
+        .unwrap();
+        ResultDispatcher::process_results(
+            &rx,
+            &model,
+            &mut runtime,
+            &ErrorHandler::new(),
+            &Settings::default(),
+        );
+        let m = model.lock();
+        assert_eq!(m.slots[0].last_ocr_lines[0].y, 120.0);
+        assert_eq!(m.slots[0].last_trans_lines[0], "คำแปลเดิม");
+        assert_eq!(m.slots[0].displayed_frame_hash, 123);
+        assert!(runtime[0].busy);
+        assert_eq!(runtime[0].active_task, Some(7));
+    }
+
+    #[test]
     fn forced_retranslation_waits_for_a_provider_call() {
         let model = Arc::new(Mutex::new(AppModel::new_default()));
         let mut runtime = vec![SlotRuntimeState::new()];
@@ -927,6 +1111,7 @@ mod tests {
         runtime[0].active_task = Some(1);
         runtime[0].force_retranslate = true;
         runtime[0].status = "Scanning Text...".into();
+        runtime[0].first_unstable_at = 123;
         let (tx, rx) = mpsc::channel();
         let tx = WorkerSender::tracked(tx, 1, runtime[0].diagnostics.clone());
         tx.started();
@@ -942,6 +1127,7 @@ mod tests {
         assert!(!runtime[0].busy);
         assert!(runtime[0].force_retranslate);
         assert_eq!(runtime[0].status, "Idle");
+        assert_eq!(runtime[0].first_unstable_at, 0);
         assert_eq!(runtime[0].error_streak, 0);
         let diagnostic = runtime[0].diagnostics.lock().snapshot();
         assert_eq!(diagnostic.discarded_count, 1);
@@ -1087,6 +1273,55 @@ mod tests {
         assert_eq!(runtime[0].persistent_ocr_lines.lock()[0].x, 80.0);
         assert_eq!(runtime[0].persistent_trans_lines.lock()[0], "จากแคช");
         assert_eq!(runtime[0].status, "Ready (Cached) [JA]");
+    }
+
+    #[test]
+    fn completed_and_cached_results_respect_short_capture_interval() {
+        let model = Arc::new(Mutex::new(AppModel::new_default()));
+        model.lock().slots[0].refresh_ms = 50;
+        let mut runtime = vec![SlotRuntimeState::new()];
+        let errors = ErrorHandler::new();
+        let mut settings = Settings::default();
+        settings.realtime.capture_interval_override_ms = None;
+        let before = crate::core::utils::now_ms();
+        ResultDispatcher::handle_done(
+            &model,
+            &mut runtime,
+            &errors,
+            &settings,
+            0,
+            0,
+            "text".into(),
+            "translation".into(),
+            42,
+            vec![],
+            vec![],
+            vec![],
+            None,
+        );
+        let after = crate::core::utils::now_ms();
+        let next = model.lock().slots[0].next_tick_at_ms;
+        assert!(next >= before + 50 && next <= after + 50);
+
+        let before = crate::core::utils::now_ms();
+        ResultDispatcher::handle_cache_hit(
+            &model,
+            &mut runtime,
+            &errors,
+            &settings,
+            0,
+            0,
+            "text".into(),
+            "translation".into(),
+            42,
+            vec![],
+            vec![],
+            vec![],
+            None,
+        );
+        let after = crate::core::utils::now_ms();
+        let next = model.lock().slots[0].next_tick_at_ms;
+        assert!(next >= before + 50 && next <= after + 50);
     }
 
     #[test]

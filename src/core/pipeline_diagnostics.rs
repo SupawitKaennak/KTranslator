@@ -139,6 +139,7 @@ impl RegionDiagnostics {
                 a.timing.ocr = a.ocr_started.take().map(|start| now.duration_since(start));
                 a.set_phase("preparing", now);
             }
+            BgResult::CachedBlocksPreview { .. } => {}
             BgResult::StatusUpdate {
                 phase: WorkerPhase::Translating,
                 ..
@@ -160,6 +161,10 @@ impl RegionDiagnostics {
             }
             BgResult::WaitingDebounce { .. } => {
                 self.last_gate = Some("debounce");
+                a.set_phase("waiting_ui", now);
+            }
+            BgResult::WaitingTextStable { .. } => {
+                self.last_gate = Some("text_stability");
                 a.set_phase("waiting_ui", now);
             }
             BgResult::Done { .. } | BgResult::CacheHit { .. } | BgResult::Error { .. } => {

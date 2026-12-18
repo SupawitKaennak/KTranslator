@@ -1248,7 +1248,7 @@ pub fn render_overlay_viewport(
                     // woken up by the parent — causing it to freeze after the first frame.
                     if show_overlay {
                         diagnostics.lock().overlay_drawn(displayed_frame_hash);
-                        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                        ctx.request_repaint_after(std::time::Duration::from_millis(overlay_settings.realtime.overlay_refresh_ms));
                     }
                     #[cfg(target_os = "windows")]
                     crate::user_interface::alpha_overlay_presenter::request_if_changed(ctx, viewport_id, content_signature);

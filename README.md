@@ -43,6 +43,14 @@ Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใ
 
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
+เมื่อใช้โหมด Manga โปรแกรมจะนำคำแปลที่อยู่ใน cache กลับมาแสดงตามตำแหน่ง OCR ล่าสุด และแสดงกลุ่มที่พบใน cache ระหว่างรอแปลกลุ่มใหม่ การใช้ซ้ำขึ้นอยู่กับผล OCR และการจัดกลุ่มที่ตรงกัน; โหมด Contextual Translation ไม่ใช้ cache แยกกลุ่ม
+
+สำหรับข้อความเกมที่ทยอยปรากฏ เปิด **Wait for OCR text to stop changing** ใน **Performance Tuning** เพื่อรอให้ข้อความนิ่งก่อนแปล โดยตั้งระยะเวลาที่ข้อความต้องนิ่งและเวลารอสูงสุดได้ ตัวเลือกนี้ปิดเป็นค่าเริ่มต้น และอาจใช้ทรัพยากร OCR เพิ่มขึ้นเมื่อภาพเปลี่ยนบ่อย
+
+ใน **Performance Tuning** ปรับช่วงจับภาพ การตรวจความนิ่ง การอัปเดตกรอบและ overlay ตลอดจนระยะรอก่อน retry ได้ ค่า 0 สำหรับช่วงเหล่านี้หมายถึงทำทันทีหรืออัปเดตต่อเนื่อง ส่วนเวลารอสูงสุด 0 หมายถึงไม่จำกัดเวลา ค่า 0 อาจเพิ่มการใช้ CPU/GPU และการ retry ทันทีอาจส่งคำขอจำนวนมากเมื่อบริการผิดพลาด
+
+เลือกโปรไฟล์ Eco, Balanced, Performance หรือ Ultra เพื่อใช้ค่าจับภาพและเวลารอที่เหมาะสมกับแต่ละโปรไฟล์ ค่าเริ่มต้นของโปรแกรมใหม่คือ Balanced และยังปรับเป็น 0 ได้ด้วยตนเอง การเลือกโปรไฟล์จะตั้งช่วงจับภาพร่วมกันทุกพื้นที่ โดยเปลี่ยนกลับไปใช้ค่าแยกพื้นที่ได้ในกลุ่ม Capture & OCR
+
 ใน **Text Cleaning** เลือกพจนานุกรมสำหรับ SymSpell ได้ทั้งชุดเดิมและชุด Kaggle การเลือกพจนานุกรม Kaggle อาจใช้เวลาโหลดครั้งแรก และการแก้คำผิดอาจเปลี่ยนชื่อเฉพาะหรือคำที่อ่านถูกแล้วได้ ปิด Spell Correction ได้เมื่อไม่ต้องการใช้งาน ส่วน Wordninja ใช้พจนานุกรมของตัวเอง
 
 หากเพิ่มค่า minimum text length โปรแกรมอาจกรองคำสั้นก่อนรวมบรรทัด เช่น `WHY` ตรวจคำเตือนในหน้า Text Cleaning และลดค่าเมื่อคำสั้นหาย
@@ -102,6 +110,14 @@ Change the interface language in **Settings → General → UI Language**. Thai,
 ### OCR and text placement
 
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
+
+For game dialogue that appears gradually, enable **Wait for OCR text to stop changing** in **Performance Tuning** to wait for stable text before translation. You can adjust the stability delay and maximum wait. This option is off by default and may use more OCR resources when the image changes frequently.
+
+**Performance Tuning** also controls capture, stability rechecks, frame and overlay refresh, and error retry intervals. For intervals, 0 means immediate or continuous operation; a maximum wait of 0 means unlimited. Continuous operation can increase CPU/GPU use, and immediate retries may send many requests after errors.
+
+Choose Eco, Balanced, Performance, or Ultra to apply the corresponding capture and timing settings. New installations use Balanced; intervals can still be set to 0 manually. A preset applies one capture interval to all regions; switch back to per-region intervals in Capture & OCR if preferred.
+
+In Manga mode, cached translations are mapped to the latest OCR positions, and previously translated blocks can appear while new blocks are still being translated. Reuse depends on matching OCR text and grouping; Contextual Translation does not use the per-block cache.
 
 Under **OCR System → Text Detector**, select **Comic Text & Bubble (ogkalu)** and download its V4-S INT8 model to locate speech bubbles and text before OCR. Detection can miss some text; try `None` to run OCR on the full region if needed.
 

@@ -151,7 +151,7 @@ fn manual_position_editor(
     });
 
     if rect.w >= MIN_REGION_WIDTH_PX && rect.h >= MIN_REGION_HEIGHT_PX {
-        slot.rect = Some(rect.snap_to_pixels());
+        slot.set_capture_rect(rect);
         slot.manual_rect_draft = None;
     } else {
         // A zero or incomplete draft is never passed to the capture pipeline.
@@ -167,6 +167,7 @@ pub fn render_slot_item(
     runtime: &SlotRuntimeState,
     available_screens: &[(u32, String)],
     lang: UiLanguage,
+    capture_interval_override_ms: Option<u64>,
 ) -> SlotUiResponse {
     let mut do_crop = false;
     let mut should_remove = false;
@@ -241,12 +242,23 @@ pub fn render_slot_item(
 
             ui.add_space(20.0);
             ui.label(format!("{}:", i18n.refresh));
-            ui.add(
-                egui::DragValue::new(&mut slot.refresh_ms)
-                    .speed(10.0)
-                    .suffix("ms"),
-            )
-            .on_hover_text(i18n.refresh_hover);
+            if let Some(mut global_interval) = capture_interval_override_ms {
+                ui.add_enabled(
+                    false,
+                    egui::DragValue::new(&mut global_interval).suffix("ms"),
+                )
+                .on_hover_text(i18n.tr(
+                    "Controlled by Performance Tuning for all regions.",
+                    "กำหนดร่วมกันทุกพื้นที่ใน Performance Tuning",
+                ));
+            } else {
+                ui.add(
+                    egui::DragValue::new(&mut slot.refresh_ms)
+                        .speed(10.0)
+                        .suffix("ms"),
+                )
+                .on_hover_text(i18n.refresh_hover);
+            }
         });
 
         ui.add_space(8.0);

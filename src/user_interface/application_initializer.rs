@@ -31,6 +31,10 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
             &cc.egui_ctx,
             render_state.device.clone(),
         );
+        crate::user_interface::alpha_overlay_presenter::set_gpu_poll_interval(
+            &cc.egui_ctx,
+            settings.realtime.overlay_gpu_poll_ms,
+        );
     }
     // ── Font setup: multi-script support ─────────────────────────────
     // egui's default fonts cover Latin, Cyrillic, and Greek.

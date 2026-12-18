@@ -843,6 +843,7 @@ impl I18n {
             ("Ready", "พร้อม"),
             ("Still processing…", "ยังประมวลผลอยู่…"),
             ("Scanning Text...", "กำลังอ่านข้อความ..."),
+            ("Waiting for stable text...", "รอข้อความนิ่งก่อนแปล..."),
             ("Correcting OCR with LLM...", "กำลังแก้ข้อความ OCR ด้วย LLM..."),
             ("AI Translating...", "กำลังแปล..."),
             ("API quota or billing limit", "โควตา API หรือวงเงินหมด"),

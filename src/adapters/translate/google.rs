@@ -10,6 +10,7 @@ use super::llm_shared_utilities;
 pub struct GoogleTranslator {
     client: Client,
     limiter: RequestLimiter,
+    retry_delay_ms: u64,
 }
 
 const MAX_GOOGLE_REQUESTS: usize = 3;
@@ -42,11 +43,12 @@ impl Drop for RequestPermit<'_> {
 }
 
 impl GoogleTranslator {
-    pub fn new() -> Result<Self> {
+    pub fn new(retry_delay_ms: u64) -> Result<Self> {
         let client = llm_shared_utilities::build_client(15)?;
         Ok(Self {
             client,
             limiter: RequestLimiter::default(),
+            retry_delay_ms,
         })
     }
 }
@@ -315,9 +317,9 @@ impl GoogleTranslator {
                     } else if resp.status().as_u16() == 429 {
                         // Rate limit hit, backoff heavily
                         last_err = Some("Rate limit (429)".to_string());
-                        if attempt < 2 {
+                        if attempt < 2 && self.retry_delay_ms > 0 {
                             std::thread::sleep(std::time::Duration::from_millis(
-                                1000 * (attempt + 1),
+                                self.retry_delay_ms,
                             ));
                         }
                         continue;
@@ -337,8 +339,8 @@ impl GoogleTranslator {
             }
 
             // Simple backoff for general errors before retrying
-            if attempt < 2 {
-                std::thread::sleep(std::time::Duration::from_millis(300 * (attempt + 1)));
+            if attempt < 2 && self.retry_delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(self.retry_delay_ms));
             }
         }
 
@@ -453,7 +455,7 @@ mod tests {
                 self.google.translate(text, source, target, context)
             }
         }
-        let google = GoogleTranslator::new().unwrap();
+        let google = GoogleTranslator::new(0).unwrap();
         let source = LanguageTag("ja".into());
         let target = LanguageTag("th".into());
         let texts = ["こんにちは", "ありがとう", "おやすみ"];

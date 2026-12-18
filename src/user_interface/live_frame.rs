@@ -173,6 +173,8 @@ pub fn render_live_frame_viewport(
     let hwnd_cache = runtime.frame_live_hwnd.clone();
     let visual_rect = runtime.visual_rect.clone();
     let hide_capture = settings.hide_from_capture;
+    let frame_move_poll_ms = settings.realtime.frame_move_poll_ms;
+    let frame_sync_guard_s = settings.realtime.frame_sync_guard_ms as f64 / 1000.0;
     let platform_svc = platform.clone();
 
     ctx.show_viewport_deferred(
@@ -295,12 +297,9 @@ pub fn render_live_frame_viewport(
                 painter.rect_filled(full, 0.0, egui::Color32::TRANSPARENT);
             }
 
-            // Poll less often while the cursor is outside; keep resize feedback
-            // responsive even if the pointer leaves the frame during a drag.
+            // Poll for native frame movement at the user-configured cadence.
             let resize_id = egui::Id::new(("live_resize_drag", slot_idx));
-            let resizing = ctx.data(|d| d.get_temp::<ResizeDrag>(resize_id).is_some());
-            let poll_ms = if is_hovered || resizing { 30 } else { 120 };
-            ctx.request_repaint_after(std::time::Duration::from_millis(poll_ms));
+            ctx.request_repaint_after(std::time::Duration::from_millis(frame_move_poll_ms));
 
             let border_width = BORDER.min(full.width().min(full.height()) * 0.2);
             painter.rect_stroke(
@@ -394,6 +393,14 @@ pub fn render_live_frame_viewport(
                         snap_logical(target.h, ppp),
                     )));
                     *visual_rect.lock() = Some(target);
+                    let rect_changed = model_inner
+                        .lock()
+                        .slots
+                        .get_mut(slot_idx)
+                        .is_some_and(|slot| slot.set_capture_rect(target));
+                    if rect_changed {
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
                     if let Some(slot) = model_inner.lock().slots.get(slot_idx) {
                         if slot.overlay_mode {
                             ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!(
@@ -404,11 +411,8 @@ pub fn render_live_frame_viewport(
                     if ctx.input(|i| i.pointer.primary_down()) {
                         ctx.request_repaint();
                     } else {
-                        if let Some(slot) = model_inner.lock().slots.get_mut(slot_idx) {
-                            slot.rect = Some(target);
-                        }
                         ctx.data_mut(|d| d.remove::<ResizeDrag>(resize_id));
-                        ignore_until = now + 0.25;
+                        ignore_until = now + frame_sync_guard_s;
                         ctx.data_mut(|d| d.insert_temp(ignore_id, ignore_until));
                         ctx.request_repaint_of(egui::ViewportId::ROOT);
                         ctx.request_repaint();
@@ -458,14 +462,12 @@ pub fn render_live_frame_viewport(
                 if needs_set {
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(target_pos));
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target_size));
-                    ignore_until = now + 0.25;
+                    ignore_until = now + frame_sync_guard_s;
                     ctx.data_mut(|d| d.insert_temp(ignore_id, ignore_until));
                 }
             }
 
             let last_physical_rect_id = egui::Id::new(("last_physical_rect", slot_idx));
-            let debounce_id = egui::Id::new(("debounce_rect", slot_idx));
-
             if !resizing {
                 if let Some(outer_rect) = ctx.input(|i| i.viewport().outer_rect) {
                     let physical_rect = Rect {
@@ -490,29 +492,23 @@ pub fn render_live_frame_viewport(
                         || (last_physical.h - physical_rect.h).abs() > 0.1;
 
                     if is_moving {
-                        // User is dragging or resizing the window, extend debounce timer
-                        ctx.data_mut(|d| d.insert_temp(debounce_id, now + 0.3));
                         // Wake up the overlay viewport so it tracks the movement instantly
                         if overlay_mode {
                             ctx.request_repaint_of(egui::ViewportId::from_hash_of(format!(
                                 "frame_overlay_{slot_idx}"
                             )));
                         }
-                    } else if now > ignore_until {
-                        // Window is stable and we are past the initial spawn ignore timer.
-                        let debounce_until =
-                            ctx.data(|d| d.get_temp::<f64>(debounce_id)).unwrap_or(0.0);
-                        if now > debounce_until {
-                            // Stable for > 300ms. Sync to model if it differs.
-                            if (current_r.x - physical_rect.x).abs() > 0.1
-                                || (current_r.y - physical_rect.y).abs() > 0.1
-                                || (current_r.w - physical_rect.w).abs() > 0.1
-                                || (current_r.h - physical_rect.h).abs() > 0.1
-                            {
-                                let mut m = model_inner.lock();
-                                m.slots[slot_idx].rect = Some(physical_rect);
-                                current_r = physical_rect;
-                            }
+                    }
+                    if now > ignore_until && !model_changed && current_r != physical_rect {
+                        // Submit the latest screen position immediately; the coordinator
+                        // retains at most one in-flight task per region.
+                        let mut m = model_inner.lock();
+                        if m.slots
+                            .get_mut(slot_idx)
+                            .is_some_and(|slot| slot.set_capture_rect(physical_rect))
+                        {
+                            current_r = physical_rect;
+                            ctx.request_repaint_of(egui::ViewportId::ROOT);
                         }
                     }
                 }

@@ -3,20 +3,79 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RealtimeStabilitySettings {
-    pub stability_threshold_frames: u32, // Wait N identical text frames before translating (typewriter debounce)
+    pub stability_threshold_frames: u32, // Wait for repeated text frames before displaying the translation
     pub subtitle_persistence_ms: u64,    // Keep text on screen for N ms after source disappears
     pub context_window_size: u32,        // N previous segment translations passed as context
     pub debounce_timeout_ms: u64, // How long the screen needs to stay still before translation starts
+    pub wait_for_stable_text: bool,
+    pub text_stability_delay_ms: u64,
+    pub text_stability_max_wait_ms: u64,
+    /// None keeps each region's own interval; Some overrides every region.
+    #[serde(default)]
+    pub capture_interval_override_ms: Option<u64>,
+    pub recheck_interval_ms: u64,
+    pub frame_move_poll_ms: u64,
+    pub frame_sync_guard_ms: u64,
+    pub overlay_refresh_ms: u64,
+    pub overlay_gpu_poll_ms: u64,
+    pub max_unstable_wait_ms: u64,
+    pub retry_delay_ms: u64,
+    pub settings_apply_delay_ms: u64,
 }
 
 impl Default for RealtimeStabilitySettings {
     fn default() -> Self {
-        Self {
-            stability_threshold_frames: 1, // Default 1 (translates immediately on first full-text grab, or 2 for games)
-            subtitle_persistence_ms: 2500, // Hold subtitles for 2.5 seconds
-            context_window_size: 2,        // 2 prior segments
-            debounce_timeout_ms: 150,      // Default 150ms
-        }
+        Self::for_preset(PerformancePreset::Balanced).expect("balanced preset exists")
+    }
+}
+
+impl RealtimeStabilitySettings {
+    fn for_preset(preset: PerformancePreset) -> Option<Self> {
+        let (
+            capture,
+            debounce,
+            maximum,
+            recheck,
+            move_poll,
+            guard,
+            overlay,
+            gpu_poll,
+            retry,
+            apply,
+            text_delay,
+            text_max,
+            persistence,
+        ) = match preset {
+            PerformancePreset::Eco => (
+                500, 300, 1200, 50, 100, 100, 200, 25, 10000, 300, 500, 3000, 2500,
+            ),
+            PerformancePreset::Balanced => (
+                200, 150, 800, 25, 50, 100, 100, 10, 5000, 200, 500, 3000, 1500,
+            ),
+            PerformancePreset::Performance => {
+                (100, 100, 600, 20, 30, 75, 66, 8, 5000, 150, 400, 2500, 1000)
+            }
+            PerformancePreset::Ultra => (50, 50, 400, 10, 16, 50, 33, 4, 3000, 100, 300, 2000, 750),
+            PerformancePreset::Custom => return None,
+        };
+        Some(Self {
+            stability_threshold_frames: 1,
+            subtitle_persistence_ms: persistence,
+            context_window_size: 2,
+            debounce_timeout_ms: debounce,
+            wait_for_stable_text: false,
+            text_stability_delay_ms: text_delay,
+            text_stability_max_wait_ms: text_max,
+            capture_interval_override_ms: Some(capture),
+            recheck_interval_ms: recheck,
+            frame_move_poll_ms: move_poll,
+            frame_sync_guard_ms: guard,
+            overlay_refresh_ms: overlay,
+            overlay_gpu_poll_ms: gpu_poll,
+            max_unstable_wait_ms: maximum,
+            retry_delay_ms: retry,
+            settings_apply_delay_ms: apply,
+        })
     }
 }
 
@@ -102,6 +161,12 @@ impl PerformanceSettings {
     ) {
         self.preset = preset;
         let max_t = max_threads.max(1);
+        if let Some(mut timings) = RealtimeStabilitySettings::for_preset(preset) {
+            // These are translation preferences rather than speed settings.
+            timings.wait_for_stable_text = realtime.wait_for_stable_text;
+            timings.context_window_size = realtime.context_window_size;
+            *realtime = timings;
+        }
         match preset {
             PerformancePreset::Eco => {
                 self.worker_threads = 2.min(max_t);
@@ -109,7 +174,6 @@ impl PerformanceSettings {
                 self.enable_batching = true;
                 self.max_cache_entries = 1000;
                 self.vram_limit_mb = 1024;
-                realtime.debounce_timeout_ms = 300;
             }
             PerformancePreset::Balanced => {
                 self.worker_threads = 4.min(max_t);
@@ -117,7 +181,6 @@ impl PerformanceSettings {
                 self.enable_batching = true;
                 self.max_cache_entries = 5000;
                 self.vram_limit_mb = 0;
-                realtime.debounce_timeout_ms = 150;
             }
             PerformancePreset::Performance => {
                 self.worker_threads = 8.min(max_t);
@@ -125,7 +188,6 @@ impl PerformanceSettings {
                 self.enable_batching = true;
                 self.max_cache_entries = 20000;
                 self.vram_limit_mb = 0;
-                realtime.debounce_timeout_ms = 100;
             }
             PerformancePreset::Ultra => {
                 self.worker_threads = max_t;
@@ -133,7 +195,6 @@ impl PerformanceSettings {
                 self.enable_batching = true;
                 self.max_cache_entries = 50000;
                 self.vram_limit_mb = 0;
-                realtime.debounce_timeout_ms = 50;
             }
             PerformancePreset::Custom => {
                 // Keep values as-is to allow manual user fine-tuning
@@ -145,6 +206,33 @@ impl PerformanceSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_wait_defaults_off_for_existing_settings_and_round_trips() {
+        let old: RealtimeStabilitySettings =
+            serde_json::from_str(r#"{"debounce_timeout_ms":200}"#).unwrap();
+        assert!(!old.wait_for_stable_text);
+        assert_eq!(old.capture_interval_override_ms, None);
+        assert_eq!(
+            RealtimeStabilitySettings::default().capture_interval_override_ms,
+            Some(200)
+        );
+        assert_eq!(old.recheck_interval_ms, 25);
+        assert_eq!(old.retry_delay_ms, 5000);
+        assert_eq!(
+            (old.text_stability_delay_ms, old.text_stability_max_wait_ms),
+            (500, 3000)
+        );
+        let new = RealtimeStabilitySettings {
+            wait_for_stable_text: true,
+            text_stability_delay_ms: 700,
+            text_stability_max_wait_ms: 4000,
+            ..old
+        };
+        let restored: RealtimeStabilitySettings =
+            serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(restored, new);
+    }
 
     #[test]
     fn legacy_auto_gpu_backend_deserializes_to_directml() {
@@ -193,5 +281,57 @@ mod tests {
         assert_eq!(perf.worker_threads, 12);
         assert!(perf.parallel_ocr);
         assert_eq!(rt.debounce_timeout_ms, 50);
+    }
+
+    #[test]
+    fn presets_replace_all_timing_values_without_resetting_translation_preferences() {
+        let mut perf = PerformanceSettings::default();
+        let mut rt = RealtimeStabilitySettings::default();
+        rt.wait_for_stable_text = true;
+        rt.context_window_size = 7;
+        for preset in [
+            PerformancePreset::Eco,
+            PerformancePreset::Balanced,
+            PerformancePreset::Performance,
+            PerformancePreset::Ultra,
+        ] {
+            let mut polluted = rt.clone();
+            polluted.capture_interval_override_ms = Some(0);
+            polluted.retry_delay_ms = 0;
+            polluted.overlay_gpu_poll_ms = 0;
+            perf.apply_preset(preset, &mut polluted, 16);
+            let mut expected = RealtimeStabilitySettings::for_preset(preset).unwrap();
+            expected.wait_for_stable_text = true;
+            expected.context_window_size = 7;
+            assert_eq!(polluted, expected);
+            assert!(polluted.capture_interval_override_ms.unwrap() > 0);
+            for value in [
+                polluted.debounce_timeout_ms,
+                polluted.max_unstable_wait_ms,
+                polluted.recheck_interval_ms,
+                polluted.frame_move_poll_ms,
+                polluted.frame_sync_guard_ms,
+                polluted.overlay_refresh_ms,
+                polluted.overlay_gpu_poll_ms,
+                polluted.retry_delay_ms,
+                polluted.settings_apply_delay_ms,
+                polluted.text_stability_delay_ms,
+                polluted.text_stability_max_wait_ms,
+                polluted.subtitle_persistence_ms,
+            ] {
+                assert!(value > 0, "{preset:?} contains a zero timing");
+            }
+        }
+        let original = rt.clone();
+        perf.apply_preset(PerformancePreset::Custom, &mut rt, 16);
+        assert_eq!(rt, original);
+    }
+
+    #[test]
+    fn balanced_timing_defaults_match_applying_balanced_preset() {
+        let mut perf = PerformanceSettings::default();
+        let mut rt = RealtimeStabilitySettings::for_preset(PerformancePreset::Ultra).unwrap();
+        perf.apply_preset(PerformancePreset::Balanced, &mut rt, 16);
+        assert_eq!(rt, RealtimeStabilitySettings::default());
     }
 }

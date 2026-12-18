@@ -1,7 +1,5 @@
 //! Decide whether a captured frame is ready for OCR.
 
-const FORCE_PROCEED_MS: u64 = 800;
-
 pub(super) struct FrameStability {
     pub hash: u64,
     pub previous_hash: u64,
@@ -10,6 +8,7 @@ pub(super) struct FrameStability {
     pub first_unstable_at: u64,
     pub now_ms: u64,
     pub debounce_ms: u64,
+    pub max_unstable_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,7 +26,7 @@ impl FrameStability {
         } else {
             self.now_ms.saturating_sub(self.first_unstable_at)
         };
-        if unstable_since_start > FORCE_PROCEED_MS {
+        if self.max_unstable_ms > 0 && unstable_since_start >= self.max_unstable_ms {
             return StabilityDecision::Ready;
         }
         if self.hash == self.previous_hash && self.previous_hash != 0 {
@@ -61,6 +60,7 @@ mod tests {
             first_unstable_at: 100,
             now_ms: 150,
             debounce_ms: 100,
+            max_unstable_ms: 800,
         }
     }
 
@@ -82,14 +82,25 @@ mod tests {
     fn force_proceed_and_disabled_debounce_preserve_behavior() {
         let mut state = frame();
         state.previous_hash = state.hash;
-        state.now_ms = 900;
+        state.now_ms = 899;
         assert_eq!(state.decide(), StabilityDecision::Unchanged);
-        state.now_ms = 901;
+        state.now_ms = 900;
         assert_eq!(state.decide(), StabilityDecision::Ready);
         state.debounce_ms = 0;
         state.previous_hash = 1;
         state.stable_hash = 3;
         state.first_unstable_at = 0;
+        assert_eq!(state.decide(), StabilityDecision::Ready);
+    }
+
+    #[test]
+    fn zero_maximum_disables_forced_proceed_and_zero_debounce_is_immediate() {
+        let mut state = frame();
+        state.max_unstable_ms = 0;
+        state.stable_hash = 99;
+        state.now_ms = 100_000;
+        assert_eq!(state.decide(), StabilityDecision::HashChanged);
+        state.debounce_ms = 0;
         assert_eq!(state.decide(), StabilityDecision::Ready);
     }
 }

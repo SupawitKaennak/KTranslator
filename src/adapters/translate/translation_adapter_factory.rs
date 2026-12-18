@@ -14,7 +14,7 @@ impl TranslatorFactory {
     /// Creates a Translator implementation based on current settings.
     pub fn create(settings: &Settings) -> Option<Arc<dyn Translator + Send + Sync>> {
         match settings.provider {
-            TranslationProvider::Google => GoogleTranslator::new()
+            TranslationProvider::Google => GoogleTranslator::new(settings.realtime.retry_delay_ms)
                 .ok()
                 .map(|t| Arc::new(t) as Arc<dyn Translator + Send + Sync>),
             TranslationProvider::Gemini => GeminiTranslator::new(
