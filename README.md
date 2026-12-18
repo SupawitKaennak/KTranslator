@@ -39,6 +39,8 @@ A Windows screen translator that captures a selected region, recognizes text wit
 
 Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน PaddleOCR และ MangaOCR ดาวน์โหลดโมเดลได้จากหน้า OCR System โดย PaddleOCR มีชุดหลายภาษาและชุดเฉพาะภาษาให้เลือก
 
+ใน **OCR System → Text Detector** สามารถเลือก **Comic Text & Bubble (ogkalu)** และดาวน์โหลดโมเดล V4-S INT8 ได้ โมเดลช่วยค้นหากรอบคำพูดและบริเวณข้อความก่อนส่งให้ OCR อ่าน บางข้อความอาจตรวจไม่พบ หากผลไม่ครบให้ลองเลือก `None` เพื่ออ่านเต็มพื้นที่
+
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
 
 ใน **Text Cleaning** เลือกพจนานุกรมสำหรับ SymSpell ได้ทั้งชุดเดิมและชุด Kaggle การเลือกพจนานุกรม Kaggle อาจใช้เวลาโหลดครั้งแรก และการแก้คำผิดอาจเปลี่ยนชื่อเฉพาะหรือคำที่อ่านถูกแล้วได้ ปิด Spell Correction ได้เมื่อไม่ต้องการใช้งาน ส่วน Wordninja ใช้พจนานุกรมของตัวเอง
@@ -100,6 +102,8 @@ Change the interface language in **Settings → General → UI Language**. Thai,
 ### OCR and text placement
 
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
+
+Under **OCR System → Text Detector**, select **Comic Text & Bubble (ogkalu)** and download its V4-S INT8 model to locate speech bubbles and text before OCR. Detection can miss some text; try `None` to run OCR on the full region if needed.
 
 Enable **Smart Text Grouping** in **Text Cleaning** to combine related OCR lines before translation, or disable it to translate lines individually. Text Layout Analysis Heuristics controls merging distances when grouping is enabled.
 

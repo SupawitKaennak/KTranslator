@@ -2180,6 +2180,7 @@ dependencies = [
  "screenshots",
  "serde",
  "serde_json",
+ "sha2",
  "symspell",
  "sys-locale",
  "tempfile",

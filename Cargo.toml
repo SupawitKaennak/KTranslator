@@ -39,6 +39,7 @@ tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 ndarray = "0.17"
 wordninja = "0.1"
 symspell = "0.5"
+sha2 = "0.10"
 oar-ocr = { version = "0.11.1", features = ["directml", "cuda", "tensorrt"] }
 
 

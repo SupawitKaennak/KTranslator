@@ -44,12 +44,22 @@ impl LanguageTag {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadKind {
+    MangaOcr,
+    Paddle(crate::core::settings::PpocrModelSuite),
+    BubbleYolo(crate::core::settings::BubbleYoloModel),
+    ComicTextBubble,
+    Inpaint,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct DownloadProgress {
     pub current_file: String,
     pub progress: f32, // 0.0 to 1.0
     pub is_downloading: bool,
     pub error: Option<String>,
+    pub kind: Option<DownloadKind>,
 }
 
 #[derive(Debug, Clone)]

@@ -72,8 +72,7 @@ pub fn render_tab_ocr(
     if *engine_ref == crate::infrastructure::settings::OcrEngineType::MangaOCR {
         ui.add_space(8.0);
         if download_progress.is_downloading
-            && (download_progress.current_file.contains("Manga-OCR")
-                || download_progress.current_file == "YOLO Text Detector")
+            && download_progress.kind == Some(ModelDownloadRequest::MangaOcr)
         {
             ui.label(format!(
                 "{}: {}",
@@ -82,7 +81,9 @@ pub fn render_tab_ocr(
             ));
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         } else {
-            if let Some(err) = &download_progress.error {
+            if let Some(err) = &download_progress.error
+                && download_progress.kind == Some(ModelDownloadRequest::MangaOcr)
+            {
                 ui.colored_label(
                     egui::Color32::from_rgb(255, 100, 100),
                     format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(err)),
@@ -192,7 +193,9 @@ pub fn render_tab_ocr(
         ));
         ui.add_space(6.0);
 
-        if download_progress.is_downloading && download_progress.current_file.contains("PP-OCR") {
+        if download_progress.is_downloading
+            && download_progress.kind == Some(ModelDownloadRequest::Paddle(settings.ppocr_model))
+        {
             ui.label(format!(
                 "{}: {}",
                 i18n.downloading,
@@ -200,7 +203,10 @@ pub fn render_tab_ocr(
             ));
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         } else {
-            if let Some(err) = &download_progress.error {
+            if let Some(err) = &download_progress.error
+                && download_progress.kind
+                    == Some(ModelDownloadRequest::Paddle(settings.ppocr_model))
+            {
                 ui.colored_label(
                     egui::Color32::from_rgb(255, 100, 100),
                     format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(err)),
@@ -300,6 +306,9 @@ pub fn render_tab_ocr(
             .selected_text(match settings.text_detector {
                 crate::infrastructure::settings::TextDetectorMode::None => i18n.detector_none,
                 crate::infrastructure::settings::TextDetectorMode::YoloBubble => i18n.detector_yolo,
+                crate::infrastructure::settings::TextDetectorMode::ComicTextBubble => {
+                    "Comic Text & Bubble (ogkalu)"
+                }
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
@@ -312,8 +321,66 @@ pub fn render_tab_ocr(
                     crate::infrastructure::settings::TextDetectorMode::YoloBubble,
                     i18n.detector_yolo,
                 );
+                ui.selectable_value(
+                    &mut settings.text_detector,
+                    crate::infrastructure::settings::TextDetectorMode::ComicTextBubble,
+                    "Comic Text & Bubble (ogkalu)",
+                );
             });
     });
+
+    if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::ComicTextBubble
+    {
+        ui.small(i18n.tr(
+            "V4-S INT8 detects comic bubbles and text. OCR reads each detected region. Small or missed regions may require full-page OCR.",
+            "V4-S INT8 ตรวจกรอบและข้อความในการ์ตูน แล้วให้ OCR อ่านแต่ละบริเวณ หากตรวจไม่ครบให้ลอง OCR แบบเต็มหน้า",
+        ));
+        ui.small(i18n.tr(
+            "If GPU execution fails, this detector retries on CPU.",
+            "หากใช้ GPU ไม่สำเร็จ โมเดลนี้จะลองทำงานด้วย CPU",
+        ));
+        if let Some(error) = &download_progress.error
+            && download_progress.kind == Some(ModelDownloadRequest::ComicTextBubble)
+        {
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 100, 100),
+                format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(error)),
+            );
+        }
+        if download_progress.is_downloading
+            && download_progress.kind == Some(ModelDownloadRequest::ComicTextBubble)
+        {
+            ui.label(i18n.tr("Downloading model…", "กำลังดาวน์โหลดโมเดล…"));
+            ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
+        } else if let Some(path) =
+            crate::infrastructure::asset_download_manager::comic_text_model_path()
+        {
+            ui.label(i18n.tr(
+                "Comic Text & Bubble V4-S is installed.",
+                "ติดตั้ง Comic Text & Bubble V4-S แล้ว",
+            ));
+            ui.small(path.display().to_string());
+            if ui
+                .add_enabled(
+                    !download_progress.is_downloading,
+                    egui::Button::new(i18n.tr("Reinstall model", "ติดตั้งโมเดลใหม่")),
+                )
+                .clicked()
+            {
+                let _ = download_trigger_tx.send(ModelDownloadRequest::ComicTextBubble);
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
+        } else if ui
+            .add_enabled(
+                !download_progress.is_downloading,
+                egui::Button::new(i18n.tr("Download V4-S (11 MB)", "ดาวน์โหลด V4-S (11 MB)")),
+            )
+            .clicked()
+        {
+            let _ = download_trigger_tx.send(ModelDownloadRequest::ComicTextBubble);
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
 
     if settings.text_detector == crate::infrastructure::settings::TextDetectorMode::YoloBubble {
         use crate::core::settings::BubbleYoloModel;
@@ -341,7 +408,10 @@ pub fn render_tab_ocr(
             "Small may detect more text but uses more resources.",
             "รุ่น Small อาจตรวจพบข้อความมากขึ้น แต่ใช้ทรัพยากรมากกว่า",
         ));
-        if let Some(error) = &download_progress.error {
+        if let Some(error) = &download_progress.error
+            && download_progress.kind
+                == Some(ModelDownloadRequest::BubbleYolo(settings.bubble_yolo_model))
+        {
             ui.colored_label(
                 egui::Color32::from_rgb(255, 100, 100),
                 format!("{}: {}", i18n.tr("Error", "ข้อผิดพลาด"), i18n.error(error)),
@@ -352,7 +422,9 @@ pub fn render_tab_ocr(
         );
         if !exists {
             ui.add_space(8.0);
-            if download_progress.is_downloading && download_progress.current_file.contains("Bubble")
+            if download_progress.is_downloading
+                && download_progress.kind
+                    == Some(ModelDownloadRequest::BubbleYolo(settings.bubble_yolo_model))
             {
                 ui.horizontal(|ui| {
                     super::super::progress_spinner(ui, 18.0);

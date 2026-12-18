@@ -80,6 +80,15 @@ pub fn build_app(cc: &eframe::CreationContext<'_>, settings: Settings) -> App {
 
     let coordinator = BackgroundCoordinator::new(
         Arc::new(|settings| {
+            if settings.text_detector == crate::core::settings::TextDetectorMode::ComicTextBubble {
+                return Arc::new(
+                    crate::adapters::ocr::comic_text_detector_adapter::ComicTextDetector::new(
+                        settings.perf.gpu_backend,
+                        settings.perf.vram_limit_mb,
+                        settings.perf.worker_threads,
+                    ),
+                ) as Arc<dyn crate::core::ports::BubbleDetector>;
+            }
             Arc::new(
                 crate::adapters::ocr::yolo_bubble_detector_adapter::YoloBubbleDetector::new(
                     settings.perf.gpu_backend,

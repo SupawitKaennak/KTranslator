@@ -108,6 +108,7 @@ Repositories using `main` can change independently of KTranslator.
 | Component | Source and current evidence | Status |
 | --- | --- | --- |
 | Hayai Inpaint Nano | [Pinned model repository](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano/tree/85164ed9a23febf7d17ac8a303b89acf78262764) | Model card declares Apache-2.0. Review its cited components and datasets independently. |
+| Comic Text and Bubble Detector V4-S INT8 | [Pinned model repository](https://huggingface.co/ogkalu/comic-text-and-bubble-detector/tree/16e8a622f91fabc6b5b65c96d32d1183f8843546) | Model card declares Apache-2.0. Review the training datasets and exact model artifact independently. |
 | Manga Bubble YOLO (YOLO26n / YOLO26s) | [Model repository](https://huggingface.co/Kiuyha/Manga-Bubble-YOLO) | Model card declares Apache-2.0; Nano download uses `main`, while Small is pinned to `fb64650`. Review the exact revisions and cited datasets. |
 | Manga-OCR ONNX, tokenizer and configuration | [ONNX conversion](https://huggingface.co/l0wgear/manga-ocr-2025-onnx) | Conversion page did not declare a license at review. Its upstream [Manga-OCR](https://huggingface.co/kha-white/manga-ocr-base) and [2025 model](https://huggingface.co/jzhang533/manga-ocr-base-2025) list Apache-2.0, but that does not establish terms for every conversion artifact. |
 | Manga109 YOLO | [Model repository](https://huggingface.co/deepghs/manga109_yolo) | No model license declaration was identified; exact model rights remain unresolved. |

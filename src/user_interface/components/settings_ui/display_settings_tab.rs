@@ -115,10 +115,14 @@ pub(super) fn render_tab_overlay(
                 }
             });
         }
-        if download_progress.is_downloading && download_progress.current_file.contains("Hayai") {
+        if download_progress.is_downloading
+            && download_progress.kind == Some(crate::core::types::DownloadKind::Inpaint)
+        {
             ui.add(egui::ProgressBar::new(download_progress.progress).show_percentage());
         }
-        if let Some(error) = &download_progress.error {
+        if let Some(error) = &download_progress.error
+            && download_progress.kind == Some(crate::core::types::DownloadKind::Inpaint)
+        {
             ui.colored_label(
                 egui::Color32::RED,
                 format!(

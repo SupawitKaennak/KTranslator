@@ -95,6 +95,96 @@ pub const BUBBLE_YOLO_SMALL_MODEL: ModelAsset<'static> = ModelAsset {
     path: "models/bubble-yolo/yolo26s.onnx",
 };
 
+pub const COMIC_TEXT_MODEL: ModelAsset<'static> = ModelAsset {
+    name: "Comic Text and Bubble Detector",
+    url: "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f91fabc6b5b65c96d32d1183f8843546/detector-v4-s_int8.onnx",
+    path: "models/comic-text-detector/detector-v4-s_int8.onnx",
+};
+const COMIC_TEXT_SHA256: &str = "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79";
+
+pub fn verify_comic_text_model(path: &std::path::Path) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(path).map_err(|e| {
+        anyhow::anyhow!(
+            "Comic text detector model unavailable at {}: {e}",
+            path.display()
+        )
+    })?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash)?;
+    anyhow::ensure!(
+        format!("{:x}", hash.finalize()) == COMIC_TEXT_SHA256,
+        "Comic text detector model checksum mismatch"
+    );
+    Ok(())
+}
+
+/// Check the same search paths for both the UI and detector. Cache checksums
+/// while a file's size and modification time are unchanged.
+pub fn comic_text_model_path() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if !roots.iter().any(|root| root == parent) {
+                roots.push(parent.to_path_buf());
+            }
+        }
+    }
+    resolve_comic_text_model(&roots)
+}
+
+fn resolve_comic_text_model(roots: &[PathBuf]) -> Option<PathBuf> {
+    type Check = (u64, std::time::SystemTime, bool);
+    static CACHE: std::sync::LazyLock<
+        parking_lot::Mutex<std::collections::HashMap<PathBuf, Check>>,
+    > = std::sync::LazyLock::new(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+    for root in roots {
+        let path = root.join(COMIC_TEXT_MODEL.path);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() <= 10 * 1024 * 1024 {
+            continue;
+        }
+        let modified = meta.modified().ok();
+        let cached = modified.and_then(|time| {
+            CACHE
+                .lock()
+                .get(&path)
+                .filter(|(size, last, _)| *size == meta.len() && *last == time)
+                .map(|(_, _, valid)| *valid)
+        });
+        let valid = cached.unwrap_or_else(|| {
+            let valid = verify_comic_text_model(&path).is_ok();
+            if let Some(time) = modified {
+                CACHE.lock().insert(path.clone(), (meta.len(), time, valid));
+            }
+            valid
+        });
+        if valid {
+            return Some(path);
+        }
+    }
+    None
+}
+
+pub async fn download_comic_text_model(
+    progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
+) -> Result<()> {
+    download_asset_list(&[COMIC_TEXT_MODEL], &progress_tx, true, None).await?;
+    let _ = progress_tx.send(DownloadProgress {
+        current_file: "Comic Text and Bubble Detector downloaded successfully!".into(),
+        progress: 1.0,
+        is_downloading: false,
+        error: None,
+        kind: None,
+    });
+    Ok(())
+}
+
 fn bubble_yolo_asset(model: crate::core::settings::BubbleYoloModel) -> ModelAsset<'static> {
     match model {
         crate::core::settings::BubbleYoloModel::Nano => BUBBLE_YOLO_MODEL,
@@ -199,6 +289,7 @@ pub async fn download_inpaint_model(
         progress: 1.0,
         is_downloading: false,
         error: None,
+        kind: None,
     });
     Ok(())
 }
@@ -297,6 +388,7 @@ async fn download_asset_list(
             progress: 0.0,
             is_downloading: true,
             error: None,
+            kind: None,
         };
         let _ = progress_tx.send(progress.clone());
 
@@ -348,6 +440,9 @@ async fn download_asset_list(
             );
         }
         file.flush()?;
+        if asset.path == COMIC_TEXT_MODEL.path {
+            verify_comic_text_model(file.path())?;
+        }
         staged.push((file, dest_path));
     }
 
@@ -380,6 +475,7 @@ pub async fn download_models(
         progress: 1.0,
         is_downloading: false,
         error: None,
+        kind: None,
     });
 
     Ok(())
@@ -437,6 +533,7 @@ async fn download_ppocr_models_at(
         progress: 1.0,
         is_downloading: false,
         error: None,
+        kind: None,
     });
 
     Ok(())
@@ -454,6 +551,7 @@ pub async fn download_bubble_yolo_model(
         progress: 1.0,
         is_downloading: false,
         error: None,
+        kind: None,
     });
 
     Ok(())
@@ -462,6 +560,18 @@ pub async fn download_bubble_yolo_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comic_model_status_rejects_missing_and_corrupt_large_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        assert!(resolve_comic_text_model(std::slice::from_ref(&root)).is_none());
+        let path = root.join(COMIC_TEXT_MODEL.path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(11 * 1024 * 1024).unwrap();
+        assert!(resolve_comic_text_model(&[root]).is_none());
+    }
 
     #[test]
     fn bubble_models_download_to_distinct_matching_paths() {

@@ -85,7 +85,7 @@ impl BackgroundCoordinator {
         }
 
         let yolo_detector =
-            if settings.text_detector == crate::core::settings::TextDetectorMode::YoloBubble {
+            if settings.text_detector != crate::core::settings::TextDetectorMode::None {
                 let mut guard = self.yolo_bubble.lock();
                 if guard.is_none() {
                     *guard = Some((self.detector_factory)(settings));
