@@ -36,6 +36,10 @@ impl DeeplTranslator {
 }
 
 impl Translator for DeeplTranslator {
+    fn supports_source_auto_detection(&self) -> bool {
+        true
+    }
+
     fn translate(
         &self,
         text: &str,

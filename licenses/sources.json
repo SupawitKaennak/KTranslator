@@ -113,5 +113,10 @@
     "file": "licenses/native/directml-1.15.4-ThirdPartyNotices.txt",
     "source": "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg#ThirdPartyNotices.txt",
     "sha256": "2c95795c13ff48a58b6ed916f37901c23d964b5d9d601af422f17ad2172e7950"
+  },
+  {
+    "file": "licenses/crates/whatlang-0.18.0-MIT.txt",
+    "source": "https://raw.githubusercontent.com/greyblake/whatlang-rs/584009bbdbd715681fc1c144ac986814104bedbc/LICENSE",
+    "sha256": "9fb62b415784b27e358a03677cac6b56de73425f4fdbb5f4ecf19650af5dfe0c"
   }
 ]

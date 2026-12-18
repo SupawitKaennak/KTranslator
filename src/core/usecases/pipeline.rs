@@ -334,13 +334,6 @@ impl TranslationPipeline {
                 &ocr_text_base,
                 detected_ocr_lang.as_ref().map(|l| l.as_str()),
             )
-            .or_else(|| {
-                if !ocr_text_base.trim().is_empty() {
-                    detected_ocr_lang.clone()
-                } else {
-                    None
-                }
-            })
         } else {
             None
         };
@@ -416,8 +409,7 @@ impl TranslationPipeline {
                             detected_source_tag = crate::core::language_detector::detect_language(
                                 &ocr_text_base,
                                 detected_ocr_lang.as_ref().map(|l| l.as_str()),
-                            )
-                            .or(detected_source_tag);
+                            );
                             detected_source_str = detected_source_tag.as_ref().map(|l| l.0.clone());
                         }
                     }
@@ -608,16 +600,22 @@ impl TranslationPipeline {
         }
 
         let all_indices: Vec<usize> = (0..blocks.len()).collect();
+        let native_auto = source_lang.is_none()
+            && translator
+                .as_ref()
+                .is_some_and(|provider| provider.supports_source_auto_detection());
         let effective_source_lang = source_lang.as_ref().or(detected_source_tag.as_ref());
-
-        // Only auto-skip same language when configured explicitly or detected with unambiguous non-Latin script.
-        let same_as_target = if let Some(explicit) = source_lang.as_ref() {
-            explicit.0.eq_ignore_ascii_case(&target_lang.0)
-        } else if let Some(detected) = detected_source_tag.as_ref() {
-            detected.0.eq_ignore_ascii_case(&target_lang.0)
+        let provider_source_lang = if native_auto {
+            None
         } else {
-            false
+            effective_source_lang
         };
+
+        // A region may contain several languages. Only an explicit source
+        // selection can safely bypass the provider for the entire region.
+        let same_as_target = source_lang
+            .as_ref()
+            .is_some_and(|explicit| explicit.0.eq_ignore_ascii_case(&target_lang.0));
 
         if same_as_target {
             let block_translations = post_process_blocks(&ocr_text, &all_indices);
@@ -817,7 +815,7 @@ impl TranslationPipeline {
                         .context("No translator provider selected")?,
                     &subset_segments,
                     &subset_guidance,
-                    effective_source_lang,
+                    provider_source_lang,
                     &target_lang,
                     enable_batching,
                     None,
@@ -888,7 +886,7 @@ impl TranslationPipeline {
                         translator,
                         &provider_block_lines,
                         &glossary_guidance_str,
-                        effective_source_lang,
+                        provider_source_lang,
                         &target_lang,
                         enable_batching,
                         context_hint.as_deref(),
@@ -909,7 +907,7 @@ impl TranslationPipeline {
                 let output = crate::core::usecases::translation_runner_usecase::translate_text(
                     translator,
                     &machine_ocr_text,
-                    effective_source_lang,
+                    provider_source_lang,
                     &target_lang,
                     enable_batching,
                     context_hint.as_deref(),

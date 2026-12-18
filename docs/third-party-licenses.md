@@ -30,6 +30,11 @@ upstream notice files. The official CC0 text is included as a reference for
 `hexf-parse`, which declares CC0-1.0; it does not establish provenance of the
 crate's exact contents. Review any new missing entries after dependency changes.
 
+`whatlang` 0.18.0 is used for offline language identification. The published
+crate omits its MIT license file, so the notice from upstream revision
+`584009bbdbd715681fc1c144ac986814104bedbc` is included via the verified
+`licenses/crate-overrides.json` entry.
+
 ## Bundled fonts and artwork
 
 Noto fonts are distributed with their copyright notice and SIL OFL 1.1 text in

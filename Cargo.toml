@@ -41,6 +41,7 @@ wordninja = "0.1"
 symspell = "0.5"
 sha2 = "0.10"
 oar-ocr = { version = "0.11.1", features = ["directml", "cuda", "tensorrt"] }
+whatlang = "0.18"
 
 
 

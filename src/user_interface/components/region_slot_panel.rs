@@ -113,8 +113,8 @@ fn manual_position_editor(
     ui: &mut egui::Ui,
     slot: &mut crate::core::region_slot_state::RegionSlot,
     hint: &str,
-) {
-    let mut rect = slot.rect.or(slot.manual_rect_draft).unwrap_or(Rect {
+) -> egui::Response {
+    let mut rect = slot.rect.unwrap_or(Rect {
         x: 0.0,
         y: 0.0,
         w: 0.0,
@@ -127,37 +127,38 @@ fn manual_position_editor(
     } else {
         0.0
     };
+    let response = ui
+        .add_enabled_ui(has_region, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("X:");
+                ui.add(egui::DragValue::new(&mut rect.x).speed(1.0));
+                ui.add_space(8.0);
+                ui.label("Y:");
+                ui.add(egui::DragValue::new(&mut rect.y).speed(1.0));
+                ui.add_space(8.0);
+                ui.label("W:");
+                ui.add(
+                    egui::DragValue::new(&mut rect.w)
+                        .speed(1.0)
+                        .range(min_width..=9999.0),
+                );
+                ui.add_space(8.0);
+                ui.label("H:");
+                ui.add(
+                    egui::DragValue::new(&mut rect.h)
+                        .speed(1.0)
+                        .range(min_height..=9999.0),
+                );
+            })
+        })
+        .response;
 
-    ui.horizontal(|ui| {
-        ui.label("X:");
-        ui.add(egui::DragValue::new(&mut rect.x).speed(1.0));
-        ui.add_space(8.0);
-        ui.label("Y:");
-        ui.add(egui::DragValue::new(&mut rect.y).speed(1.0));
-        ui.add_space(8.0);
-        ui.label("W:");
-        ui.add(
-            egui::DragValue::new(&mut rect.w)
-                .speed(1.0)
-                .range(min_width..=9999.0),
-        );
-        ui.add_space(8.0);
-        ui.label("H:");
-        ui.add(
-            egui::DragValue::new(&mut rect.h)
-                .speed(1.0)
-                .range(min_height..=9999.0),
-        );
-    });
-
-    if rect.w >= MIN_REGION_WIDTH_PX && rect.h >= MIN_REGION_HEIGHT_PX {
+    if has_region {
         slot.set_capture_rect(rect);
-        slot.manual_rect_draft = None;
     } else {
-        // A zero or incomplete draft is never passed to the capture pipeline.
-        slot.manual_rect_draft = Some(rect);
         ui.label(egui::RichText::new(hint).small().weak());
     }
+    response
 }
 
 pub fn render_slot_item(
@@ -385,77 +386,32 @@ mod tests {
     fn render_manual_editor(
         ctx: &egui::Context,
         slot: &mut crate::core::region_slot_state::RegionSlot,
-    ) {
+    ) -> egui::Response {
+        let mut response = None;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                manual_position_editor(ui, slot, "Select an area");
+                response = Some(manual_position_editor(ui, slot, "Select an area"));
             });
         });
+        response.unwrap()
     }
 
     #[test]
-    fn manual_editor_waits_for_valid_dimensions_before_creating_region() {
+    fn manual_editor_is_disabled_until_an_area_is_selected() {
         let ctx = egui::Context::default();
         let mut slot = crate::core::region_slot_state::RegionSlot::default();
-        render_manual_editor(&ctx, &mut slot);
+        assert!(!render_manual_editor(&ctx, &mut slot).enabled());
         assert_eq!(slot.rect, None);
-        assert_eq!(
-            slot.manual_rect_draft,
-            Some(Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 0.0,
-                h: 0.0
-            })
-        );
 
-        slot.manual_rect_draft = Some(Rect {
-            x: 50.0,
-            y: 60.0,
-            w: 32.0,
-            h: 0.0,
-        });
-        render_manual_editor(&ctx, &mut slot);
-        assert_eq!(slot.rect, None);
-        assert_eq!(slot.manual_rect_draft.unwrap().w, 32.0);
-
-        slot.manual_rect_draft.as_mut().unwrap().h = 24.0;
-        render_manual_editor(&ctx, &mut slot);
-        assert_eq!(
-            slot.rect,
-            Some(Rect {
-                x: 50.0,
-                y: 60.0,
-                w: 32.0,
-                h: 24.0
-            })
-        );
-        assert_eq!(slot.manual_rect_draft, None);
-
-        // Selecting an area replaces an unfinished draft, rather than reviving it.
-        slot.manual_rect_draft = Some(Rect {
-            x: 1.0,
-            y: 2.0,
-            w: 50.0,
-            h: 0.0,
-        });
-        slot.rect = Some(Rect {
+        let selected = Rect {
             x: 100.0,
             y: 200.0,
             w: 80.0,
             h: 40.0,
-        });
-        render_manual_editor(&ctx, &mut slot);
-        assert_eq!(
-            slot.rect,
-            Some(Rect {
-                x: 100.0,
-                y: 200.0,
-                w: 80.0,
-                h: 40.0
-            })
-        );
-        assert_eq!(slot.manual_rect_draft, None);
+        };
+        slot.set_capture_rect(selected);
+        assert!(render_manual_editor(&ctx, &mut slot).enabled());
+        assert_eq!(slot.rect, Some(selected));
     }
 
     fn run_picker_frame(

@@ -206,6 +206,11 @@ pub trait OcrEngine: Send + Sync {
 }
 
 pub trait Translator: Send + Sync {
+    /// Whether this provider can detect the language of each input itself.
+    fn supports_source_auto_detection(&self) -> bool {
+        false
+    }
+
     fn translate(
         &self,
         text: &str,

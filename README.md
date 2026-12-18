@@ -39,6 +39,8 @@ A Windows screen translator that captures a selected region, recognizes text wit
 
 Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน PaddleOCR และ MangaOCR ดาวน์โหลดโมเดลได้จากหน้า OCR System โดย PaddleOCR มีชุดหลายภาษาและชุดเฉพาะภาษาให้เลือก
 
+เมื่อเลือกภาษาต้นฉบับเป็น **Auto Detect** โปรแกรมประเมินภาษาจากข้อความ OCR แบบออฟไลน์ และ Google Translate กับ DeepL จะตรวจภาษาของข้อความที่ส่งไปด้วยตนเอง ข้อความสั้นหรือหลายภาษาปะปนอาจระบุภาษาไม่ได้แน่นอน ทั้งนี้ Auto Detect ไม่ได้ติดตั้งชุดภาษา OCR อัตโนมัติ: Windows OCR ต้องมีชุดภาษาที่ตรง และ PaddleOCR ต้องเลือกโมเดลที่รองรับภาษานั้นก่อน
+
 ใน **OCR System → Text Detector** สามารถเลือก **Comic Text & Bubble (ogkalu)** และดาวน์โหลดโมเดล V4-S INT8 ได้ โมเดลช่วยค้นหากรอบคำพูดและบริเวณข้อความก่อนส่งให้ OCR อ่าน บางข้อความอาจตรวจไม่พบ หากผลไม่ครบให้ลองเลือก `None` เพื่ออ่านเต็มพื้นที่
 
 เปิด **Smart Text Grouping** ใน **Text Cleaning** เพื่อรวมบรรทัดที่น่าจะเป็นข้อความเดียวกันก่อนแปล หรือปิดเพื่อแปลแยกแต่ละบรรทัด ค่า Text Layout Analysis Heuristics ใช้ปรับระยะการรวมเมื่อเปิดการจัดกลุ่ม
@@ -110,6 +112,8 @@ Change the interface language in **Settings → General → UI Language**. Thai,
 ### OCR and text placement
 
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
+
+With **Auto Detect** as the source, KTranslator estimates the OCR text language offline; Google Translate and DeepL perform their own detection for the text they receive. Short or mixed-language text can be ambiguous. Auto Detect does not install OCR languages: Windows OCR requires the corresponding language pack, and PaddleOCR requires a model that supports the source language.
 
 For game dialogue that appears gradually, enable **Wait for OCR text to stop changing** in **Performance Tuning** to wait for stable text before translation. You can adjust the stability delay and maximum wait. This option is off by default and may use more OCR resources when the image changes frequently.
 

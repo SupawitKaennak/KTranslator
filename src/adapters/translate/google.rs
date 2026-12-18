@@ -145,6 +145,10 @@ fn extract_separate_translations(
 }
 
 impl Translator for GoogleTranslator {
+    fn supports_source_auto_detection(&self) -> bool {
+        true
+    }
+
     fn batch_segment_separator(&self) -> Option<&'static str> {
         Some(" ||| ")
     }
