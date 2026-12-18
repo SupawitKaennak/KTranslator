@@ -116,12 +116,12 @@ pub fn perform_ocr(
     let mut detected_ocr_lang: Option<crate::core::types::LanguageTag> = None;
 
     // Run the selected text detector
-    if matches!(text_detector_mode, TextDetectorMode::YoloBubble) {
+    if text_detector_mode != TextDetectorMode::None {
         match text_detector_mode {
-            TextDetectorMode::YoloBubble => {
+            TextDetectorMode::YoloBubble | TextDetectorMode::ComicTextBubble => {
                 {
                     let detector = yolo_detector
-                        .ok_or_else(|| anyhow::anyhow!("YOLO detector is not available"))?;
+                        .ok_or_else(|| anyhow::anyhow!("Text detector is not available"))?;
                     {
                         let mut bubbles = detector.detect(frame)?;
                         if !bubbles.is_empty() {
@@ -148,7 +148,7 @@ pub fn perform_ocr(
         }
     }
 
-    let yolo_bubbles = detection_boxes.clone();
+    let mut yolo_bubbles = detection_boxes.clone();
     let detection_time = detection_started.elapsed();
 
     // Standard detection behavior (Crop & OCR)
@@ -215,7 +215,17 @@ pub fn perform_ocr(
         }
     }
 
-    // Fall back to the full frame when no speech bubbles are detected.
+    // A detector can return boxes for artwork without producing any OCR text.
+    // Give full-frame OCR a chance in that case as well.
+    if text_detector_mode == TextDetectorMode::ComicTextBubble
+        && detection_successful
+        && grouped_ocr_lines.is_empty()
+    {
+        detection_successful = false;
+        yolo_bubbles.clear();
+    }
+
+    // Fall back to the full frame when no useful text was found in crops.
     if !detection_successful {
         crate::core::usecases::image_processing_usecase::validate_output_size(
             frame.width,
@@ -398,6 +408,59 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn comic_detector_empty_crops_fall_back_to_full_frame() {
+        struct OneBox;
+        impl BubbleDetector for OneBox {
+            fn detect(&self, _: &FrameRgba) -> anyhow::Result<Vec<BubbleRegion>> {
+                Ok(vec![BubbleRegion {
+                    x1: 10.0,
+                    y1: 10.0,
+                    x2: 30.0,
+                    y2: 30.0,
+                }])
+            }
+        }
+        struct FullFrameOnly;
+        impl OcrEngine for FullFrameOnly {
+            fn recognize_lines(
+                &self,
+                frame: FrameRgba,
+                _: Option<&LanguageTag>,
+            ) -> anyhow::Result<Vec<OcrTextLine>> {
+                Ok(if frame.width == 100 {
+                    vec![OcrTextLine {
+                        text: "recovered".into(),
+                        w: 20.0,
+                        h: 10.0,
+                        ..Default::default()
+                    }]
+                } else {
+                    vec![]
+                })
+            }
+        }
+        let frame = FrameRgba {
+            width: 100,
+            height: 50,
+            data: Arc::new(vec![255; 100 * 50 * 4]),
+        };
+        let engine: Arc<dyn OcrEngine> = Arc::new(FullFrameOnly);
+        let (groups, boxes, _) = perform_ocr(
+            &frame,
+            &engine,
+            None,
+            Some(&OneBox),
+            TextDetectorMode::ComicTextBubble,
+            &ImageProcessingSettings::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(groups[0][0].text, "recovered");
+        assert_eq!(groups[0][0].bubble_idx, None);
+        assert!(boxes.is_empty());
     }
 
     #[test]

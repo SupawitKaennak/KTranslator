@@ -3,7 +3,6 @@ use crate::core::types::{
     BlockTranslationCache, DownloadProgress, TextTranslationCache, TranslationCache,
 };
 use crate::infrastructure::platform::PlatformServices;
-use crate::infrastructure::settings::PpocrModelSuite;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -88,10 +87,4 @@ pub struct DownloadManager {
     pub progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum ModelDownloadRequest {
-    MangaOcr,
-    Paddle(PpocrModelSuite),
-    BubbleYolo(crate::core::settings::BubbleYoloModel),
-    Inpaint,
-}
+pub use crate::core::types::DownloadKind as ModelDownloadRequest;

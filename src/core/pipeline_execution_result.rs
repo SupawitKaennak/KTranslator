@@ -136,6 +136,12 @@ pub enum BgResult {
         slot_idx: usize,
         language_version: u32,
     },
+    /// OCR text is still changing or has not been stable for long enough.
+    WaitingTextStable {
+        slot_idx: usize,
+        language_version: u32,
+        snapshot: crate::core::text_stability::TextWaitSnapshot,
+    },
     /// The frame matches a cached translation.
     CacheHit {
         slot_idx: usize,
@@ -153,6 +159,17 @@ pub enum BgResult {
         slot_idx: usize,
         language_version: u32,
         ocr_text: String,
+    },
+    /// Previously translated blocks with their current OCR positions, while new blocks translate.
+    CachedBlocksPreview {
+        slot_idx: usize,
+        language_version: u32,
+        frame_hash: u64,
+        ocr_text: String,
+        translated: String,
+        ocr_lines: Vec<OcrTextLine>,
+        trans_lines: Vec<String>,
+        yolo_bubbles: Vec<OcrTextLine>,
     },
     /// Direct status update for the UI spinner/label
     StatusUpdate {
@@ -175,8 +192,10 @@ impl BgResult {
             | Self::Unchanged { slot_idx, .. }
             | Self::HashChanged { slot_idx, .. }
             | Self::WaitingDebounce { slot_idx, .. }
+            | Self::WaitingTextStable { slot_idx, .. }
             | Self::CacheHit { slot_idx, .. }
             | Self::OcrPreview { slot_idx, .. }
+            | Self::CachedBlocksPreview { slot_idx, .. }
             | Self::StatusUpdate { slot_idx, .. }
             | Self::Error { slot_idx, .. } => *slot_idx = index,
         }

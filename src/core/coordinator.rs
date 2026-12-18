@@ -85,7 +85,7 @@ impl BackgroundCoordinator {
         }
 
         let yolo_detector =
-            if settings.text_detector == crate::core::settings::TextDetectorMode::YoloBubble {
+            if settings.text_detector != crate::core::settings::TextDetectorMode::None {
                 let mut guard = self.yolo_bubble.lock();
                 if guard.is_none() {
                     *guard = Some((self.detector_factory)(settings));
@@ -128,6 +128,7 @@ impl BackgroundCoordinator {
                 slots_runtime[i].last_langs = (cur_src, cur_tgt);
                 slots_runtime[i].last_ppocr_model = Some(settings.ppocr_model);
                 slots_runtime[i].last_hash = 0;
+                slots_runtime[i].text_stability = None;
                 slots_runtime[i].last_detected_source_lang = None;
                 slots_runtime[i].recent_translations.clear();
                 translation_cache.lock().clear();
@@ -198,6 +199,30 @@ impl BackgroundCoordinator {
                 }
             }
 
+            let text_wait = if settings.realtime.wait_for_stable_text {
+                let scope = crate::core::text_stability::TextStabilityScope {
+                    rect: slot.rect.unwrap(),
+                    display_id: slot.display_id,
+                    language_version: slot.language_version,
+                    delay_ms: settings.realtime.text_stability_delay_ms,
+                    max_wait_ms: settings.realtime.text_stability_max_wait_ms,
+                };
+                Some(
+                    slots_runtime[i]
+                        .text_stability
+                        .clone()
+                        .filter(|snapshot| snapshot.scope == scope)
+                        .unwrap_or_else(|| crate::core::text_stability::TextWaitSnapshot {
+                            scope,
+                            state: Default::default(),
+                            frame_hash: None,
+                            ocr: None,
+                        }),
+                )
+            } else {
+                slots_runtime[i].text_stability = None;
+                None
+            };
             let task = SlotTask {
                 context: crate::core::usecases::pipeline::PipelineContext {
                     slot_idx: i,
@@ -224,6 +249,8 @@ impl BackgroundCoordinator {
                     smart_merge: settings.smart_merge_enabled(),
                     manga_layout: settings.ocr_mode == crate::core::settings::OcrMode::Manga,
                     debounce_timeout_ms: settings.realtime.debounce_timeout_ms,
+                    max_unstable_wait_ms: settings.realtime.max_unstable_wait_ms,
+                    text_wait,
                     img_proc_cfg: settings.img_proc.clone(),
                     txt_proc_cfg: settings.txt_proc.clone(),
                     regex_rules: settings.regex_rules.clone(),

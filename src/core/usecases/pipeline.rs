@@ -58,6 +58,8 @@ pub struct PipelineContext {
     pub smart_merge: bool,
     pub manga_layout: bool,
     pub debounce_timeout_ms: u64,
+    pub max_unstable_wait_ms: u64,
+    pub text_wait: Option<crate::core::text_stability::TextWaitSnapshot>,
     pub img_proc_cfg: crate::core::settings::ImageProcessingSettings,
     pub txt_proc_cfg: crate::core::settings::TextProcessingSettings,
     pub regex_rules: Vec<crate::core::settings::RegexRule>,
@@ -108,6 +110,8 @@ impl TranslationPipeline {
             smart_merge,
             manga_layout,
             debounce_timeout_ms,
+            max_unstable_wait_ms,
+            mut text_wait,
             img_proc_cfg,
             txt_proc_cfg,
             regex_rules,
@@ -166,17 +170,26 @@ impl TranslationPipeline {
             target_lang.0.clone(),
         );
 
-        match (FrameStability {
-            hash,
-            previous_hash: prev_hash,
-            stable_hash,
-            stable_since_ms,
-            first_unstable_at,
-            now_ms: now,
-            debounce_ms: debounce_timeout_ms,
-        })
-        .decide()
-        {
+        let decision = if let Some(wait) = &text_wait {
+            if hash == prev_hash && prev_hash != 0 && wait.state.started_ms.is_none() {
+                StabilityDecision::Unchanged
+            } else {
+                StabilityDecision::Ready
+            }
+        } else {
+            (FrameStability {
+                hash,
+                previous_hash: prev_hash,
+                stable_hash,
+                stable_since_ms,
+                first_unstable_at,
+                now_ms: now,
+                debounce_ms: debounce_timeout_ms,
+                max_unstable_ms: max_unstable_wait_ms,
+            })
+            .decide()
+        };
+        match decision {
             StabilityDecision::Unchanged => {
                 return Ok(BgResult::Unchanged {
                     slot_idx,
@@ -204,7 +217,8 @@ impl TranslationPipeline {
             ));
         }
 
-        if !force_retranslate
+        if text_wait.is_none()
+            && !force_retranslate
             && let Some(cache_hit) = crate::core::usecases::pipeline_cache::check_cache(
                 &cache_arc,
                 &cache_key,
@@ -224,37 +238,59 @@ impl TranslationPipeline {
         });
         wake();
 
-        let ocr_started = std::time::Instant::now();
-        let (grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
-            crate::core::usecases::pipeline_ocr::perform_ocr(
-                &frame,
-                &ocr_engine,
-                source_lang.as_ref(),
-                yolo_detector.as_deref(),
-                text_detector_mode,
-                &img_proc_cfg,
+        let reused_ocr = text_wait
+            .as_ref()
+            .filter(|wait| wait.frame_hash == Some(hash))
+            .and_then(|wait| wait.ocr.clone());
+        let cached_ocr = if let Some(ocr) = reused_ocr {
+            ocr
+        } else {
+            let ocr_started = std::time::Instant::now();
+            let (grouped_ocr_lines, yolo_bubbles, detected_ocr_lang) =
+                crate::core::usecases::pipeline_ocr::perform_ocr(
+                    &frame,
+                    &ocr_engine,
+                    source_lang.as_ref(),
+                    yolo_detector.as_deref(),
+                    text_detector_mode,
+                    &img_proc_cfg,
+                    jp_merge_vertical,
+                )?;
+            tracing::debug!(
+                slot = slot_idx,
+                elapsed_ms = ocr_started.elapsed().as_millis(),
+                groups = grouped_ocr_lines.len(),
+                bubbles = yolo_bubbles.len(),
+                "Detection and OCR completed"
+            );
+            let prepared = crate::core::usecases::pipeline_ocr::prepare_layout(
+                grouped_ocr_lines,
+                manga_layout,
+                smart_merge,
                 jp_merge_vertical,
-            )?;
-        tracing::debug!(
-            slot = slot_idx,
-            elapsed_ms = ocr_started.elapsed().as_millis(),
-            groups = grouped_ocr_lines.len(),
-            bubbles = yolo_bubbles.len(),
-            "Detection and OCR completed"
-        );
-
-        let crate::core::usecases::pipeline_ocr::PreparedOcr {
+                &txt_proc_cfg,
+            );
+            crate::core::text_stability::CachedOcr {
+                blocks: prepared.blocks,
+                lines: prepared.lines,
+                block_sizes: prepared.block_sizes,
+                text: prepared.text,
+                bubbles: yolo_bubbles,
+                language: detected_ocr_lang,
+            }
+        };
+        if let Some(wait) = &mut text_wait {
+            wait.frame_hash = Some(hash);
+            wait.ocr = Some(cached_ocr.clone());
+        }
+        let crate::core::text_stability::CachedOcr {
             blocks,
             lines: ocr_lines,
             block_sizes,
             text: mut ocr_text_base,
-        } = crate::core::usecases::pipeline_ocr::prepare_layout(
-            grouped_ocr_lines,
-            manga_layout,
-            smart_merge,
-            jp_merge_vertical,
-            &txt_proc_cfg,
-        );
+            bubbles: yolo_bubbles,
+            language: detected_ocr_lang,
+        } = cached_ocr;
 
         // Publish OCR immediately, independently of any cache lookup or network call.
         let _ = status_tx.send(BgResult::OcrPreview {
@@ -264,19 +300,40 @@ impl TranslationPipeline {
         });
         wake();
 
+        if let Some(wait) = &mut text_wait {
+            if ocr_text_base.trim().is_empty() {
+                return Ok(BgResult::Done {
+                    slot_idx,
+                    language_version,
+                    ocr_text: String::new(),
+                    translated: String::new(),
+                    frame_hash: hash,
+                    ocr_lines: Vec::new(),
+                    trans_lines: Vec::new(),
+                    yolo_bubbles,
+                    detected_source_lang: None,
+                });
+            }
+            if !wait.state.observe(
+                &ocr_text_base,
+                crate::core::utils::now_ms(),
+                wait.scope.delay_ms,
+                wait.scope.max_wait_ms,
+            ) {
+                return Ok(BgResult::WaitingTextStable {
+                    slot_idx,
+                    language_version,
+                    snapshot: wait.clone(),
+                });
+            }
+        }
+
         // Detect actual source language from recognized text when slot is in Auto Detect mode (`source_lang == None`).
         let mut detected_source_tag = if source_lang.is_none() {
             crate::core::language_detector::detect_language(
                 &ocr_text_base,
                 detected_ocr_lang.as_ref().map(|l| l.as_str()),
             )
-            .or_else(|| {
-                if !ocr_text_base.trim().is_empty() {
-                    detected_ocr_lang.clone()
-                } else {
-                    None
-                }
-            })
         } else {
             None
         };
@@ -352,8 +409,7 @@ impl TranslationPipeline {
                             detected_source_tag = crate::core::language_detector::detect_language(
                                 &ocr_text_base,
                                 detected_ocr_lang.as_ref().map(|l| l.as_str()),
-                            )
-                            .or(detected_source_tag);
+                            );
                             detected_source_str = detected_source_tag.as_ref().map(|l| l.0.clone());
                         }
                     }
@@ -544,16 +600,22 @@ impl TranslationPipeline {
         }
 
         let all_indices: Vec<usize> = (0..blocks.len()).collect();
+        let native_auto = source_lang.is_none()
+            && translator
+                .as_ref()
+                .is_some_and(|provider| provider.supports_source_auto_detection());
         let effective_source_lang = source_lang.as_ref().or(detected_source_tag.as_ref());
-
-        // Only auto-skip same language when configured explicitly or detected with unambiguous non-Latin script.
-        let same_as_target = if let Some(explicit) = source_lang.as_ref() {
-            explicit.0.eq_ignore_ascii_case(&target_lang.0)
-        } else if let Some(detected) = detected_source_tag.as_ref() {
-            detected.0.eq_ignore_ascii_case(&target_lang.0)
+        let provider_source_lang = if native_auto {
+            None
         } else {
-            false
+            effective_source_lang
         };
+
+        // A region may contain several languages. Only an explicit source
+        // selection can safely bypass the provider for the entire region.
+        let same_as_target = source_lang
+            .as_ref()
+            .is_some_and(|explicit| explicit.0.eq_ignore_ascii_case(&target_lang.0));
 
         if same_as_target {
             let block_translations = post_process_blocks(&ocr_text, &all_indices);
@@ -674,6 +736,44 @@ impl TranslationPipeline {
             missing_indices = all_indices.clone();
         }
 
+        // Show known manga blocks at their newly detected positions while the provider
+        // translates the newly visible blocks. Do not render unresolved blocks.
+        if manga_layout && !missing_indices.is_empty() && missing_indices.len() < blocks.len() {
+            let mut preview_lines = Vec::new();
+            let mut preview_sizes = Vec::new();
+            let mut preview_translations = Vec::new();
+            let mut offset = 0;
+            for (index, &size) in block_sizes.iter().enumerate() {
+                if let Some(Some(translation)) = resolved_blocks.get(index)
+                    && !translation.trim().is_empty()
+                    && let Some(lines) = ocr_lines.get(offset..offset + size)
+                {
+                    preview_lines.extend_from_slice(lines);
+                    preview_sizes.push(size);
+                    preview_translations.push(translation.clone());
+                }
+                offset += size;
+            }
+            if !preview_lines.is_empty() {
+                let preview_text = preview_lines
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let _ = status_tx.send(BgResult::CachedBlocksPreview {
+                    slot_idx,
+                    language_version,
+                    frame_hash: hash,
+                    ocr_text: preview_text,
+                    translated: build_joined_translation(&preview_translations),
+                    ocr_lines: preview_lines,
+                    trans_lines: align_blocks_to_lines(&preview_translations, &preview_sizes),
+                    yolo_bubbles: yolo_bubbles.clone(),
+                });
+                wake();
+            }
+        }
+
         let mut new_block_cache_entries = Vec::new();
         let block_translations = if can_use_block_cache && missing_indices.is_empty() {
             // Every block hit per-block cache — zero API calls needed!
@@ -715,7 +815,7 @@ impl TranslationPipeline {
                         .context("No translator provider selected")?,
                     &subset_segments,
                     &subset_guidance,
-                    effective_source_lang,
+                    provider_source_lang,
                     &target_lang,
                     enable_batching,
                     None,
@@ -786,7 +886,7 @@ impl TranslationPipeline {
                         translator,
                         &provider_block_lines,
                         &glossary_guidance_str,
-                        effective_source_lang,
+                        provider_source_lang,
                         &target_lang,
                         enable_batching,
                         context_hint.as_deref(),
@@ -807,7 +907,7 @@ impl TranslationPipeline {
                 let output = crate::core::usecases::translation_runner_usecase::translate_text(
                     translator,
                     &machine_ocr_text,
-                    effective_source_lang,
+                    provider_source_lang,
                     &target_lang,
                     enable_batching,
                     context_hint.as_deref(),

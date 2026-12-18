@@ -136,5 +136,11 @@
     "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE-ZLIB",
     "sha256": "7fa429541e55b1509909e058f2d21a37467e4958ec713b357f6e0cf9dc4ee352",
     "vcs": "69502ce83fdfecdd0beefd677e2abb3781b29d98"
+  },
+  "whatlang@0.18.0": {
+    "file": "licenses/crates/whatlang-0.18.0-MIT.txt",
+    "source": "https://raw.githubusercontent.com/greyblake/whatlang-rs/584009bbdbd715681fc1c144ac986814104bedbc/LICENSE",
+    "sha256": "9fb62b415784b27e358a03677cac6b56de73425f4fdbb5f4ecf19650af5dfe0c",
+    "vcs": "584009bbdbd715681fc1c144ac986814104bedbc"
   }
 }

@@ -13,6 +13,7 @@ pub mod settings;
 pub mod spell_correction;
 pub mod text_cleaning_pipeline;
 pub mod text_layout_analyzer;
+pub mod text_stability;
 pub mod types;
 pub mod usecases;
 pub mod utils;

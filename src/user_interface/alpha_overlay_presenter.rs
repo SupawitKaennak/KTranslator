@@ -53,7 +53,15 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 /// Wake GPU readback callbacks without relying on unrelated viewport redraws.
 /// The worker sleeps indefinitely unless at least one capture is pending.
 #[derive(Clone)]
-struct GpuPoller(mpsc::Sender<()>);
+struct GpuPoller(mpsc::Sender<()>, Arc<AtomicU64>);
+
+pub fn set_gpu_poll_interval(ctx: &egui::Context, interval_ms: u64) {
+    if let Some(poller) =
+        ctx.data(|data| data.get_temp::<GpuPoller>(egui::Id::new("overlay_gpu_poller")))
+    {
+        poller.1.store(interval_ms, Ordering::Relaxed);
+    }
+}
 
 pub fn install_gpu_poller(ctx: &egui::Context, device: eframe::wgpu::Device) {
     match start_gpu_poller(ctx, move || {
@@ -76,6 +84,8 @@ fn start_gpu_poller(
     let (tx, rx) = mpsc::channel();
     let targets = registry(ctx);
     let worker_ctx = ctx.clone();
+    let interval_ms = Arc::new(AtomicU64::new(0));
+    let worker_interval = interval_ms.clone();
     std::thread::Builder::new()
         .name("overlay-gpu-poll".into())
         .spawn(move || {
@@ -100,24 +110,16 @@ fn start_gpu_poller(
                     for &(viewport, _) in &pending {
                         worker_ctx.request_repaint_of(viewport);
                     }
-                    let youngest = pending
-                        .iter()
-                        .map(|(_, age)| *age)
-                        .min()
-                        .unwrap_or_default();
-                    std::thread::sleep(gpu_poll_interval(youngest));
+                    let interval = worker_interval.load(Ordering::Relaxed);
+                    if interval == 0 {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::sleep(Duration::from_millis(interval));
+                    }
                 }
             }
         })?;
-    Ok(GpuPoller(tx))
-}
-
-fn gpu_poll_interval(pending_age: Duration) -> Duration {
-    if pending_age < Duration::from_millis(120) {
-        Duration::from_millis(10)
-    } else {
-        Duration::from_millis(75)
-    }
+    Ok(GpuPoller(tx, interval_ms))
 }
 
 pub fn shutdown(ctx: &egui::Context) {

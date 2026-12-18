@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use windows::Media::Ocr::OcrEngine;
 
 use crate::core::{
-    language_detector::{normalize_base_tag, score_ocr_quality},
+    language_detector::{normalize_base_tag, ocr_pack_matches_text, score_ocr_quality},
     ports::{FrameRgba, OcrEngine as OcrEngineTrait, OcrTextLine},
     types::LanguageTag,
 };
@@ -469,10 +469,15 @@ impl OcrEngineTrait for WindowsOcr {
                 tried_idx = Some(idx);
                 if let Ok(lines) = Self::run_engine_on_bitmap(engine, &bitmap, scale) {
                     let q = score_ocr_quality(&lines, base_tag);
-                    if q.is_confident {
+                    let language_matches = ocr_pack_matches_text(&lines, base_tag);
+                    if q.is_confident && language_matches {
                         return Ok((lines, Some(LanguageTag(base_tag.clone()))));
                     }
-                    best_score = q.score + 0.05;
+                    best_score = if language_matches {
+                        q.score + 0.05
+                    } else {
+                        q.score * 0.7
+                    };
                     best_meaningful = q.meaningful_chars;
                     best_lines = lines;
                     best_base_tag = Some(base_tag.clone());
@@ -487,10 +492,15 @@ impl OcrEngineTrait for WindowsOcr {
             }
             if let Ok(lines) = Self::run_engine_on_bitmap(engine, &bitmap, scale) {
                 let q = score_ocr_quality(&lines, base_tag);
-                if q.score > best_score
-                    || (q.score == best_score && q.meaningful_chars > best_meaningful)
+                let score = if ocr_pack_matches_text(&lines, base_tag) {
+                    q.score
+                } else {
+                    q.score * 0.7
+                };
+                if score > best_score
+                    || (score == best_score && q.meaningful_chars > best_meaningful)
                 {
-                    best_score = q.score;
+                    best_score = score;
                     best_meaningful = q.meaningful_chars;
                     best_lines = lines;
                     best_base_tag = Some(base_tag.clone());

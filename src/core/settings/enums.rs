@@ -150,6 +150,8 @@ pub enum TextDetectorMode {
     None,
     /// YOLO Bubble Detector — optimized for manga/comic speech bubbles
     YoloBubble,
+    /// RT-DETR comic bubbles and free text.
+    ComicTextBubble,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -174,9 +176,10 @@ impl<'de> Deserialize<'de> for TextDetectorMode {
         match value.as_str() {
             "None" | "CraftRegion" => Ok(Self::None),
             "YoloBubble" | "YoloFullPageHybrid" => Ok(Self::YoloBubble),
+            "ComicTextBubble" => Ok(Self::ComicTextBubble),
             _ => Err(serde::de::Error::unknown_variant(
                 &value,
-                &["None", "YoloBubble"],
+                &["None", "YoloBubble", "ComicTextBubble"],
             )),
         }
     }
@@ -206,6 +209,16 @@ mod detector_mode_tests {
         let json = serde_json::to_string(&settings).unwrap();
         let decoded: crate::core::settings::Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.bubble_yolo_model, BubbleYoloModel::Small);
+    }
+
+    #[test]
+    fn comic_detector_selection_round_trips() {
+        let value = TextDetectorMode::ComicTextBubble;
+        let encoded = serde_json::to_string(&value).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TextDetectorMode>(&encoded).unwrap(),
+            value
+        );
     }
 }
 

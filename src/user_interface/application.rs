@@ -138,6 +138,7 @@ fn invalidate_capture_work(model: &mut AppModel, runtimes: &mut [SlotRuntimeStat
         slot.stable_since_ms = 0;
         if let Some(runtime) = runtimes.get_mut(index) {
             runtime.last_hash = 0;
+            runtime.text_stability = None;
             runtime.pending_result = None;
             runtime.last_stable_ocr_text.clear();
             runtime.identical_frames_count = 0;
@@ -220,6 +221,7 @@ impl App {
         for runtime in slots_runtime {
             runtime.error_streak = 0;
             runtime.last_hash = 0;
+            runtime.text_stability = None;
             runtime.first_unstable_at = 0;
             runtime.last_stable_ocr_text.clear();
             runtime.identical_frames_count = 0;
@@ -280,6 +282,12 @@ impl App {
         let cache_limit_changed =
             updated.perf.max_cache_entries != self.settings.perf.max_cache_entries;
         let realtime_changed = updated.realtime != self.settings.realtime;
+        let text_wait_changed = updated.realtime.wait_for_stable_text
+            != self.settings.realtime.wait_for_stable_text
+            || updated.realtime.text_stability_delay_ms
+                != self.settings.realtime.text_stability_delay_ms
+            || updated.realtime.text_stability_max_wait_ms
+                != self.settings.realtime.text_stability_max_wait_ms;
         let txt_proc_changed = updated.txt_proc != self.settings.txt_proc;
         let img_proc_changed = updated.img_proc != self.settings.img_proc;
         let text_detector_changed = updated.text_detector != self.settings.text_detector
@@ -302,13 +310,19 @@ impl App {
             || updated.overlay_text_align != self.settings.overlay_text_align
             || updated.show_yolo_debug_borders != self.settings.show_yolo_debug_borders;
 
-        let rebuild_trans = updated.translator_config_changed(&self.settings);
+        let rebuild_trans = updated.translator_config_changed(&self.settings)
+            || updated.realtime.retry_delay_ms != self.settings.realtime.retry_delay_ms;
 
         if text_detector_changed || onnx_config_changed {
             self.coordinator.invalidate_detectors();
         }
 
         self.settings = updated;
+        #[cfg(target_os = "windows")]
+        crate::user_interface::alpha_overlay_presenter::set_gpu_poll_interval(
+            ctx,
+            self.settings.realtime.overlay_gpu_poll_ms,
+        );
         crate::infrastructure::history_recorder::set_recording_enabled(
             self.settings.history_recording_enabled,
         );
@@ -375,6 +389,18 @@ impl App {
             invalidate_capture_work(&mut self.model.lock(), &mut self.slots_runtime);
             self.reprocess_pending = true;
             self.last_reprocess_update_ms = crate::core::utils::now_ms();
+        }
+        if !rebuild_capture
+            && (text_wait_changed
+                || (self.settings.realtime.wait_for_stable_text
+                    && (txt_proc_changed
+                        || img_proc_changed
+                        || text_detector_changed
+                        || ocr_mode_changed
+                        || smart_merge_changed
+                        || rebuild_ocr)))
+        {
+            invalidate_capture_work(&mut self.model.lock(), &mut self.slots_runtime);
         }
         if realtime_changed
             || txt_proc_changed
@@ -733,11 +759,15 @@ impl eframe::App for App {
 
         if self.reprocess_pending {
             let now = crate::core::utils::now_ms();
-            if now.saturating_sub(self.last_reprocess_update_ms) > 500 {
+            let delay = self.settings.realtime.settings_apply_delay_ms;
+            let elapsed = now.saturating_sub(self.last_reprocess_update_ms);
+            if elapsed >= delay {
                 self.reprocess_pending = false;
                 self.force_reprocess_all_slots();
             } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                ctx.request_repaint_after(std::time::Duration::from_millis(
+                    delay.saturating_sub(elapsed),
+                ));
             }
         }
 
@@ -772,7 +802,7 @@ impl eframe::App for App {
             match out {
                 RegionOutcome::Done { slot, rect } => {
                     if let Some(s) = self.model.lock().slots.get_mut(slot) {
-                        s.rect = Some(rect);
+                        s.set_capture_rect(rect);
                     }
                 }
                 RegionOutcome::Cancelled => {}
@@ -933,6 +963,7 @@ impl eframe::App for App {
                             &self.slots_runtime[i],
                             &self.available_screens,
                             self.settings.ui_language,
+                            self.settings.realtime.capture_interval_override_ms,
                         );
                         if resp.should_remove {
                             remove_idx = Some(i);
@@ -1019,7 +1050,7 @@ impl eframe::App for App {
         }
 
         if min_wait_ms != u64::MAX {
-            ctx.request_repaint_after(std::time::Duration::from_millis(min_wait_ms.max(5)));
+            ctx.request_repaint_after(std::time::Duration::from_millis(min_wait_ms));
         }
 
         // Keep polling while any slot has a background task running or if a download is active.

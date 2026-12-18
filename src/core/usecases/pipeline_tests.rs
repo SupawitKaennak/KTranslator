@@ -38,11 +38,51 @@ impl OcrEngine for MockOcr {
     }
 }
 
+struct HintingOcr(MockOcr);
+impl OcrEngine for HintingOcr {
+    fn recognize_lines(
+        &self,
+        frame: FrameRgba,
+        hint: Option<&LanguageTag>,
+    ) -> anyhow::Result<Vec<OcrTextLine>> {
+        self.0.recognize_lines(frame, hint)
+    }
+
+    fn recognize_lines_with_scale(
+        &self,
+        frame: FrameRgba,
+        hint: Option<&LanguageTag>,
+        _scale: f32,
+    ) -> anyhow::Result<(Vec<OcrTextLine>, Option<LanguageTag>)> {
+        Ok((
+            self.0.recognize_lines(frame, hint)?,
+            Some(LanguageTag("en-US".into())),
+        ))
+    }
+}
+
 struct MockTranslator {
     calls: AtomicUsize,
     seen_inputs: Mutex<Vec<String>>,
     seen_sources: Mutex<Vec<Option<String>>>,
     responses: Mutex<Vec<String>>,
+}
+
+struct NativeAutoTranslator(MockTranslator);
+impl Translator for NativeAutoTranslator {
+    fn supports_source_auto_detection(&self) -> bool {
+        true
+    }
+
+    fn translate(
+        &self,
+        text: &str,
+        source: Option<&LanguageTag>,
+        target: &LanguageTag,
+        context_hint: Option<&str>,
+    ) -> anyhow::Result<String> {
+        self.0.translate(text, source, target, context_hint)
+    }
 }
 impl Translator for MockTranslator {
     fn translate(
@@ -97,6 +137,124 @@ fn mk_line(text: &str, x: f32, y: f32, w: f32, h: f32) -> OcrTextLine {
 }
 
 #[test]
+fn text_wait_defers_provider_and_reuses_ocr_for_an_unchanged_frame() {
+    use crate::core::text_stability::{TextStability, TextStabilityScope, TextWaitSnapshot};
+    struct CountingOcr {
+        calls: AtomicUsize,
+        inner: MockOcr,
+    }
+    impl OcrEngine for CountingOcr {
+        fn recognize_lines(
+            &self,
+            frame: FrameRgba,
+            lang: Option<&LanguageTag>,
+        ) -> anyhow::Result<Vec<OcrTextLine>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.recognize_lines(frame, lang)
+        }
+    }
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 500.0,
+        h: 600.0,
+    };
+    let capture: Arc<dyn FrameSource> =
+        Arc::new(MockCapture(Mutex::new(vec![mk_frame(32), mk_frame(64)])));
+    let ocr = Arc::new(CountingOcr {
+        calls: AtomicUsize::new(0),
+        inner: MockOcr(Mutex::new(vec![
+            vec![mk_line("Hel", 10.0, 10.0, 100.0, 20.0)],
+            vec![mk_line("Hello there", 10.0, 10.0, 160.0, 20.0)],
+        ])),
+    });
+    let translator = Arc::new(MockTranslator {
+        calls: AtomicUsize::new(0),
+        seen_inputs: Mutex::new(Vec::new()),
+        seen_sources: Mutex::new(Vec::new()),
+        responses: Mutex::new(vec!["translated".into()]),
+    });
+    let scope = TextStabilityScope {
+        rect,
+        display_id: 0,
+        language_version: 0,
+        delay_ms: 500,
+        max_wait_ms: 3000,
+    };
+    let build_context = |snapshot| PipelineContext {
+        slot_idx: 0,
+        rect,
+        display_id: 0,
+        source_lang: Some(LanguageTag("en".into())),
+        target_lang: LanguageTag("th".into()),
+        language_version: 0,
+        capture: capture.clone(),
+        ocr_engine: ocr.clone(),
+        translator: Some(translator.clone()),
+        platform: Arc::new(MockPlatform),
+        yolo_detector: None,
+        text_detector_mode: TextDetectorMode::None,
+        prev_hash: 0,
+        stable_hash: 0,
+        stable_since_ms: 0,
+        first_unstable_at: 0,
+        cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+        text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+        block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
+        max_cache_entries: 100,
+        force_retranslate: false,
+        smart_merge: false,
+        manga_layout: false,
+        debounce_timeout_ms: 150,
+        max_unstable_wait_ms: 800,
+        text_wait: Some(snapshot),
+        img_proc_cfg: ImageProcessingSettings::default(),
+        txt_proc_cfg: TextProcessingSettings::default(),
+        regex_rules: vec![],
+        glossary_entries: vec![],
+        jp_merge_vertical: false,
+        th_segmentation: ThaiSegmentationMode::Standard,
+        enable_batching: true,
+        enable_llm_ocr_correction: false,
+        history: Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+        history_recording_token: None,
+        context_segments: vec![],
+        contextual_translation: false,
+        context_window_size: 0,
+        last_frame_arc: Arc::new(Mutex::new(None)),
+        status_tx: WorkerSender::new(mpsc::channel().0, 1),
+        wake: Arc::new(|| {}),
+    };
+    let initial = TextWaitSnapshot {
+        scope,
+        state: TextStability::default(),
+        frame_hash: None,
+        ocr: None,
+    };
+    let BgResult::WaitingTextStable { snapshot, .. } =
+        TranslationPipeline::execute_slot(build_context(initial)).unwrap()
+    else {
+        panic!("partial text must wait")
+    };
+    assert_eq!(translator.calls.load(Ordering::SeqCst), 0);
+    let BgResult::WaitingTextStable { mut snapshot, .. } =
+        TranslationPipeline::execute_slot(build_context(snapshot)).unwrap()
+    else {
+        panic!("changed text must restart the wait")
+    };
+    assert_eq!(translator.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(snapshot.state.text, "Hello there");
+    snapshot.state.changed_ms = Some(crate::core::utils::now_ms().saturating_sub(501));
+    assert!(matches!(
+        TranslationPipeline::execute_slot(build_context(snapshot)).unwrap(),
+        BgResult::Done { .. }
+    ));
+    assert_eq!(ocr.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(translator.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(translator.seen_inputs.lock()[0], "Hello there");
+}
+
+#[test]
 fn reviewed_history_replaces_matching_block_without_calling_translator() {
     let source_text = "Reviewed memory pipeline unique sample";
     let frame = mk_frame(67);
@@ -142,6 +300,8 @@ fn reviewed_history_replaces_matching_block_without_calling_translator() {
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -249,6 +409,8 @@ fn rate_limited_ocr_correction_does_not_send_a_second_request() {
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -332,6 +494,8 @@ fn zero_delay_publishes_ocr_before_the_translation_finishes() {
         smart_merge: false,
         manga_layout: false,
         debounce_timeout_ms,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -427,6 +591,8 @@ fn manga_pipeline_translates_dialogue_as_separate_blocks_with_smart_merge_on() {
         smart_merge: true,
         manga_layout: true,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -524,6 +690,8 @@ fn manga_pipeline_with_merge_off_sends_each_ocr_line_separately() {
         smart_merge: false,
         manga_layout: true,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -598,7 +766,7 @@ fn text_cache_and_block_cache_preserve_exact_new_ocr_positions() {
     let text_cache_arc = Arc::new(Mutex::new(TextTranslationCache::new()));
     let block_cache_arc = Arc::new(Mutex::new(BlockTranslationCache::new()));
     let last_frame_arc = Arc::new(Mutex::new(None));
-    let (tx, _rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
 
     let make_ctx = |prev_hash: u64, stable_hash: u64| PipelineContext {
         slot_idx: 0,
@@ -628,8 +796,10 @@ fn text_cache_and_block_cache_preserve_exact_new_ocr_positions() {
         max_cache_entries: 1000,
         force_retranslate: false,
         smart_merge: true,
-        manga_layout: false,
+        manga_layout: true,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -688,8 +858,24 @@ fn text_cache_and_block_cache_preserve_exact_new_ocr_positions() {
 
     // Run Frame 3 ("Magic" at top (50, 60) + "Hello world" moved to bottom (300, 450))
     // `build_blocks` sorts top-to-bottom: Block 0 = "Magic", Block 1 = "Hello world" (reused from block cache!).
+    while rx.try_recv().is_ok() {}
     let res3 =
         TranslationPipeline::execute_slot(make_ctx(h2, smart_hash(&mk_frame(192).data))).unwrap();
+    let preview = rx
+        .try_iter()
+        .find_map(|message| match message.result {
+            BgResult::CachedBlocksPreview {
+                ocr_lines,
+                trans_lines,
+                ..
+            } => Some((ocr_lines, trans_lines)),
+            _ => None,
+        })
+        .expect("cached manga blocks should be displayed while new text translates");
+    assert_eq!(preview.0.len(), 2);
+    assert_eq!(preview.0[0].x, 300.0);
+    assert_eq!(preview.0[0].y, 450.0);
+    assert_eq!(preview.1, vec!["สวัสดี\nชาวโลก", ""]);
     match res3 {
         BgResult::Done {
             ocr_lines,
@@ -756,6 +942,8 @@ fn auto_detect_source_language_forwards_detected_lang_to_translator_and_result()
         smart_merge: true,
         manga_layout: false,
         debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
         img_proc_cfg: ImageProcessingSettings::default(),
         txt_proc_cfg: TextProcessingSettings::default(),
         regex_rules: vec![],
@@ -786,6 +974,244 @@ fn auto_detect_source_language_forwards_detected_lang_to_translator_and_result()
     }
     assert_eq!(
         translator_impl.seen_sources.lock()[0].as_deref(),
+        Some("ja")
+    );
+}
+
+#[test]
+fn ambiguous_ocr_text_does_not_force_the_ocr_pack_language() {
+    let capture: Arc<dyn FrameSource> = Arc::new(MockCapture(Mutex::new(vec![mk_frame(9)])));
+    let ocr: Arc<dyn OcrEngine> = Arc::new(HintingOcr(MockOcr(Mutex::new(vec![vec![mk_line(
+        "XQZ", 10.0, 10.0, 150.0, 30.0,
+    )]]))));
+    let translator_impl = Arc::new(MockTranslator {
+        calls: AtomicUsize::new(0),
+        seen_inputs: Mutex::new(Vec::new()),
+        seen_sources: Mutex::new(Vec::new()),
+        responses: Mutex::new(vec!["สวัสดีโลก".to_string()]),
+    });
+    let ctx = PipelineContext {
+        slot_idx: 0,
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 500.0,
+            h: 600.0,
+        },
+        display_id: 0,
+        source_lang: None, // Auto Detect!
+        target_lang: LanguageTag("th".to_string()),
+        language_version: 0,
+        capture,
+        ocr_engine: ocr,
+        translator: Some(translator_impl.clone()),
+        platform: Arc::new(MockPlatform),
+        yolo_detector: None,
+        text_detector_mode: TextDetectorMode::None,
+        prev_hash: 0,
+        stable_hash: smart_hash(&mk_frame(9).data),
+        stable_since_ms: 1,
+        first_unstable_at: 1,
+        cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+        text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+        block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
+        max_cache_entries: 1000,
+        force_retranslate: false,
+        smart_merge: true,
+        manga_layout: false,
+        debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
+        img_proc_cfg: ImageProcessingSettings::default(),
+        txt_proc_cfg: TextProcessingSettings::default(),
+        regex_rules: vec![],
+        glossary_entries: vec![],
+        jp_merge_vertical: false,
+        th_segmentation: ThaiSegmentationMode::Standard,
+        enable_batching: true,
+        enable_llm_ocr_correction: false,
+        history: Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+        history_recording_token: crate::infrastructure::history_recorder::recording_token(),
+        context_segments: vec![],
+        contextual_translation: false,
+        context_window_size: 2,
+        last_frame_arc: Arc::new(Mutex::new(None)),
+        status_tx: WorkerSender::new(mpsc::channel().0, 1),
+        wake: Arc::new(|| {}),
+    };
+
+    let res = TranslationPipeline::execute_slot(ctx).unwrap();
+    match res {
+        BgResult::Done {
+            detected_source_lang,
+            ..
+        } => {
+            assert_eq!(detected_source_lang, None);
+        }
+        _ => panic!("expected BgResult::Done"),
+    }
+    assert_eq!(translator_impl.seen_sources.lock()[0].as_deref(), None);
+}
+
+#[test]
+fn native_auto_provider_handles_detected_language_even_when_it_matches_target() {
+    let capture: Arc<dyn FrameSource> = Arc::new(MockCapture(Mutex::new(vec![mk_frame(9)])));
+    let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![vec![mk_line(
+        "こんにちは世界",
+        10.0,
+        10.0,
+        150.0,
+        30.0,
+    )]])));
+    let translator_impl = Arc::new(NativeAutoTranslator(MockTranslator {
+        calls: AtomicUsize::new(0),
+        seen_inputs: Mutex::new(Vec::new()),
+        seen_sources: Mutex::new(Vec::new()),
+        responses: Mutex::new(vec!["สวัสดีโลก".to_string()]),
+    }));
+    let ctx = PipelineContext {
+        slot_idx: 0,
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 500.0,
+            h: 600.0,
+        },
+        display_id: 0,
+        source_lang: None, // Auto Detect!
+        target_lang: LanguageTag("ja".to_string()),
+        language_version: 0,
+        capture,
+        ocr_engine: ocr,
+        translator: Some(translator_impl.clone()),
+        platform: Arc::new(MockPlatform),
+        yolo_detector: None,
+        text_detector_mode: TextDetectorMode::None,
+        prev_hash: 0,
+        stable_hash: smart_hash(&mk_frame(9).data),
+        stable_since_ms: 1,
+        first_unstable_at: 1,
+        cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+        text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+        block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
+        max_cache_entries: 1000,
+        force_retranslate: false,
+        smart_merge: true,
+        manga_layout: false,
+        debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
+        img_proc_cfg: ImageProcessingSettings::default(),
+        txt_proc_cfg: TextProcessingSettings::default(),
+        regex_rules: vec![],
+        glossary_entries: vec![],
+        jp_merge_vertical: false,
+        th_segmentation: ThaiSegmentationMode::Standard,
+        enable_batching: true,
+        enable_llm_ocr_correction: false,
+        history: Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+        history_recording_token: crate::infrastructure::history_recorder::recording_token(),
+        context_segments: vec![],
+        contextual_translation: false,
+        context_window_size: 2,
+        last_frame_arc: Arc::new(Mutex::new(None)),
+        status_tx: WorkerSender::new(mpsc::channel().0, 1),
+        wake: Arc::new(|| {}),
+    };
+
+    let res = TranslationPipeline::execute_slot(ctx).unwrap();
+    match res {
+        BgResult::Done {
+            detected_source_lang,
+            ..
+        } => {
+            assert_eq!(detected_source_lang.as_deref(), Some("ja"));
+        }
+        _ => panic!("expected BgResult::Done"),
+    }
+    assert_eq!(translator_impl.0.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(translator_impl.0.seen_sources.lock()[0].as_deref(), None);
+}
+
+#[test]
+fn native_auto_provider_respects_explicit_source_language() {
+    let capture: Arc<dyn FrameSource> = Arc::new(MockCapture(Mutex::new(vec![mk_frame(9)])));
+    let ocr: Arc<dyn OcrEngine> = Arc::new(MockOcr(Mutex::new(vec![vec![mk_line(
+        "こんにちは世界",
+        10.0,
+        10.0,
+        150.0,
+        30.0,
+    )]])));
+    let translator_impl = Arc::new(NativeAutoTranslator(MockTranslator {
+        calls: AtomicUsize::new(0),
+        seen_inputs: Mutex::new(Vec::new()),
+        seen_sources: Mutex::new(Vec::new()),
+        responses: Mutex::new(vec!["สวัสดีโลก".to_string()]),
+    }));
+    let ctx = PipelineContext {
+        slot_idx: 0,
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 500.0,
+            h: 600.0,
+        },
+        display_id: 0,
+        source_lang: Some(LanguageTag("ja".to_string())),
+        target_lang: LanguageTag("th".to_string()),
+        language_version: 0,
+        capture,
+        ocr_engine: ocr,
+        translator: Some(translator_impl.clone()),
+        platform: Arc::new(MockPlatform),
+        yolo_detector: None,
+        text_detector_mode: TextDetectorMode::None,
+        prev_hash: 0,
+        stable_hash: smart_hash(&mk_frame(9).data),
+        stable_since_ms: 1,
+        first_unstable_at: 1,
+        cache_arc: Arc::new(Mutex::new(TranslationCache::new())),
+        text_cache_arc: Arc::new(Mutex::new(TextTranslationCache::new())),
+        block_cache_arc: Arc::new(Mutex::new(BlockTranslationCache::new())),
+        max_cache_entries: 1000,
+        force_retranslate: false,
+        smart_merge: true,
+        manga_layout: false,
+        debounce_timeout_ms: 0,
+        max_unstable_wait_ms: 800,
+        text_wait: None,
+        img_proc_cfg: ImageProcessingSettings::default(),
+        txt_proc_cfg: TextProcessingSettings::default(),
+        regex_rules: vec![],
+        glossary_entries: vec![],
+        jp_merge_vertical: false,
+        th_segmentation: ThaiSegmentationMode::Standard,
+        enable_batching: true,
+        enable_llm_ocr_correction: false,
+        history: Arc::new(crate::infrastructure::history_service::SharedTranslationHistory),
+        history_recording_token: crate::infrastructure::history_recorder::recording_token(),
+        context_segments: vec![],
+        contextual_translation: false,
+        context_window_size: 2,
+        last_frame_arc: Arc::new(Mutex::new(None)),
+        status_tx: WorkerSender::new(mpsc::channel().0, 1),
+        wake: Arc::new(|| {}),
+    };
+
+    let res = TranslationPipeline::execute_slot(ctx).unwrap();
+    match res {
+        BgResult::Done {
+            detected_source_lang,
+            ..
+        } => {
+            assert_eq!(detected_source_lang, None);
+        }
+        _ => panic!("expected BgResult::Done"),
+    }
+    assert_eq!(translator_impl.0.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        translator_impl.0.seen_sources.lock()[0].as_deref(),
         Some("ja")
     );
 }

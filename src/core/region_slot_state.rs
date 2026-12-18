@@ -12,9 +12,6 @@ pub struct RegionSlot {
     pub enabled: bool,
     pub show_frame: bool,
     pub rect: Option<Rect>,
-    /// Partially entered manual coordinates before a valid capture area exists.
-    #[serde(skip)]
-    pub(crate) manual_rect_draft: Option<Rect>,
     pub source_lang: Option<LanguageTag>, // None = auto
     pub target_lang: LanguageTag,
     #[serde(skip)]
@@ -65,12 +62,11 @@ impl Default for RegionSlot {
             enabled: false,
             show_frame: false,
             rect: None,
-            manual_rect_draft: None,
             source_lang: None,
             target_lang: LanguageTag("en".to_string()),
             stable_hash: 0,
             stable_since_ms: 0,
-            refresh_ms: 5000,
+            refresh_ms: 0,
             last_ocr_text: String::new(),
             last_translation: String::new(),
             last_ocr_lines: Vec::new(),
@@ -86,6 +82,57 @@ impl Default for RegionSlot {
             overlay_mode: false,
             language_version: 0,
         }
+    }
+}
+
+impl RegionSlot {
+    /// Schedule a fresh capture for a moved/resized region and reject old worker results.
+    pub fn set_capture_rect(&mut self, rect: Rect) -> bool {
+        let rect = rect.snap_to_pixels();
+        if self.rect == Some(rect) {
+            return false;
+        }
+        self.rect = Some(rect);
+        self.language_version = self.language_version.wrapping_add(1);
+        self.stable_hash = 0;
+        self.stable_since_ms = 0;
+        self.next_tick_at_ms = 0;
+        self.pending_text.clear();
+        self.pending_translation = false;
+        true
+    }
+}
+
+#[cfg(test)]
+mod capture_rect_tests {
+    use super::*;
+
+    #[test]
+    fn changed_region_schedules_immediately_and_invalidates_previous_work() {
+        let mut slot = RegionSlot::default();
+        let first = Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 100.0,
+            h: 50.0,
+        };
+        assert!(slot.set_capture_rect(first));
+        slot.next_tick_at_ms = 99_999;
+        slot.stable_hash = 123;
+        slot.stable_since_ms = 456;
+        slot.pending_text = "old region".into();
+        slot.pending_translation = true;
+        let old_version = slot.language_version;
+        assert!(slot.set_capture_rect(Rect { x: 40.0, ..first }));
+        assert_eq!(slot.language_version, old_version.wrapping_add(1));
+        assert_eq!(slot.next_tick_at_ms, 0);
+        assert_eq!(slot.stable_hash, 0);
+        assert_eq!(slot.stable_since_ms, 0);
+        assert!(!slot.pending_translation);
+        assert!(slot.pending_text.is_empty());
+        slot.next_tick_at_ms = 321;
+        assert!(!slot.set_capture_rect(Rect { x: 40.0, ..first }));
+        assert_eq!(slot.next_tick_at_ms, 321);
     }
 }
 
@@ -167,6 +214,7 @@ pub struct SlotRuntimeState {
     pub last_stable_ocr_text: String,
     pub identical_frames_count: u32,
     pub pending_result: Option<PendingStableResult>,
+    pub text_stability: Option<crate::core::text_stability::TextWaitSnapshot>,
     pub last_seen_text_at_ms: u64,
     pub persistent_translation: Arc<Mutex<Option<String>>>,
     pub persistent_ocr_lines: Arc<Mutex<Vec<OcrTextLine>>>,
@@ -210,6 +258,7 @@ impl SlotRuntimeState {
             last_stable_ocr_text: String::new(),
             identical_frames_count: 0,
             pending_result: None,
+            text_stability: None,
             last_seen_text_at_ms: 0,
             persistent_translation: Arc::new(Mutex::new(None)),
             persistent_ocr_lines: Arc::new(Mutex::new(Vec::new())),
