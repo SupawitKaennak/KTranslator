@@ -39,6 +39,8 @@ A Windows screen translator that captures a selected region, recognizes text wit
 
 Windows OCR ใช้ชุดภาษา OCR ที่ติดตั้งใน Windows ส่วน PaddleOCR และ MangaOCR ดาวน์โหลดโมเดลได้จากหน้า OCR System โดย PaddleOCR มีชุดหลายภาษาและชุดเฉพาะภาษาให้เลือก
 
+หากเลือก CUDA ต้องติดตั้ง CUDA และ cuDNN ที่เข้ากันได้ รวมถึง CUDA execution provider ของ ONNX Runtime บน Windows เมื่อกำหนด `CUDA_PATH` โปรแกรมจะค้นหา cuDNN จากตำแหน่งติดตั้งมาตรฐานหรือ `CUDNN_PATH` และเพิ่มเส้นทางให้เฉพาะโปรเซสของโปรแกรม หากใช้ตำแหน่งอื่นให้เพิ่มโฟลเดอร์ DLL ใน PATH หรือเลือก DirectML แทน
+
 เมื่อเลือกภาษาต้นฉบับเป็น **Auto Detect** โปรแกรมประเมินภาษาจากข้อความ OCR แบบออฟไลน์ และ Google Translate กับ DeepL จะตรวจภาษาของข้อความที่ส่งไปด้วยตนเอง ข้อความสั้นหรือหลายภาษาปะปนอาจระบุภาษาไม่ได้แน่นอน ทั้งนี้ Auto Detect ไม่ได้ติดตั้งชุดภาษา OCR อัตโนมัติ: Windows OCR ต้องมีชุดภาษาที่ตรง และ PaddleOCR ต้องเลือกโมเดลที่รองรับภาษานั้นก่อน
 
 ใน **OCR System → Text Detector** สามารถเลือก **Comic Text & Bubble (ogkalu)** และดาวน์โหลดโมเดล V4-S INT8 ได้ โมเดลช่วยค้นหากรอบคำพูดและบริเวณข้อความก่อนส่งให้ OCR อ่าน บางข้อความอาจตรวจไม่พบ หากผลไม่ครบให้ลองเลือก `None` เพื่ออ่านเต็มพื้นที่
@@ -112,6 +114,8 @@ Change the interface language in **Settings → General → UI Language**. Thai,
 ### OCR and text placement
 
 Windows OCR uses the OCR language packs installed in Windows. PaddleOCR and MangaOCR models can be downloaded from OCR System; PaddleOCR offers multilingual and language-specific model suites.
+
+CUDA requires compatible CUDA and cuDNN libraries and the ONNX Runtime CUDA execution provider. On Windows, when `CUDA_PATH` is set, the app looks for cuDNN in standard NVIDIA install locations or `CUDNN_PATH` and adds the directories to its own process PATH. For other locations, add the DLL directory to PATH or select DirectML instead.
 
 With **Auto Detect** as the source, KTranslator estimates the OCR text language offline; Google Translate and DeepL perform their own detection for the text they receive. Short or mixed-language text can be ambiguous. Auto Detect does not install OCR languages: Windows OCR requires the corresponding language pack, and PaddleOCR requires a model that supports the source language.
 
